@@ -12,4 +12,11 @@ inline std::string Cut(std::string s, size_t max) {
     return s;
 }
 
+// Without the spaces, line ends and quotes that come along when a key is copied.
+inline std::string Trim(const std::string& s) {
+    static constexpr const char* kJunk = " \t\r\n\"'`";
+    const size_t a = s.find_first_not_of(kJunk);
+    return a == std::string::npos ? std::string() : s.substr(a, s.find_last_not_of(kJunk) - a + 1);
+}
+
 }  // namespace goose::text

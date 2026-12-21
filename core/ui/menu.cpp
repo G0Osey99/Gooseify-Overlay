@@ -28,9 +28,11 @@
 #include <windows.h>
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
+#include "stats/notes.h"
 #include "stats/providers.h"
 #include "stats/quests.h"
 #include "stats/session.h"
+#include "util/text.h"
 
 namespace goose::ui {
 
@@ -73,21 +75,71 @@ struct Field {
 };
 
 Field<128> g_hypixelKey;
+int g_keySavedFrame = -10;  // last frame the Overlay page showed how a key saved there did; -10: none was
 
-void SaveHypixelKey() {
-    Cfg().hypixelApiKey = g_hypixelKey.buf;
-    SaveConfig();
-    stats::SetApiKey(g_hypixelKey.buf);
+// What was typed or pasted, tidied, in the field too.
+template <size_t N>
+std::string TakeKey(Field<N>& f) {
+    const std::string key = text::Trim(f.buf);
+    strncpy_s(f.buf, key.c_str(), _TRUNCATE);
+    return key;
 }
 
-// Shown on the Overlay page until there's a Hypixel key: the one step stats can't work without.
-void DrawSetup() {
-    if (!Cfg().hypixelApiKey.empty() || c::Searching()) return;
-    c::Section("Get started");
+void DrawHypixelKey() {
     if (c::Input("Hypixel API key",
-                 "Stats come from Hypixel's API. Sign in at developer.hypixel.net, create a key, and paste it here",
-                 g_hypixelKey.Get(Cfg().hypixelApiKey), sizeof g_hypixelKey.buf, "Paste your key", true, "Save"))
-        SaveHypixelKey();
+                 "Stats come from Hypixel's API. Get a key at developer.hypixel.net and paste it here. A development key stops working after a while; a personal one, which you apply for there, doesn't",
+                 g_hypixelKey.Get(Cfg().hypixelApiKey), sizeof g_hypixelKey.buf, "Paste your key", true, "Save")) {
+        Cfg().hypixelApiKey = TakeKey(g_hypixelKey);
+        SaveConfig();
+        stats::SetApiKey(Cfg().hypixelApiKey);
+        g_keySavedFrame = ImGui::GetFrameCount();
+    }
+    if (c::Button("Where keys come from", "Sign in there with your Minecraft account", ICON_EXTERNAL_LINK "  Open page")) OpenPage(L"https://developer.hypixel.net/dashboard");
+    if (Cfg().hypixelApiKey.empty()) return;
+    // Whether the key works: your own stats are the test lookup.
+    const std::string self = session::Self();
+    if (self.empty()) {
+        c::Note("Saved. It's checked once Gooseify knows your name, in the game");
+        return;
+    }
+    stats::Request(self);  // a no-op once cached
+    const auto s = stats::Snapshot({self})[0];
+    auto say = [](const ImVec4& color, const std::string& text) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color);
+        c::Note(text.c_str());
+        ImGui::PopStyleColor();
+    };
+    if (stats::Key() == stats::KeyState::Refused)
+        say(T().bad, ICON_CIRCLE_X "  Hypixel refused this key, so lookups are paused. Get a new one and save it here");
+    else if (s.state == stats::State::Ok)
+        say(T().good, ICON_CIRCLE_CHECK "  Working: your stats loaded");
+    else if (s.state == stats::State::Error || s.state == stats::State::NoKey)
+        say(T().bad, std::string(ICON_CIRCLE_X "  ") + (s.error.empty() ? "Not working" : s.error));
+    else
+        c::Note("Checking the key");
+}
+
+// Shown on the Overlay page until there's a working Hypixel key, the one step stats can't work without, and
+// after saving one there until the page is left, so the result shows where the key was entered.
+void DrawSetup() {
+    const bool saved = ImGui::GetFrameCount() - g_keySavedFrame <= 1;
+    if (stats::Key() == stats::KeyState::Ok && !saved) return;
+    if (c::Searching()) return;
+    c::Section("Get started");
+    DrawHypixelKey();
+    if (saved) g_keySavedFrame = ImGui::GetFrameCount();
+}
+
+// Settings or notes that couldn't be written, over whichever page is open.
+void DrawSaveProblem() {
+    const bool settings = SaveFailed();
+    if (!settings && !notes::Unsaved()) return;
+    ImGui::PushStyleColor(ImGuiCol_Text, T().bad);
+    ImGui::TextWrapped(ICON_CIRCLE_X "  Your %s couldn't be saved. Something else may have the file open, or the disk is full. Nothing is lost while the game runs",
+                       settings ? "settings" : "notes");
+    ImGui::PopStyleColor();
+    if (settings && ImGui::Button("Try again")) SaveConfig();
+    ImGui::Dummy({0, c::Px(8)});
 }
 
 void DrawOverlayPage() {
@@ -228,7 +280,7 @@ void DrawAlertsPage() {
     changed |= c::Slider("Seconds on screen", nullptr, &Cfg().notifySeconds, 2.f, 15.f, "%.0f s");
     ImGui::BeginDisabled(!Cfg().notifications);
     if (c::Button("Try it", "Shows a sample notification", "Show a test"))
-        notify::PushTest("Test notification", "This is where they show up", T().accentRgb);
+        notify::PushAlways("Test notification", "This is where they show up", T().accentRgb);
     ImGui::EndDisabled();
 
     static const char* kAbout[] = {
@@ -302,30 +354,7 @@ void DrawServicesPage() {
     };
     c::BeginPage(ICON_PLUG, "Services", "Where stats and blacklist tags come from. Keys stay on this computer, encrypted");
     c::Section("Hypixel");
-    if (c::Input("Hypixel API key", "Needed for stats. Sign in at developer.hypixel.net and create a key",
-                 g_hypixelKey.Get(Cfg().hypixelApiKey), sizeof g_hypixelKey.buf, "Paste your key", true, "Save"))
-        SaveHypixelKey();
-    // Whether the key works: your own stats are the test lookup.
-    const std::string self = session::Self();
-    if (!Cfg().hypixelApiKey.empty() && !self.empty()) {
-        stats::Request(self);  // a no-op once cached
-        const auto s = stats::Snapshot({self})[0];
-        if (stats::Key() == stats::KeyState::Refused) {
-            ImGui::PushStyleColor(ImGuiCol_Text, T().bad);
-            c::Note(ICON_CIRCLE_X "  Hypixel refused this key, so lookups are paused. Get a new one and save it here");
-            ImGui::PopStyleColor();
-        } else if (s.state == stats::State::Ok) {
-            ImGui::PushStyleColor(ImGuiCol_Text, T().good);
-            c::Note((ICON_CIRCLE_CHECK "  Working: your stats loaded"));
-            ImGui::PopStyleColor();
-        } else if (s.state == stats::State::Error || s.state == stats::State::NoKey) {
-            ImGui::PushStyleColor(ImGuiCol_Text, T().bad);
-            c::Note((std::string(ICON_CIRCLE_X "  ") + (s.error.empty() ? "Not working" : s.error)).c_str());
-            ImGui::PopStyleColor();
-        } else {
-            c::Note("Checking the key");
-        }
-    }
+    DrawHypixelKey();
 
     const auto statuses = stats::providers::Statuses();
     bool changed = false;
@@ -333,7 +362,7 @@ void DrawServicesPage() {
         c::Section(f.name);
         const std::string keyLabel = std::string("API key##") + f.name;  // unique per service
         if (c::Input(keyLabel.c_str(), f.where, f.field.Get(*f.value), sizeof f.field.buf, "Paste your key", true, "Save")) {
-            *f.value = f.field.buf;
+            *f.value = TakeKey(f.field);
             changed = true;
         }
         if (f.value == &Cfg().urchinKey) changed |= c::Switch("Monthly FKDR", "The MFKDR column", &Cfg().urchinMonthly);
@@ -732,6 +761,7 @@ void DrawMenu() {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {c::Px(28), c::Px(24)});
         ImGui::BeginChild("page", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened);
         c::SetSearch(search);
+        DrawSaveProblem();
         if (c::Searching()) {
             for (int i = 0; i < (int)Page::Count; ++i)
                 if ((Page)i != Page::Debug || Cfg().developer) DrawPage((Page)i);

@@ -3,6 +3,7 @@
 #include "version.h"
 
 #include <atomic>
+#include <string>
 
 #include "config.h"
 #include "game/jvm.h"
@@ -26,6 +27,22 @@ std::atomic<bool> g_unload{false};
 void RequestUnload() { g_unload = true; }
 bool UnloadRequested() { return g_unload; }
 
+// rundll32 rather than ShellExecute, which can pump messages: this is the game's thread.
+void OpenPage(const wchar_t* url) {
+    wchar_t system[MAX_PATH];
+    if (!GetSystemDirectoryW(system, MAX_PATH)) return;
+    const std::wstring exe = std::wstring(system) + L"\\rundll32.exe";
+    std::wstring cmd = L"\"" + exe + L"\" url.dll,FileProtocolHandler " + url;
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        GLOG("couldn't open the browser (error %lu)", GetLastError());
+        return;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
+
 // One Gooseify per game: a second copy would hook rendering and input on top of the first.
 // The launcher checks the same name before injecting.
 HANDLE ClaimInstance() {
@@ -44,6 +61,7 @@ void Run(HMODULE self) {
     if (!instance) FreeLibraryAndExitThread(self, 0);  // already loaded in this game
     crash::InstallTerminateHandler();
     GLOG("---- Gooseify %s loaded ----", GOOSE_VERSION);
+    crash::WatchNative(self);  // after the first log line, which may start a new file
     LoadConfig();
     stats::SetApiKey(Cfg().hypixelApiKey);
     stats::providers::ApplyConfig();
@@ -81,9 +99,11 @@ void Run(HMODULE self) {
     CloseHandle(instance);  // a fresh copy may load now
     if (!render::SafeToFree()) {
         // Something still points at our window hook; freeing our code would crash the game.
+        crash::StopWatchingNative();
         GLOG("---- Gooseify stopped (kept in memory: window hook still in use) ----");
         ExitThread(0);
     }
+    crash::StopWatchingNative();
     GLOG("---- Gooseify unloaded ----");
     FreeLibraryAndExitThread(self, 0);
 }

@@ -17,6 +17,7 @@
 #include "stats/session_counts.h"
 #include "stats/tag_parse.h"
 #include "ui/overlay_gate.h"
+#include "../launcher/title.h"
 #include "ui/contrast.h"
 #include "ui/place.h"
 #include "ui/rows.h"
@@ -674,6 +675,22 @@ void ColourAndSearchTests() {
     CHECK(!Matches("sc", "HUD size"));  // too short to guess from
 }
 
+void LauncherTests() {
+    using launcher::WrongVersion;
+    CHECK(WrongVersion(L"Minecraft 1.8.9").empty());
+    CHECK(WrongVersion(L"Lunar Client 1.8.9 (v2.16.1-2446/master)").empty());
+    CHECK(WrongVersion(L"Minecraft 1.8.9 (Badlion Client v4.3.0)").empty());
+    CHECK(WrongVersion(L"Minecraft 1.21.4") == L"1.21.4");
+    CHECK(WrongVersion(L"Minecraft* 1.20.1 - Multiplayer (3rd-party Server)") == L"1.20.1");
+    CHECK(WrongVersion(L"Lunar Client 1.7.10 (v2.16.1-2446/master)") == L"1.7.10");
+    // Can't be told: let it try.
+    CHECK(WrongVersion(L"").empty());
+    CHECK(WrongVersion(L"My Modpack 2.4").empty());
+    CHECK(WrongVersion(L"Badlion Client v3.5").empty());
+    CHECK_EQ(text::Trim(" \"abc-123\"\r\n"), std::string("abc-123"));
+    CHECK_EQ(text::Trim(" \n"), std::string());
+}
+
 int main() {
     TestMenuKey();
     TestCut();
@@ -701,6 +718,7 @@ int main() {
     BordicTests();
     PlaceTests();
     ColourAndSearchTests();
+    LauncherTests();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

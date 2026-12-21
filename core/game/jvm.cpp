@@ -77,6 +77,7 @@ void ProbeImpl(JNIEnv* env) {
         g_probe.detail = "no context class loader";
         return;
     }
+    if (g_loader) env->DeleteGlobalRef(g_loader);  // the game may have set its own since the last try
     g_loader = env->NewGlobalRef(loader);
 
     // Try each naming scheme. Notch names are for 1.8.9 (ave = Minecraft, A() = getMinecraft()).
@@ -102,8 +103,13 @@ void ProbeImpl(JNIEnv* env) {
 }  // namespace
 
 void ProbeOnGameThread() {
-    if (!g_vm || g_probe.probed) return;
+    static ULONGLONG first = 0, last = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (!g_vm || g_probe.gotMinecraft || (last && now - last < 1000)) return;
+    if (!first) first = now;
+    last = now;
     g_probe.probed = true;
+    g_probe.tryingMs = now - first;
 
     JNIEnv* env = nullptr;
     if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8) != JNI_OK) {
@@ -114,6 +120,10 @@ void ProbeOnGameThread() {
     if (env->PushLocalFrame(64) != JNI_OK) return;
     ProbeImpl(env);
     env->PopLocalFrame(nullptr);
+    static std::string logged;  // once, and again when something changes
+    const std::string outcome = std::string(Name(g_probe.naming)) + g_probe.detail;
+    if (outcome == logged) return;
+    logged = outcome;
     GLOG("jvm probe: launcher=%s naming=%s %s", Name(g_probe.launcher), Name(g_probe.naming), g_probe.detail.c_str());
 }
 

@@ -17,11 +17,13 @@ struct ProbeResult {
     Naming naming = Naming::Unknown;
     bool gotMinecraft = false;  // Minecraft.getMinecraft() returned an instance
     std::string detail;
+    unsigned long long tryingMs = 0;  // how long it has been looking, until gotMinecraft
 };
 
 // Finds the JavaVM. Any thread.
 bool Init();
-// Must run on the game's render thread: that's where the game's class loader is the context loader.
+// Finds the game's classes. Call every frame: it tries again each second until they're there, since
+// Gooseify can be loaded while the game is still starting. Render thread: that's where the game's class loader is the context loader.
 void ProbeOnGameThread();
 void Shutdown();
 

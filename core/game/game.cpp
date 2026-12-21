@@ -30,6 +30,7 @@
 #include "notify.h"
 #include "stats/hypixel.h"
 #include "stats/session.h"
+#include "ui/controls.h"
 #include "util/crash.h"
 #include "util/log.h"
 
@@ -188,14 +189,18 @@ void Resolve(JNIEnv* env) {
 }
 
 void PrintQueued(JNIEnv* env) {
+    {
+        std::lock_guard lock(g_queueMu);
+        if (g_printQueue.empty()) return;
+    }
+    jobject chatGui = ChatGui(env);
+    if (!chatGui) return;  // the game is still starting: it keeps until there's a chat
     std::deque<std::string> queue;
     {
         std::lock_guard lock(g_queueMu);
         queue.swap(g_printQueue);
     }
-    if (queue.empty() || !Has(newChatComponentText) || !Has(printChatMessage)) return;
-    jobject chatGui = ChatGui(env);
-    if (!chatGui) return;
+    if (!Has(newChatComponentText) || !Has(printChatMessage)) return;
     for (const auto& msg : queue) {
         std::string text = "\xC2\xA7" "6[Gooseify] \xC2\xA7" "r" + msg;  // §6 gold prefix, §r reset
         jstring js = env->NewStringUTF(text.c_str());
@@ -323,9 +328,20 @@ void Tick() {
         Failed(env);
         return;
     }
-    if (!g_resolved) {
+    if (!g_resolved && jvm::Probe().gotMinecraft) {
         Resolve(env);
-        if (g_mc) PrintChat("Loaded. Press Right Shift for the menu.");
+        if (g_mc) {
+            const std::string how = "Press " + ui::controls::KeyName(Cfg().menuKey) + " for the menu";
+            PrintChat("Loaded. " + how + ".");
+            notify::PushAlways("Gooseify is loaded", how, 0x6CB4FF);  // the title screen has no chat to say it in
+        }
+    }
+    // Long enough for any game to have started: this one's names aren't ones we know.
+    static bool told = false;
+    if (!g_resolved && !told && jvm::Probe().tryingMs > 120'000) {
+        told = true;
+        GLOG("game layer: gave up waiting; not Minecraft 1.8.9, or a client whose names aren't in the table");
+        notify::PushAlways("Gooseify can't read this game", "It needs Minecraft 1.8.9, in vanilla, OptiFine, Forge or Lunar. Here only /who can be read, from the chat log", 0xF0625F);
     }
     if (g_mc) {
         HandleScreenRequest(env);

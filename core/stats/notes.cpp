@@ -181,6 +181,11 @@ std::vector<Note> All(const std::string& filter) {
     return out;
 }
 
+bool Unsaved() {
+    std::lock_guard lock(g_mu);
+    return !g_unsaved.empty();
+}
+
 size_t Count() {
     std::lock_guard lock(g_mu);
     return g_notes.size();

@@ -112,5 +112,6 @@ Config& Cfg();
 void LoadConfig();
 // False if it couldn't be written; what changed is saved with the next one that works.
 bool SaveConfig();
+bool SaveFailed();  // the last SaveConfig couldn't write
 
 }  // namespace goose

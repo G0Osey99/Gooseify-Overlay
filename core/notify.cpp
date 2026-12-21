@@ -50,7 +50,7 @@ void Push(Kind kind, const std::string& title, const std::string& body, unsigned
     Add(kind, title, body, color);
 }
 
-void PushTest(const std::string& title, const std::string& body, unsigned color) { Add(Kind::Party, title, body, color); }
+void PushAlways(const std::string& title, const std::string& body, unsigned color) { Add(Kind::Party, title, body, color); }
 
 std::vector<Item> Active(unsigned long long now, unsigned long long lifeMs) {
     std::lock_guard lock(g_mu);

@@ -52,7 +52,10 @@ Config& Cfg() {
     return c;
 }
 bool SaveConfig() { return true; }
+bool g_saveFailed = false;  // set by main
+bool SaveFailed() { return g_saveFailed; }
 void RequestUnload() {}
+void OpenPage(const wchar_t*) {}
 }  // namespace goose
 
 namespace goose::autoplay {
@@ -99,6 +102,7 @@ std::vector<Note> All(const std::string&) {
             {"quietfern", "", Mark::None, "Friend of a guild mate", 1765000000}};
 }
 size_t Count() { return 3; }
+bool Unsaved() { return false; }
 stats::Tag AsTag(const Note& n) {
     const bool avoid = n.mark == Mark::Avoid, good = n.mark == Mark::Good;
     return {"You", avoid ? "Avoid" : good ? "Good" : "Note", avoid ? "Avoid" : good ? "Good teammate" : "Your note", n.text,
@@ -153,7 +157,7 @@ const char* Name(Kind k) {
     return n[(int)k];
 }
 void Push(Kind, const std::string&, const std::string&, unsigned) {}
-void PushTest(const std::string&, const std::string&, unsigned) {}
+void PushAlways(const std::string&, const std::string&, unsigned) {}
 }  // namespace goose::notify
 
 namespace goose::quests {

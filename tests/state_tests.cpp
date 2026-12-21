@@ -475,8 +475,10 @@ void ConfigTests() {
         LoadConfig();
         Cfg().hudScale = 1.5f;
         CHECK(!SaveConfig());
+        CHECK(SaveFailed());
     });
     CHECK(SaveConfig());
+    CHECK(!SaveFailed());
     CHECK(saved()["theme"] == "Three" && saved()["compactRows"] == true && saved()["hudScale"] == 1.5);
 
     // Each mode's columns and colour steps are kept; a config from before M8 gets the defaults.

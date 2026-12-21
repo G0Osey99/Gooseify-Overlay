@@ -6,4 +6,5 @@ namespace goose {
 void Run(HMODULE self);
 void RequestUnload();
 bool UnloadRequested();
+void OpenPage(const wchar_t* url);  // in the browser. Only ever our own fixed addresses
 }  // namespace goose

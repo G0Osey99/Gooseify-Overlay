@@ -33,6 +33,7 @@ void Remove(const Note& note);
 // Newest first; the ones whose name or text contains `filter` (any case) if it isn't empty.
 std::vector<Note> All(const std::string& filter = {});
 size_t Count();
+bool Unsaved();  // some change couldn't be saved yet; it's tried again every few seconds
 void Flush();  // writes changes that couldn't be saved when they were made
 
 stats::Tag AsTag(const Note& note);

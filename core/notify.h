@@ -18,7 +18,7 @@ struct Item {
 
 // Ignored when notifications or this kind are off, or the same text was shown in the last few seconds.
 void Push(Kind kind, const std::string& title, const std::string& body, unsigned color);
-void PushTest(const std::string& title, const std::string& body, unsigned color);  // shows whatever's switched off
+void PushAlways(const std::string& title, const std::string& body, unsigned color);  // whichever kinds are switched off
 // The ones still on screen (newest last); expired ones are dropped.
 std::vector<Item> Active(unsigned long long now, unsigned long long lifeMs);
 

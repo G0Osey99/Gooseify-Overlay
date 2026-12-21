@@ -22,6 +22,9 @@
 
 extern unsigned long long g_previewNow;
 extern int g_previewExtra;
+namespace goose {
+extern bool g_saveFailed;
+}
 extern goose::chat::Place g_previewPlace;
 namespace goose::stats {
 extern KeyState g_previewKey;
@@ -313,6 +316,7 @@ int main(int argc, char** argv) {
         {"duels", [] { goose::chat::g_mode = goose::stats::GameMode::Duels; goose::chat::g_duel = goose::stats::DuelTypeFrom("bridge"); }, false},
         {"duels-tab", [] { Cfg().tabMode = 2; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = false; }, false},
         {"duels-menu", [] { Cfg().tabMode = 0; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = true; goose::ui::ShowMenuPage("Overlay", "columns"); }, true},
+        {"setup", [] { goose::stats::g_previewKey = goose::stats::KeyState::Refused; goose::g_saveFailed = true; goose::ui::ShowMenuPage("Overlay"); }, true},
         {"key-refused", [] { goose::chat::g_mode = goose::stats::GameMode::Bedwars; goose::chat::g_duel = 0; goose::stats::g_previewKey = goose::stats::KeyState::Refused; }, false},
         // Themes, on the HUDs.
         {"theme-midnight", [] { goose::stats::g_previewKey = goose::stats::KeyState::Ok; Cfg().theme = "midnight"; goose::ui::ReloadTheme(); }, false},

@@ -354,7 +354,19 @@ static nlohmann::json ToJson() {
     return j;
 }
 
+namespace {
+bool g_saveFailed = false;  // render thread
+bool Save();
+}  // namespace
+
+bool SaveFailed() { return g_saveFailed; }
 bool SaveConfig() {
+    g_saveFailed = !Save();
+    return !g_saveFailed;
+}
+
+namespace {
+bool Save() {
     nlohmann::json ours = ToJson(), out = ours;
     const files::Lock lock;
     if (g_base.is_object()) {
@@ -376,5 +388,6 @@ bool SaveConfig() {
     g_base = std::move(ours);
     return true;
 }
+}  // namespace
 
 }  // namespace goose
