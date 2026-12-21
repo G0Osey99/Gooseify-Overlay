@@ -34,8 +34,8 @@ Nothing new for players here. This makes M7 and everything after it faster and s
 - *(done, parts 1–2)* **Split `ui.cpp`** (1,000+ lines) into one file per screen (`menu/`, `hud/overlay`, `hud/session`, `hud/game`, `hud/notify`, `tablist`) plus a shared `ui/widgets` and `ui/theme`. Split `game.cpp` the same way (sidebar, tab list, generators, effects, screen).- *(done, part 2)* **Design tokens**: every colour, spacing, radius and font size the code repeats today (`{0.07f, 0.07f, 0.09f, 0.9f}` appears in several places) moves into one `Theme` struct. M7 changes values here, not at every call site.
 - *(done, part 3)* **Config versioning**: a `version` field and migrations, so renaming or moving settings in M7 doesn't break existing configs. Also, settings are written atomically (temp file, then rename).
 - *(done, part 3)* **Stats disk cache**: stats are kept between injects with a time limit (e.g. 30 min), so a re-inject doesn't fetch the whole lobby again. Hypixel's rate-limit headers are respected, with backoff.
-- **Tests**: a small `ctest` target for the pure functions: chat-line parsing, star level, sidebar → place, tag parsing per service. These parsers break when Hypixel changes its wording, so they're worth protecting.
-- **CI**: a GitHub Actions Windows build that produces a zipped Release on each push. A version number (git describe) shows in the menu and the log.
+- *(done, part 4)* **Tests**: a small `ctest` target for the pure functions: chat-line parsing, star level, sidebar → place, tag parsing per service. These parsers break when Hypixel changes its wording, so they're worth protecting.
+- *(done, part 4)* **CI**: a GitHub Actions Windows build that produces a zipped Release on each push. A version number (git describe) shows in the menu and the log.
 
 **Done when** `ui.cpp` is gone, no colour literals remain outside `theme`, and CI is green.
 

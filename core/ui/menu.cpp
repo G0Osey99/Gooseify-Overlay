@@ -2,6 +2,7 @@
 #include "ui/screens.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
+#include "version.h"
 
 #include <algorithm>
 #include <cmath>
@@ -265,6 +266,7 @@ void DrawMenu() {
         }
         if (ImGui::BeginTabItem("Debug")) {
             const auto& p = jvm::Probe();
+            ImGui::Text("Gooseify:  %s", GOOSE_VERSION);
             ImGui::Text("JavaVM:    %s", p.vmFound ? "found" : "not found");
             ImGui::Text("Launcher:  %s", jvm::Name(p.launcher));
             ImGui::Text("Naming:    %s", jvm::Name(p.naming));

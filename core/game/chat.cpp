@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include "game/autoplay.h"
+#include "game/parse.h"
 #include "game/game.h"
 #include "notify.h"
 #include "stats/encounters.h"
@@ -85,25 +86,10 @@ void TrapAlert(const std::string& lower) {
     const ULONGLONG now = GetTickCount64();
     if (now - last < 4000) return;
     last = now;
-    // The four traps from the upgrades shop.
-    static const std::pair<const char*, const char*> kTraps[] = {
-        {"it's a trap", "It's a Trap! (blindness and slowness)"},
-        {"counter-offensive", "Counter-Offensive Trap (your team gets speed)"},
-        {"alarm", "Alarm Trap (invisible players revealed)"},
-        {"miner fatigue", "Miner Fatigue Trap"},
-    };
-    std::string which = "An enemy walked into your base";
-    for (const auto& [key, name] : kTraps)
-        if (lower.find(key) != std::string::npos) which = name;
-    notify::Push(notify::Kind::Trap, "Trap set off", which, 0xFFAA00);
+    const std::string which = TrapName(lower);
+    notify::Push(notify::Kind::Trap, "Trap set off", which.empty() ? "An enemy walked into your base" : which, 0xFFAA00);
 }
 
-// Buying or queueing a trap mentions it too; only "set off" / "triggered" mean it went off.
-bool TrapWentOff(const std::string& lower) {
-    return lower.find("trap") != std::string::npos &&
-           (lower.find("triggered") != std::string::npos || lower.find("set off") != std::string::npos) &&
-           lower.find("purchased") == std::string::npos;
-}
 
 // Server lines that warrant a corner notification: your bed going, or your base's trap going off.
 void NotifyFromChat(const std::string& msg) {
@@ -135,20 +121,6 @@ void CountForSession(const std::string& msg) {
     }
 }
 }  // namespace
-
-std::string StripColors(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (size_t i = 0; i < s.size(); ++i) {
-        // '§' is 0xC2 0xA7 in UTF-8, followed by one format character.
-        if ((unsigned char)s[i] == 0xC2 && i + 2 < s.size() && (unsigned char)s[i + 1] == 0xA7) {
-            i += 2;
-            continue;
-        }
-        out += s[i];
-    }
-    return out;
-}
 
 void OnMessage(const std::string& text, int tick) {
     static const std::regex quit(R"(^(\w{1,16}) has quit!$)");

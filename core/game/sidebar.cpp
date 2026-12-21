@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include "game/chat.h"
+#include "game/parse.h"
 #include "stats/session.h"
 
 namespace goose::game::detail {
@@ -101,22 +102,9 @@ void UpdatePlace(JNIEnv* env) {
     if (now - g_lastPlaceCheck < 1000) return;
     g_lastPlaceCheck = now;
 
-    static const std::regex team(R"(^[A-Z] (Red|Blue|Green|Yellow|Aqua|White|Pink|Gray): )");
-    static const std::regex serverId(R"(^\d\d/\d\d/\d\d\s+([A-Za-z0-9]+))");
     const auto lines = SidebarLines(env);
-    bool teams = false, players = false, map = false;
     std::string id;
-    for (const auto& l : lines) {
-        std::smatch m;
-        if (std::regex_search(l, team)) teams = true;
-        if (l.rfind("Players: ", 0) == 0) players = true;
-        if (l.rfind("Map: ", 0) == 0) map = true;
-        if (id.empty() && std::regex_search(l, m, serverId)) id = m[1].str();
-    }
-    const chat::Place place = lines.empty()       ? chat::Place::Unknown
-                              : teams             ? chat::Place::Game
-                              : players && map    ? chat::Place::Pregame
-                                                  : chat::Place::Hub;
+    const chat::Place place = chat::ClassifySidebar(lines, id);
     chat::SetPlace(place, id);
     // For a moment after the game starts the tab list still holds the scrambled pregame names
     // (random 10-character names); wait for the real ones before using it.

@@ -26,4 +26,8 @@ struct View {
 void Update(const std::string& playerQuestsJson);
 View Get();
 
+// When the current quest period started, in Unix ms: dailies reset at midnight Eastern time,
+// weeklies on Thursday night (the start of Friday). nowMs is the current time in Unix ms.
+long long ResetStartMs(bool weekly, long long nowMs);
+
 }  // namespace goose::quests

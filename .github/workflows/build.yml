@@ -1,0 +1,43 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # git describe needs the history and tags for the version
+
+      - uses: actions/setup-java@v4  # only its jni.h is used
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure
+        run: cmake -B build -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = git describe --tags --always --dirty
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item build/Release/Gooseify.exe, build/Release/gooseify.dll, README.md, LICENSE dist/
+          # Symbols, so crash offsets from a release build can be turned into function names.
+          Copy-Item build/Release/gooseify.pdb dist/ -ErrorAction SilentlyContinue
+          Compress-Archive dist/* "Gooseify-$version.zip"
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Gooseify-${{ env.VERSION }}
+          path: Gooseify-*.zip

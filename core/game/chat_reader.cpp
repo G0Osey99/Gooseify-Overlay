@@ -11,6 +11,7 @@
 #include "config.h"
 #include "game/autoplay.h"
 #include "game/chat.h"
+#include "game/parse.h"
 #include "stats/hypixel.h"
 #include "util/crash.h"
 
@@ -47,24 +48,9 @@ bool TagsSupported() {
            Has(newChatComponentText) && Has(getChatComponent);
 }
 
-// The sender of a player chat line, or "" for anything else.
-// Covers "[150✫] [MVP+] Name: hi", "Party > [VIP] Name: hi", "Guild > Name [TAG]: hi", "From [MVP+] Name: hi".
-std::string ChatSender(const std::string& plain) {
-    static const std::regex re(
-        R"(^(?:(?:Party|Guild|Officer) > |From |To )?((?:\[[^\]]+\] )*)([A-Za-z0-9_]{1,16})(?: \[[^\]]+\])?: )");
-    std::smatch m;
-    if (!std::regex_search(plain, m, re)) return {};
-    if (m[1].str().find("[NPC]") != std::string::npos) return {};
-    // Server lines shaped like chat ("ONLINE: a, b" from /who, "Tip: ...").
-    static const std::unordered_set<std::string> kServerWords = {"ONLINE", "Tip", "TIP", "Note", "NOTE", "Warning",
-                                                                 "WARNING", "Hint", "Reminder", "Objective"};
-    if (m[1].length() == 0 && kServerWords.count(m[2].str())) return {};
-    return m[2].str();
-}
-
 void ConsiderForTag(JNIEnv* env, jobject line, const std::string& text) {
     if (!Cfg().chatTags || !TagsSupported() || g_pendingTags.size() >= kMaxPendingTags) return;
-    const std::string name = ChatSender(chat::StripColors(text));
+    const std::string name = chat::ChatSender(chat::StripColors(text));
     if (name.empty()) return;
     stats::Request(name);
     g_pendingTags.push_back({env->NewGlobalRef(line), name, GetTickCount64() + kTagWaitMs});

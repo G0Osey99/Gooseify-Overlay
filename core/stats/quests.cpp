@@ -63,25 +63,6 @@ bool LoadDefs() {
     return true;
 }
 
-// Hypixel resets quests at midnight Eastern time: dailies every day, weeklies on Thursday night
-// (so at the start of Friday). Returns that moment in Unix milliseconds.
-long long ResetStartMs(bool weekly) {
-    using namespace std::chrono;
-    const auto now = system_clock::now();
-    const year y = year_month_day{floor<days>(now)}.year();
-    // US daylight saving: second Sunday of March 07:00 UTC to first Sunday of November 06:00 UTC.
-    const sys_days dstStart = sys_days{y / March / Sunday[2]};
-    const sys_days dstEnd = sys_days{y / November / Sunday[1]};
-    const bool dst = now >= dstStart + hours(7) && now < dstEnd + hours(6);
-    const auto offset = hours(dst ? -4 : -5);
-    const auto local = now + offset;
-    sys_days day{floor<days>(local)};
-    if (weekly)
-        while (weekday{day} != Friday) day -= days(1);
-    const auto resetUtc = time_point_cast<milliseconds>(sys_time<milliseconds>(day) - offset);
-    return resetUtc.time_since_epoch().count();
-}
-
 long long Number(const nlohmann::json& j) {
     return j.is_number() ? j.get<long long>() : 0;
 }
@@ -106,7 +87,9 @@ void Update(const std::string& playerQuestsJson) {
 
     const auto player = playerQuestsJson.empty() ? nlohmann::json::object()
                                                  : nlohmann::json::parse(playerQuestsJson, nullptr, false);
-    const long long dailyStart = ResetStartMs(false), weeklyStart = ResetStartMs(true);
+    const long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::system_clock::now().time_since_epoch()).count();
+    const long long dailyStart = ResetStartMs(false, nowMs), weeklyStart = ResetStartMs(true, nowMs);
     std::lock_guard lock(g_mu);
     View v;
     v.ready = true;

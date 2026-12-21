@@ -1,5 +1,7 @@
 #include "core.h"
 
+#include "version.h"
+
 #include <atomic>
 
 #include "config.h"
@@ -39,7 +41,7 @@ void Run(HMODULE self) {
     HANDLE instance = ClaimInstance();
     if (!instance) FreeLibraryAndExitThread(self, 0);  // already loaded in this game
     crash::InstallTerminateHandler();
-    GLOG("---- Gooseify loaded ----");
+    GLOG("---- Gooseify %s loaded ----", GOOSE_VERSION);
     LoadConfig();
     stats::SetApiKey(Cfg().hypixelApiKey);
     stats::providers::ApplyConfig();

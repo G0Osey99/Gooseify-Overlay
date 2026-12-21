@@ -32,6 +32,16 @@ cmake --build build --config Release
 
 The first configure downloads ImGui, MinHook and nlohmann/json. The output goes to `build\Release\`: `Gooseify.exe` and `gooseify.dll`.
 
+Unit tests (chat and sidebar parsing, trap matching, star levels, quest resets, each blacklist service's reply format):
+
+```powershell
+ctest --test-dir build -C Release --output-on-failure
+```
+
+The version comes from `git describe` and is refreshed on every build. It shows in the log's first line and in the menu's Debug tab. Tag a commit (`git tag v0.6.0`) to get a readable version instead of a commit hash.
+
+GitHub Actions (`.github/workflows/build.yml`) builds Release on every push and pull request, runs the tests, and uploads a zip with the exe, the DLL, its symbols, the README and the license.
+
 ## Run
 
 1. Start Minecraft 1.8.9 and join Hypixel.

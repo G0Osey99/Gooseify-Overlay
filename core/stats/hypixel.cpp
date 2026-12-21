@@ -309,20 +309,6 @@ BedwarsStats LookupNow(const std::string& name, std::string* questsJson) {
     return Lookup(name, key, questsJson);
 }
 
-double BedwarsStar(long long xp) {
-    // Each prestige is 100 levels and 487,000 XP. Levels 1-4 of a prestige cost 500/1000/2000/3500, the rest 5000.
-    constexpr long long kPerPrestige = 487000;
-    constexpr long long kEarly[] = {500, 1000, 2000, 3500};
-    double level = 100.0 * (double)(xp / kPerPrestige);
-    long long rest = xp % kPerPrestige;
-    for (long long cost : kEarly) {
-        if (rest < cost) return level + (double)rest / cost;
-        rest -= cost;
-        level += 1;
-    }
-    return level + (double)rest / 5000.0;
-}
-
 void Start() {
     if (g_running.exchange(true)) return;
     LoadDiskCache();

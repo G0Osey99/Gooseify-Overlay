@@ -84,9 +84,12 @@ add_library(gooseify_core SHARED
   core/stats/providers.cpp
   core/stats/session.cpp
   core/stats/quests.cpp
+  core/stats/calc.cpp
+  core/stats/tag_parse.cpp
   core/stats/encounters.cpp
   core/game/jvm.cpp
   core/game/chat.cpp
+  core/game/parse.cpp
   core/game/autoplay.cpp
   core/game/game.cpp
   core/game/chat_reader.cpp
@@ -107,6 +110,17 @@ add_library(gooseify_core SHARED
   core/ui/menu.cpp
   core/ui/ui.cpp)
 set_target_properties(gooseify_core PROPERTIES OUTPUT_NAME gooseify)
+
+# --- Version: `git describe` into generated/version.h, refreshed on every build ---
+set(GOOSE_GENERATED "${CMAKE_BINARY_DIR}/generated")
+set(GOOSE_VERSION_ARGS -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${GOOSE_GENERATED}/version.h -P ${CMAKE_SOURCE_DIR}/cmake/version.cmake)
+execute_process(COMMAND ${CMAKE_COMMAND} ${GOOSE_VERSION_ARGS})  # so the header exists right after configure
+add_custom_target(gooseify_version
+  COMMAND ${CMAKE_COMMAND} ${GOOSE_VERSION_ARGS}
+  BYPRODUCTS ${GOOSE_GENERATED}/version.h
+  COMMENT "Reading Gooseify's version from git")
+add_dependencies(gooseify_core gooseify_version)
+target_include_directories(gooseify_core PRIVATE ${GOOSE_GENERATED})
 target_include_directories(gooseify_core PRIVATE core "${GOOSE_JDK}/include" "${GOOSE_JDK}/include/win32")
 target_compile_definitions(gooseify_core PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_link_libraries(gooseify_core PRIVATE imgui minhook nlohmann_json::nlohmann_json winhttp)
@@ -120,3 +134,17 @@ add_executable(gooseify_launcher launcher/main.cpp)
 set_target_properties(gooseify_launcher PROPERTIES OUTPUT_NAME Gooseify)
 target_compile_definitions(gooseify_launcher PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 add_dependencies(gooseify_launcher gooseify_core)
+
+# --- Unit tests: the pure parsing and maths, no game needed. Run with: ctest -C Release ---
+option(GOOSE_TESTS "Build the unit tests (gooseify_tests)" ON)
+if(GOOSE_TESTS)
+  enable_testing()
+  add_executable(gooseify_tests
+    tests/tests.cpp
+    core/game/parse.cpp
+    core/stats/calc.cpp
+    core/stats/tag_parse.cpp)
+  target_include_directories(gooseify_tests PRIVATE core)
+  target_link_libraries(gooseify_tests PRIVATE nlohmann_json::nlohmann_json)
+  add_test(NAME unit COMMAND gooseify_tests)
+endif()

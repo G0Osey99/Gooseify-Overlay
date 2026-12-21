@@ -1,4 +1,5 @@
 #include "stats/providers.h"
+#include "stats/tag_parse.h"
 
 #include <windows.h>
 
@@ -22,6 +23,9 @@
 #include "util/paths.h"
 
 namespace goose::stats::providers {
+
+using parse::Field;
+using parse::Str;
 
 namespace {
 using json = nlohmann::json;
@@ -71,57 +75,6 @@ std::atomic<bool> g_running{false};
 
 // ---------- helpers ----------
 
-const json* Field(const json& o, const char* key) {
-    if (!o.is_object()) return nullptr;
-    auto it = o.find(key);
-    return it == o.end() ? nullptr : &*it;
-}
-
-std::string Str(const json& o, const char* key) {
-    const json* v = Field(o, key);
-    return v && v->is_string() ? v->get<std::string>() : std::string();
-}
-
-// "blatant_cheater" -> "BC"
-std::string Initials(const std::string& type) {
-    std::string out;
-    bool start = true;
-    for (char c : type) {
-        if (c == '_' || c == ' ' || c == '-') {
-            start = true;
-        } else if (start) {
-            out += (char)toupper((unsigned char)c);
-            start = false;
-        }
-    }
-    return out.empty() ? "?" : out;
-}
-
-// "blatant_cheater" -> "Blatant cheater"
-std::string Label(const std::string& type) {
-    std::string out = type;
-    for (char& c : out)
-        if (c == '_') c = ' ';
-    if (!out.empty()) out[0] = (char)toupper((unsigned char)out[0]);
-    return out;
-}
-
-unsigned ColorFor(const std::string& type) {
-    if (type.find("cheat") != std::string::npos || type.find("hack") != std::string::npos ||
-        type.find("blatant") != std::string::npos || type.find("closet") != std::string::npos)
-        return 0xFF5555;
-    if (type.find("snip") != std::string::npos) return 0xFFAA00;
-    if (type.find("caution") != std::string::npos || type.find("risk") != std::string::npos) return 0xFFFF55;
-    return 0xAAAAAA;
-}
-
-unsigned ParseHex(const std::string& s, unsigned fallback) {
-    if (s.size() != 7 || s[0] != '#') return fallback;
-    char* end = nullptr;
-    unsigned long v = strtoul(s.c_str() + 1, &end, 16);
-    return end && *end == 0 ? (unsigned)v : fallback;
-}
-
 Result FromStatus(const http::Response& r, std::string& err) {
     if (r.status == 0) {
         err = "network: " + r.error;
@@ -139,12 +92,6 @@ Result FromStatus(const http::Response& r, std::string& err) {
     return Result::Fail;
 }
 
-std::string Undash(std::string u) {
-    std::erase(u, '-');
-    for (char& c : u) c = (char)tolower((unsigned char)c);
-    return u;
-}
-
 void SetTags(const Job& job, const char* source, std::vector<Tag> tags) {
     stats::Update(job.name, [&](BedwarsStats& s) {
         if (s.uuid != job.uuid) return;  // the cache moved on to someone else with this name
@@ -155,51 +102,12 @@ void SetTags(const Job& job, const char* source, std::vector<Tag> tags) {
 
 // ---------- Urchin (Coral API) ----------
 
-// Urchin's monthly session is a diff of the player's Hypixel data. A changed number is the bare
-// difference; a field that appeared is {"old": null, "new": total}, which is not a monthly figure.
-// 1: found, 0: not in the diff (unchanged), -1: present but unusable.
-int FindDelta(const json& node, const std::string& key, long long& out) {
-    if (!node.is_object()) return 0;
-    for (auto it = node.begin(); it != node.end(); ++it) {
-        if (it.key() == key) {
-            const json& v = it.value();
-            if (v.is_number()) {
-                out = v.get<long long>();
-                return 1;
-            }
-            const json* o = Field(v, "old");
-            const json* n = Field(v, "new");
-            if (o && n && o->is_number() && n->is_number()) {
-                out = n->get<long long>() - o->get<long long>();
-                return 1;
-            }
-            return -1;
-        }
-        if (int r = FindDelta(it.value(), key, out)) return r;
-    }
-    return 0;
-}
-
 Result Urchin(const Job& job, const Keys& k, std::string& err) {
     const http::Headers h{{L"X-API-Key", paths::Widen(k.urchin)}};
     auto r = http::Get("https://api.urchin.gg/v3/player/tags?player=" + job.uuid, h);
     std::vector<Tag> tags;
     if (r.status == 200) {
-        auto j = json::parse(r.body, nullptr, false);
-        const json* arr = Field(j, "tags");
-        if (arr && arr->is_array()) {
-            for (const auto& t : *arr) {
-                std::string type = Str(t, "tag_type");
-                if (type.empty()) continue;
-                Tag tag;
-                tag.source = "Urchin";
-                tag.shortText = Initials(type);
-                tag.label = Label(type);
-                tag.reason = Str(t, "reason");
-                tag.color = ColorFor(type);
-                tags.push_back(std::move(tag));
-            }
-        }
+        tags = parse::UrchinTags(json::parse(r.body, nullptr, false));
     } else if (r.status != 404) {
         return FromStatus(r, err);
     }
@@ -218,8 +126,8 @@ Result Urchin(const Job& job, const Keys& k, std::string& err) {
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true)) GLOG("urchin monthly: first delta %.300s", delta->dump().c_str());
     long long fk = 0, fd = 0;
-    int a = FindDelta(*delta, "final_kills_bedwars", fk);
-    int b = FindDelta(*delta, "final_deaths_bedwars", fd);
+    int a = parse::FindDelta(*delta, "final_kills_bedwars", fk);
+    int b = parse::FindDelta(*delta, "final_deaths_bedwars", fd);
     if (a < 0 || b < 0) return Result::Ok;  // the month started before Urchin's first snapshot
     stats::Update(job.name, [&](BedwarsStats& s) {
         if (s.uuid != job.uuid) return;
@@ -236,23 +144,7 @@ Result Xadia(const Job& job, const Keys& k, std::string& err) {
                        {{L"X-API-Key", paths::Widen(k.xadia)}});
     std::vector<Tag> tags;
     if (r.status == 200) {
-        auto j = json::parse(r.body, nullptr, false);
-        const json* arr = Field(j, "tags");
-        if (arr && arr->is_array()) {
-            for (const auto& t : *arr) {
-                std::string type = Str(t, "type");
-                if (type.empty()) continue;
-                Tag tag;
-                tag.source = "Xadia";
-                tag.shortText = type == "legit_sniper" ? "LS" : Initials(type);
-                tag.label = Str(t, "label").empty() ? Label(type) : Str(t, "label");
-                tag.reason = Str(t, "reason");
-                tag.color = ParseHex(Str(t, "color"), ColorFor(type));
-                const json* v = Field(t, "verified");
-                tag.verified = !(v && v->is_boolean() && !v->get<bool>());  // null: type has no voting
-                tags.push_back(std::move(tag));
-            }
-        }
+        tags = parse::XadiaTags(json::parse(r.body, nullptr, false));
     } else if (r.status != 404) {
         return FromStatus(r, err);
     }
@@ -267,30 +159,7 @@ Result Watcher(const Job& job, const Keys& k, std::string& err) {
                        {{L"Authorization", L"Bearer " + paths::Widen(k.watcher)}});
     std::vector<Tag> tags;
     if (r.status == 200) {
-        auto j = json::parse(r.body, nullptr, false);
-        const json* listed = Field(j, "blacklisted");
-        const json* entry = Field(j, "entry");
-        if (listed && listed->is_boolean() && listed->get<bool>() && entry && entry->is_object() &&
-            Undash(Str(*entry, "uuid")) == Undash(job.uuid)) {
-            std::string type;
-            const json* types = Field(*entry, "type");
-            if (types && types->is_array() && !types->empty() && (*types)[0].is_string()) type = (*types)[0];
-            bool evidenced = false;
-            const json* status = Field(*entry, "status");
-            if (status && status->is_array())
-                for (const auto& s : *status) evidenced |= s.is_string() && s.get<std::string>() == "evidenced";
-            Tag tag;
-            tag.source = "Watcher";
-            tag.shortText = type == "blatant" ? "BC" : type == "closet" ? "CC" : type.empty() ? "W" : Initials(type);
-            tag.label = type == "blatant"  ? "Blatant cheater"
-                        : type == "closet" ? "Closet cheater"
-                        : type.empty()     ? "Blacklisted"
-                                           : Label(type);
-            tag.reason = Str(*entry, "detail");
-            tag.color = type == "annoying" ? 0xFFFF55 : type == "sniper" ? 0xFFAA00 : 0xFF5555;
-            tag.verified = evidenced;
-            tags.push_back(std::move(tag));
-        }
+        tags = parse::WatcherTags(json::parse(r.body, nullptr, false), job.uuid);
     } else if (r.status != 404) {
         return FromStatus(r, err);
     }
@@ -334,47 +203,7 @@ Result BordicTags(const Job& job, const Keys& k, std::vector<Tag>& out, std::str
     auto j = json::parse(r.body, nullptr, false);
     const json* arr = Field(j, "tags");
     if (!arr || !arr->is_array()) return Result::Ok;
-    for (const auto& t : *arr) {
-        if (!t.is_object()) continue;
-        Tag tag;
-        tag.source = "Bordic";
-        tag.shortText = Str(t, "text");
-        if (tag.shortText.empty()) {
-            // No text: use the icon, e.g. "mdi-alpha-s-circle" -> "S", "mdi-account-alert" -> "A".
-            std::string icon = Str(t, "icon");
-            if (icon.rfind("mdi-", 0) == 0) icon = icon.substr(4);
-            if (icon.rfind("alpha-", 0) == 0 && icon.size() > 6) tag.shortText = std::string(1, (char)toupper((unsigned char)icon[6]));
-            else if (!icon.empty()) tag.shortText = std::string(1, (char)toupper((unsigned char)icon[0]));
-            else tag.shortText = "?";
-        }
-        tag.label = Str(t, "tooltip");
-        if (tag.label.empty()) tag.label = tag.shortText;
-        if (tag.shortText.size() > 12) tag.shortText = tag.shortText.substr(0, 12);
-
-        // Each Bordic tag is one fact, told apart by its tooltip:
-        //   "59ms"  "±7ms"                              ping: the PING column shows it, so dropped
-        //   "19d"   "Playtime gap (ended 1mo8h ago)"    the account was away that long: shown, orange
-        //   "EN"    "Alternative language: ENGLISH"     dropped (not wanted)
-        //   "SL"    "Safelisted by System (8mo1w ago)"  shown, green
-        // Anything else (blacklist marks) is a warning and can raise a notification.
-        static const std::regex pingText(R"(^\d+ms$)");
-        const std::string& tip = tag.label;
-        if (std::regex_match(tag.shortText, pingText) || tip.rfind("\xC2\xB1", 0) == 0) continue;
-        if (tip.rfind("Alternative language", 0) == 0) continue;
-        const json* color = Field(t, "color");
-        tag.color = color && color->is_number() ? (unsigned)color->get<double>() & 0xFFFFFF : 0xAAAAAA;
-        if (tip.rfind("Safelisted", 0) == 0 || tag.shortText == "SL") {
-            tag.color = 0x55FF55;
-            tag.info = true;
-            tag.legendText = "Safelisted";
-        } else if (tip.rfind("Playtime gap", 0) == 0) {
-            tag.color = 0xFFAA00;
-            tag.info = true;
-            tag.legendBadge = "19d";
-            tag.legendText = "Playtime gap, how long the account was away";
-        }
-        out.push_back(std::move(tag));
-    }
+    for (auto& tag : parse::BordicTags(*arr)) out.push_back(std::move(tag));
     static std::atomic<bool> logged{false};
     if (!arr->empty() && !logged.exchange(true)) GLOG("bordic tags: first reply %.400s", arr->dump().c_str());
     // Log each new kind of tooltip once, so new tag kinds can be classified.
