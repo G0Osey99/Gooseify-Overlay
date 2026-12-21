@@ -206,4 +206,30 @@ if(GOOSE_TESTS)
   target_compile_definitions(gooseify_chat_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
   target_link_libraries(gooseify_chat_tests PRIVATE nlohmann_json::nlohmann_json)
   add_test(NAME chat COMMAND gooseify_chat_tests)
+
+  # What's read from the game, against a stand-in for its Java side; Session Stats and quests.
+  add_executable(gooseify_game_tests
+    tests/game_tests.cpp
+    core/game/sidebar.cpp
+    core/game/hud.cpp
+    core/game/generators.cpp
+    core/game/parse.cpp
+    core/stats/session.cpp
+    core/stats/quests.cpp
+    core/stats/calc.cpp
+    core/stats/modes.cpp)
+  target_include_directories(gooseify_game_tests PRIVATE core tests "${GOOSE_JDK}/include" "${GOOSE_JDK}/include/win32")
+  target_compile_definitions(gooseify_game_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+  target_link_libraries(gooseify_game_tests PRIVATE nlohmann_json::nlohmann_json)
+  add_test(NAME game COMMAND gooseify_game_tests)
+  add_test(NAME session COMMAND gooseify_game_tests session)
+  add_test(NAME quests COMMAND gooseify_game_tests quests)
+
+  # Requests, against a server of its own on this PC.
+  add_executable(gooseify_http_tests tests/http_tests.cpp core/net/http.cpp core/util/paths.cpp)
+  target_include_directories(gooseify_http_tests PRIVATE core ${GOOSE_GENERATED})
+  target_compile_definitions(gooseify_http_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+  target_link_libraries(gooseify_http_tests PRIVATE winhttp ws2_32)
+  add_dependencies(gooseify_http_tests gooseify_version)
+  add_test(NAME http COMMAND gooseify_http_tests)
 endif()

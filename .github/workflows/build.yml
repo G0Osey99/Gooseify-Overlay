@@ -24,7 +24,7 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release --output-on-failure --parallel 4
 
       - name: Package
         shell: pwsh
@@ -32,7 +32,12 @@ jobs:
           $version = git describe --tags --always --dirty
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item build/Release/Gooseify.exe, build/Release/gooseify.dll, README.md, LICENSE dist/
-          Copy-Item assets/fonts/*-LICENSE.txt dist/  # Inter (OFL) and Lucide (ISC) are inside the DLL
+          # Everything the DLL is built from. Their licences ask to go along with every copy.
+          New-Item -ItemType Directory dist/licenses | Out-Null
+          Copy-Item assets/fonts/*-LICENSE.txt dist/licenses/  # Inter (OFL) and Lucide (ISC)
+          Copy-Item build/_deps/imgui-src/LICENSE.txt dist/licenses/DearImGui-LICENSE.txt
+          Copy-Item build/_deps/minhook-src/LICENSE.txt dist/licenses/MinHook-LICENSE.txt
+          Copy-Item build/_deps/json-src/LICENSE.MIT dist/licenses/nlohmann-json-LICENSE.txt
           # Symbols, so crash offsets from a release build can be turned into function names.
           Copy-Item build/Release/gooseify.pdb dist/ -ErrorAction SilentlyContinue
           Compress-Archive dist/* "Gooseify-$version.zip"
@@ -42,6 +47,13 @@ jobs:
         with:
           name: Gooseify-${{ env.VERSION }}
           path: Gooseify-*.zip
+
+  # The Minecraft names Gooseify looks up, against MCP's own list.
+  mappings:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/check_mappings.py
 
   # The UI drawn with sample data, as PNGs to look at in the run's artifacts.
   preview:
@@ -55,8 +67,16 @@ jobs:
       - name: Draw
         run: |
           mkdir -p preview
-          build-preview/gooseify_preview preview 1920 1080
+          # Fails if HUDs cover each other at any of these sizes.
+          failed=0
+          for size in "854 480" "1280 720" "1920 1080"; do
+            dir="preview/${size/ /x}"
+            mkdir -p "$dir"
+            build-preview/gooseify_preview "$dir" $size || failed=1
+          done
+          exit $failed
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: ui-preview
-          path: preview/*.png
+          path: preview/

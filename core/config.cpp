@@ -172,7 +172,6 @@ void LoadConfig() {
         g_cfg.requeueOnElimination = Value(j, "requeueOnElimination", g_cfg.requeueOnElimination);
         g_cfg.requeueDelay = std::clamp(Value(j, "requeueDelay", g_cfg.requeueDelay), 1.0f, 15.0f);
         g_cfg.notifications = Value(j, "notifications", g_cfg.notifications);
-        g_cfg.notifyCorner = std::clamp(Value(j, "notifyCorner", g_cfg.notifyCorner), 0, 3);
         g_cfg.tabKeyUnboundFrom = Value(j, "tabKeyUnboundFrom", 0);
         g_cfg.notifyX = Value(j, "notifyX", -1.0f);
         g_cfg.notifyY = Value(j, "notifyY", -1.0f);
@@ -298,7 +297,6 @@ static nlohmann::json ToJson() {
         {"requeueOnElimination", g_cfg.requeueOnElimination},
         {"requeueDelay", g_cfg.requeueDelay},
         {"notifications", g_cfg.notifications},
-        {"notifyCorner", g_cfg.notifyCorner},
         {"notifySeconds", g_cfg.notifySeconds},
         {"tabKeyUnboundFrom", g_cfg.tabKeyUnboundFrom},
         {"notifyX", g_cfg.notifyX},

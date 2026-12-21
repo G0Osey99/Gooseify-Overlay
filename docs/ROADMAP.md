@@ -6,7 +6,7 @@ Replanned 2026-12-21 after an audit of the whole app (injection, game reading, s
 
 What's next, in order:
 
-1. **M9.5 — Audit fixes** — bugs the audit found by reading the code and running parts of it against made-up input. None has been seen in the game yet, and a few depend on Hypixel's exact wording.
+1. **M9.5 — Audit fixes** — *done, to be checked in game.* Bugs the audit found by reading the code and running parts of it against made-up input. A few fixes depend on Hypixel's exact wording.
 2. **M9.6 — Hypixel's rules** — small changes to make now, and questions only Hypixel can answer.
 3. **M9.7 — More for each game** — the missing features worth the most.
 4. **M10 — Public release** — parked until M9.6's questions are answered.
@@ -18,71 +18,76 @@ Finished: M5, M6, M7, M7.5, M8 and M9. They're kept below for reference. Sizes: 
 
 ## M9.5 — Audit fixes
 
+*Done on the branch `m9.5-audit-fixes`; to be checked in game.* Left out, with reasons:
+- ~~Watcher's bulk lookup~~: Watcher is asked about one player at a time, your lobby first. Which of its statuses means confirmed still needs one real reply (see In-game checks).
+- ~~Badlion's names~~ in the mapping table: its README entry is corrected instead.
+- A crash inside Java itself is only in Java's own report (`hs_err_pid….log`), which the log points to.
+
 ### Part 1: Nothing gets lost
-- **Right Shift while typing** (S): a capital typed with it in Minecraft's chat opens the menu, and in the note editor closes it and loses the note. The menu key has to leave text alone.
-- **Dead key after the menu** (S): hold W, open the menu, let go, close it, and the next W press does nothing. Let key releases through to the game.
-- **Locked files** (S): if notes, settings or encounters can't be opened at the start, the next save replaces them. Tell "missing" from "can't open", and don't save until they've loaded. Keep a copy of a damaged encounters.json too.
-- **Two games at once** (M): each overwrites the other's notes, encounters and settings. Merge before saving.
-- **Crash while unloading** (S): a long Bordic tag cut in the middle of a letter makes the last save throw.
-- **Notes on nicks** (S): a note on a nick moves to the real owner of that name for good. Mark such notes and never tie them to an account.
-- **Encounters** (M): keep the UUID so renamed players keep their history, leave nicks out, prune old entries, and count a game once after a re-inject (`mini12A` and `m12A` are the same server).
+- [x] **Right Shift while typing** (S): a capital typed with it in Minecraft's chat opens the menu, and in the note editor closes it and loses the note. The menu key has to leave text alone.
+- [x] **Dead key after the menu** (S): hold W, open the menu, let go, close it, and the next W press does nothing. Let key releases through to the game.
+- [x] **Locked files** (S): if notes, settings or encounters can't be opened at the start, the next save replaces them. Tell "missing" from "can't open", and don't save until they've loaded. Keep a copy of a damaged encounters.json too.
+- [x] **Two games at once** (M): each overwrites the other's notes, encounters and settings. Merge before saving.
+- [x] **Crash while unloading** (S): a long Bordic tag cut in the middle of a letter makes the last save throw.
+- [x] **Notes on nicks** (S): a note on a nick moves to the real owner of that name for good. Mark such notes and never tie them to an account.
+- [x] **Encounters** (M): keep the UUID so renamed players keep their history, leave nicks out, prune old entries, and count a game once after a re-inject (`mini12A` and `m12A` are the same server).
 
 ### Part 2: The right stats, in time
-- **Hub chat uses up Hypixel's limit** (S): everyone who talks costs a request, and a game's players can then stay loading. Keep a reserve for your lobby, and leave public hub chat out unless it's asked for.
-- **Tags come too late** (S, then M): tag services answer in the order asked, so chat and old lobbies go first (15 s for one player in a test). Your lobby first, drop players from lobbies you've left, then use the services' bulk lookups.
-- **Watcher** (S): look up by UUID, not name; read every type, not only the first; check which status counts as confirmed (needs one real reply).
-- **A reply that can't be read looks like "no tags"** (S): show it as failed.
-- **A refused service key** (S): try again after 10 minutes, and whenever Save is pressed. Follow `Retry-After`.
-- **Dropped connections** (S): half a reply counts as a good one. Treat it as a network error, so it's tried again.
-- **Monthly FKDR** (S): can show lifetime numbers when Urchin has no baseline.
-- **Tag wording** (S): Urchin's *confirmed* and *closet* cheater are both `CC`, and *replays needed* counts as a warning.
-- **Switching accounts in the game** (S): your name is read once, so Session Stats and your own row stay on the old account.
+- [x] **Hub chat uses up Hypixel's limit** (S): everyone who talks costs a request, and a game's players can then stay loading. Keep a reserve for your lobby, and leave public hub chat out unless it's asked for.
+- [x] **Tags come too late** (S, then M): tag services answer in the order asked, so chat and old lobbies go first (15 s for one player in a test). Your lobby first, drop players from lobbies you've left, then use the services' bulk lookups.
+- [x] **Watcher** (S): look up by UUID, not name; read every type, not only the first; check which status counts as confirmed (needs one real reply).
+- [x] **A reply that can't be read looks like "no tags"** (S): show it as failed.
+- [x] **A refused service key** (S): try again after 10 minutes, and whenever Save is pressed. Follow `Retry-After`.
+- [x] **Dropped connections** (S): half a reply counts as a good one. Treat it as a network error, so it's tried again.
+- [x] **Monthly FKDR** (S): can show lifetime numbers when Urchin has no baseline.
+- [x] **Tag wording** (S): Urchin's *confirmed* and *closet* cheater are both `CC`, and *replays needed* counts as a warning.
+- [x] **Switching accounts in the game** (S): your name is read once, so Session Stats and your own row stay on the old account.
 
 ### Part 3: Reading the game
-- **Old lobby stays on screen** (S) after a disconnect or Limbo, and the next game can be saved under the old server.
-- **Players vanish while they're dead** (S–M): the overlay copies the tab list each second, so rows and team averages jump. Keep the game's roster and dim who's missing.
-- **AutoGG never fires in Duels, AutoGL only in Bed Wars** (S–M), though the menu promises every game.
-- **Auto requeue in other games** (S): another game's "1st Killer" line can send you to Bed Wars.
-- **Generator timers** (M): emerald times are wrong with four teams, and tiers don't move on while you're away.
-- **Other games read as Duels** (S): a Murder Mystery lobby with "Mode: Classic" becomes Classic Duels.
-- **Lines anyone can type** (S): "Protect your bed…" in chat sets off AutoGL and live counting.
-- **Trap names** (S): add the Reveal and Blindness traps, with who set them off. In Castle the line starts with the bed's name.
-- **Your own final death** (S) counts as a kill when the line starts "Name's heart was…".
-- **Party of strangers** (S): joins that pile up while loading look like a party.
-- **AutoGL in team modes** (S): `/ac` probably reaches only your team.
-- **Chat tags** (S): lines such as "Winner: Red" are looked up as players.
-- **Hypixel in another language** (S): nothing is recognised. Notice it and say so.
-- **`latest.log` fallback** (S–M): stops at midnight, may follow another launcher's log, and probably misses coloured lines.
+- [x] **Old lobby stays on screen** (S) after a disconnect or Limbo, and the next game can be saved under the old server.
+- [x] **Players vanish while they're dead** (S–M): the overlay copies the tab list each second, so rows and team averages jump. Keep the game's roster and dim who's missing.
+- [x] **AutoGG never fires in Duels, AutoGL only in Bed Wars** (S–M), though the menu promises every game.
+- [x] **Auto requeue in other games** (S): another game's "1st Killer" line can send you to Bed Wars.
+- [x] **Generator timers** (M): emerald times are wrong with four teams, and tiers don't move on while you're away.
+- [x] **Other games read as Duels** (S): a Murder Mystery lobby with "Mode: Classic" becomes Classic Duels.
+- [x] **Lines anyone can type** (S): "Protect your bed…" in chat sets off AutoGL and live counting.
+- [x] **Trap names** (S): add the Reveal and Blindness traps, with who set them off. In Castle the line starts with the bed's name.
+- [x] **Your own final death** (S) counts as a kill when the line starts "Name's heart was…".
+- [x] **Party of strangers** (S): joins that pile up while loading look like a party.
+- [x] **AutoGL in team modes** (S): `/ac` probably reaches only your team.
+- [x] **Chat tags** (S): lines such as "Winner: Red" are looked up as players.
+- [x] **Hypixel in another language** (S): nothing is recognised. Notice it and say so.
+- [x] **`latest.log` fallback** (S–M): stops at midnight, may follow another launcher's log, and probably misses coloured lines.
 
 ### Part 4: UI
-- **Panels over each other** (M): at 854 x 480 with 16 players, Session Stats hides about eight names; it also happens at 1280 x 720. Move default HUDs apart. Same for the Streaming profile, and for notifications over Quests.
-- **Tab list in big lobbies** (M): one column with no limit, so about 35 of 80 players fit at 1080p. Wrap it like the game does.
-- **Gray and blue teams are too dark** (S): 2.5:1 and 3.6:1 contrast, against DESIGN.md's 4.5:1.
-- **HUD editor's Size slider** (S) moves under the pointer while it's dragged, and jumps between sizes.
-- **One failed lookup widens the whole table** (S).
-- **Unverified tags** (S) are only dimmer (2.1:1). Give them a mark, such as `BC?`.
-- **Text under 12 px** (M) when a HUD is made smaller.
-- **Search** (S–M): settings show under the wrong page, and "color", "opacity" and theme names find nothing.
-- **Controls that mislead** (S): column chips ticked for columns that can't show; "Show a test" does nothing with party alerts off; Enter doesn't save a key; "Clear history" stays armed after you leave the page.
-- **Undo** (S–M): applying a layout profile overwrites an unsaved one, and deleting a profile takes one click.
-- **Smaller**: unlabelled colour steps, a new session's 0.00 shown as bad, opacity low enough to be unreadable, off switches that barely show, rows that move as stats load.
+- [x] **Panels over each other** (M): at 854 x 480 with 16 players, Session Stats hides about eight names; it also happens at 1280 x 720. Move default HUDs apart. Same for the Streaming profile, and for notifications over Quests.
+- [x] **Tab list in big lobbies** (M): one column with no limit, so about 35 of 80 players fit at 1080p. Wrap it like the game does.
+- [x] **Gray and blue teams are too dark** (S): 2.5:1 and 3.6:1 contrast, against DESIGN.md's 4.5:1.
+- [x] **HUD editor's Size slider** (S) moves under the pointer while it's dragged, and jumps between sizes.
+- [x] **One failed lookup widens the whole table** (S).
+- [x] **Unverified tags** (S) are only dimmer (2.1:1). Give them a mark, such as `BC?`.
+- [x] **Text under 12 px** (M) when a HUD is made smaller.
+- [x] **Search** (S–M): settings show under the wrong page, and "color", "opacity" and theme names find nothing.
+- [x] **Controls that mislead** (S): column chips ticked for columns that can't show; "Show a test" does nothing with party alerts off; Enter doesn't save a key; "Clear history" stays armed after you leave the page.
+- [x] **Undo** (S–M): applying a layout profile overwrites an unsaved one, and deleting a profile takes one click.
+- [x] **Smaller**: unlabelled colour steps, a new session's 0.00 shown as bad, opacity low enough to be unreadable, off switches that barely show, rows that move as stats load.
 
 ### Part 5: Launcher and first run
-- **Launcher messages** (S): started with a double-click, the window closes before they can be read. A load that takes over 15 s is reported as done.
-- **Injecting while the game is loading** (S–M): the game is looked for once, so Gooseify stays half working. Keep trying.
-- **API key** (S): trim spaces, add an *Open page* button, show the result where the key was entered, and say that development keys expire.
-- **Not 1.8.9** (S–M): newer versions are accepted. Refuse them with a reason.
-- **Native crashes** (M) leave nothing in the log.
-- **Unloading** (S–M): cancel requests in progress and close the connection, and count frames still inside our code instead of waiting 100 ms.
-- **Plain-text keys** (S) can stay in an old `config.damaged-*.json`.
-- **Smaller**: Alt+F4 does nothing with the menu open; a menu left open keeps taking the pointer from other windows; failed saves are only in the log.
+- [x] **Launcher messages** (S): started with a double-click, the window closes before they can be read. A load that takes over 15 s is reported as done.
+- [x] **Injecting while the game is loading** (S–M): the game is looked for once, so Gooseify stays half working. Keep trying.
+- [x] **API key** (S): trim spaces, add an *Open page* button, show the result where the key was entered, and say that development keys expire.
+- [x] **Not 1.8.9** (S–M): newer versions are accepted. Refuse them with a reason.
+- [x] **Native crashes** (M) leave nothing in the log.
+- [x] **Unloading** (S–M): cancel requests in progress and close the connection, and count frames still inside our code instead of waiting 100 ms.
+- [x] **Plain-text keys** (S) can stay in an old `config.damaged-*.json`.
+- [x] **Smaller**: Alt+F4 does nothing with the menu open; a menu left open keeps taking the pointer from other windows; failed saves are only in the log.
 
 ### Part 6: Tests, licences and true docs
-- **Tests** (M): `chat.cpp`, `sidebar.cpp`, `hud.cpp`, `session.cpp`, `quests.cpp` and `http.cpp` have none beyond the helpers they use. Chat and place changes come first; the audit's probes show they run without Windows. Also check `mappings.h` against the public 1.8.9 names in CI.
-- **Licences** (S): the zip leaves out Dear ImGui's, MinHook's and nlohmann/json's. Required before anyone else gets a copy.
-- **README and SPEC** (S): Badlion gets little more than the `/who` overlay; fonts, colours and where settings are have changed; Watcher isn't asked by UUID; a native crash isn't logged. Themes and layouts aren't described.
-- **Menu text** (S): AutoGG, AutoGL and requeue should say which games they work in.
-- **Unused** (S): `notifyCorner` does nothing.
+- [x] **Tests** (M): `chat.cpp`, `sidebar.cpp`, `hud.cpp`, `session.cpp`, `quests.cpp` and `http.cpp` have none beyond the helpers they use. Chat and place changes come first; the audit's probes show they run without Windows. Also check `mappings.h` against the public 1.8.9 names in CI.
+- [x] **Licences** (S): the zip leaves out Dear ImGui's, MinHook's and nlohmann/json's. Required before anyone else gets a copy.
+- [x] **README and SPEC** (S): Badlion gets little more than the `/who` overlay; fonts, colours and where settings are have changed; Watcher isn't asked by UUID; a native crash isn't logged. Themes and layouts aren't described.
+- [x] **Menu text** (S): AutoGG, AutoGL and requeue should say which games they work in.
+- [x] **Unused** (S): `notifyCorner` does nothing.
 
 **Done when** every item is fixed or crossed out with a reason, each fix that can have a test has one, and the preview shows no overlap at 854 x 480, 1280 x 720 and 1920 x 1080 with 16 players.
 
@@ -148,6 +153,8 @@ Last on purpose: these need someone at the computer, on Hypixel. Do them in this
 
 **1. It starts** (each of Lunar, Forge, vanilla, OptiFine)
 - Inject, open the menu, unload, inject again. Debug → Mappings has no MISS.
+- Double-click `Gooseify.exe` with no game, a newer Minecraft and a game already loaded: the window stays open with the reason. Inject while the game is still starting.
+- Save a wrong key and a good one in *Get started*. *Open page* opens the browser without a hitch.
 - F11 in the menu, in a lobby and in a game. Alt-tab and back.
 - Hold W, open the menu, let go, close it, press W. Type capitals with Right Shift in chat.
 - 1080p and 1440p, at 100% and 150% Windows scaling. With OBS, Discord or Steam overlays on.

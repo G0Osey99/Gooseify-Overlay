@@ -312,12 +312,12 @@ void DrawAutomationPage() {
     c::BeginPage(ICON_REPEAT, "Automation", "Everything here is off until you turn it on");
     bool changed = false;
     c::Section("Chat");
-    changed |= c::Switch("AutoGG", "Sent once at the end of each game", &Cfg().autoGG);
+    changed |= c::Switch("AutoGG", "Sent once at the end of each Bed Wars, SkyWars or Duels game", &Cfg().autoGG);
     if (Cfg().autoGG && c::Input("Message##gg", "Start with / to send a command instead", gg.Get(Cfg().ggText), sizeof gg.buf)) {
         Cfg().ggText = gg.buf;
         changed = true;
     }
-    changed |= c::Switch("AutoGL", "Sent once when a game starts", &Cfg().autoGL);
+    changed |= c::Switch("AutoGL", "Sent once when a Bed Wars, SkyWars or Duels game starts", &Cfg().autoGL);
     if (Cfg().autoGL && c::Input("Message##gl", "Start with / to send a command instead", gl.Get(Cfg().glText), sizeof gl.buf)) {
         Cfg().glText = gl.buf;
         changed = true;
@@ -328,7 +328,8 @@ void DrawAutomationPage() {
     const std::string modeText = !game::ChatReadable() ? "Needs game chat: the mode comes from a hidden /locraw"
                                  : mode.empty()        ? "Mode not known yet; it's read when you join a game"
                                                        : "Mode: " + autoplay::ModeName(mode);
-    changed |= c::Switch("Requeue into the same mode", modeText.c_str(), &Cfg().autoRequeue);
+    const std::string requeueText = "Bed Wars only. " + modeText;
+    changed |= c::Switch("Requeue into the same mode", requeueText.c_str(), &Cfg().autoRequeue);
     if (Cfg().autoRequeue) {
         changed |= c::Switch("As soon as I'm eliminated", "Otherwise when the game ends. In a party, this can pull the others out of a game they're still playing",
                              &Cfg().requeueOnElimination);

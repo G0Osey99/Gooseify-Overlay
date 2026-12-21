@@ -22,7 +22,8 @@ can be checked without the game: `tools/preview` draws them with sample data int
   slightly transparent; the tab list is opaque because it covers the game's own.
 - Borders are hairlines: primary text at 8%.
 - Three text roles: primary `#ededed`, secondary `#a1a1a6`, muted `#909096` (headers, captions,
-  units). White is kept for the one value that matters in a row.
+  units). White is kept for the one value that matters in a row. Hypixel's own colours (team names, tags)
+  are lightened on our panels until they reach 4.5:1.
 - One accent, sky blue `#6cb4ff`, for what's selected or switched on. Never decoration.
 - Status colours carry meaning only: good `#4cc38a`, bad `#f0625f`, caution `#f5a524`.
 - The stats ramps (FKDR, stars) keep Hypixel's familiar order (grey, white, gold, orange or aqua,
@@ -74,6 +75,7 @@ Every HUD is one component (`core/ui/hud.cpp`): panel, header (muted icon, title
 rows, empty state. Default places keep clear of the chat (bottom left) and the hotbar (bottom
 centre): overlay top left, notifications and quests top right, Session Stats above the chat, Game
 HUD bottom right. Positions are stored as distances from the nearest corner in 1080p pixels.
+A HUD the player hasn't moved makes way for the others; one they placed stays where they put it.
 
 In the editor, the selected HUD's settings sit beside it, never over it or past the screen edge, and
 hide during a drag. The toolbar moves to the bottom when a HUD is under it.
@@ -82,9 +84,11 @@ hide during a drag. The toolbar moves to the bottom when a HUD is under it.
 
 - HUD panels are 94% opaque (95% in Midnight), so muted text, "no data" dashes and red values keep
   4.5:1 even over snow or a white sky. The values above were chosen against that worst case.
-- Text never drops below 12 px (11 px for captions), whatever the window, HUD or menu size.
+- Text never drops below 12 px, whatever the window, HUD or menu size.
+- A HUD's own opacity can't go below 70%: any lower and white text is lost over snow.
 - Below 720p the overlay leaves out Finals, Wins, Beds and BBLR and uses compact rows.
-- A team is its stripe and its letter (R, B, G...), never colour alone.
+- A team is its stripe and its letter (R, B, G...), never colour alone. A tag nobody has verified has a question mark
+  (`BC?`), not only a paler colour.
 - The menu works from the keyboard: Tab and the arrows move a visible focus ring through every
   control; Space or Enter uses it. Esc leaves a text field, then clears the search, then leaves the
   HUD editor, and only then closes the menu.
@@ -95,6 +99,8 @@ One column set (`core/ui/columns.cpp`) draws both the overlay and the tab list. 
 here: a 3 px stripe in the player's team colour at the start of each row, in the panel's padding,
 so the names stay aligned. Your own row uses the strong weight. States: loading is placeholder bars
 (no spinner), a player nobody is looking up is a dash, a nick is a small tinted badge, an error is muted text with an icon-only retry.
+While stats load, the order changes at most every 2 seconds. A tab list too long for the screen wraps into up to four
+tables side by side.
 
 ## Motion
 

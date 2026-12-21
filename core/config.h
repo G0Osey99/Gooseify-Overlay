@@ -53,7 +53,6 @@ struct Config {
 
     // Corner notifications. Kinds: see notify::Kind.
     bool notifications = true;
-    int notifyCorner = 1;          // where they start before you move them: 0 top left, 1 top right, 2/3 bottom
     float notifyX = -1, notifyY = -1;  // where you dragged them: top-left as a fraction of the screen; -1 unset
     float notifySeconds = 5.0f;
     bool notifyKinds[6] = {true, true, true, true, true, true};

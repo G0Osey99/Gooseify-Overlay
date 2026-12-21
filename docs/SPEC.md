@@ -1,6 +1,6 @@
 # Gooseify — spec
 
-Gooseify is our own Minecraft 1.8.9 overlay for Hypixel. It works the way Zeachify does: a small launcher injects a native DLL into the running game (`javaw.exe`). The DLL draws its UI in-game with Dear ImGui and talks to the game through JNI. This works on any launcher (vanilla, OptiFine, Lunar, Badlion) with no mod loader needed.
+Gooseify is our own Minecraft 1.8.9 overlay for Hypixel. It works the way Zeachify does: a small launcher injects a native DLL into the running game (`javaw.exe`). The DLL draws its UI in-game with Dear ImGui and talks to the game through JNI. This works on vanilla, OptiFine, Forge and Lunar with no mod loader needed. Badlion's own names aren't in the mapping table, so there it can only follow `latest.log`.
 
 This is a clean-room build. We use Zeachify's public changelog and the names of its settings to see which features people expect. We don't copy its code, assets or branding.
 
@@ -12,8 +12,8 @@ Gooseify.exe (launcher)                     javaw.exe (Minecraft)
   ├─ copies gooseify.dll to %TEMP%               ├─ render hook: opengl32!wglSwapBuffers → ImGui (OpenGL2 backend)
   └─ LoadLibraryW via CreateRemoteThread          ├─ input: subclassed WndProc (menu key, swallow input while menu open)
                                                   ├─ jvm: JNI_GetCreatedJavaVMs, game-thread class loader, launcher detection
-                                                  ├─ chat source: latest.log tail now → JNI chat hook later
-                                                  ├─ stats: Mojang name→UUID, Hypixel /v2/player, cache, worker thread
+                                                  ├─ game: chat, sidebar, tab list and titles read through JNI; latest.log as a fallback
+                                                  ├─ stats: Mojang name→UUID, Hypixel /v2/player, tag services, cache, worker threads
                                                   └─ config: %LOCALAPPDATA%\Gooseify\config.json
 ```
 
@@ -23,7 +23,10 @@ Gooseify.exe (launcher)                     javaw.exe (Minecraft)
 |---|---|---|
 | `api.mojang.com/users/profiles/minecraft/{name}` | name → UUID | 204/404 usually means the player is nicked |
 | `api.hypixel.net/v2/player?uuid=` | Bed Wars / SkyWars / Duels stats, rank | `API-Key` header. The user brings their own key. Development keys expire. |
-| Urchin / Coral (later) | blacklist tags, monthly stats | Zeachify needs a Coral/Urchin key for monthly comparisons |
+| Urchin (Coral) | blacklist tags, monthly stats | by UUID, a batch at a time; personal key |
+| Xadia, Watcher | blacklist tags | by UUID (Xadia a batch at a time); personal keys |
+| Bordic | ping, estimated winstreaks, Cubelify tags | by UUID; off until turned on. Tags need a key |
+| `api.hypixel.net/v2/resources/quests` | quest names and targets | public, no key |
 
 ## Milestones
 
@@ -38,7 +41,7 @@ Gooseify.exe (launcher)                     javaw.exe (Minecraft)
 9. **M7.5 — Reliability.** *(done)*
 10. **M8 — SkyWars and Duels.** *(done; to be checked in game)*
 11. **M9 — Lobby tools.** *(done; to be checked in game)* Player notes, `/gs` lookups, lobby and team summaries, party invites with stats.
-12. **M9.5 — Audit fixes**, **M9.6 — Hypixel's rules**, **M9.7 — More for each game.**
+12. **M9.5 — Audit fixes** *(done; to be checked in game)*, **M9.6 — Hypixel's rules**, **M9.7 — More for each game.**
 13. **M10 — Public release.** *(parked)* Launcher app, update check, signing, player docs.
 14. **In-game checks**, then a private beta.
 
