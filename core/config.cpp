@@ -94,18 +94,24 @@ void Migrate(nlohmann::json& j) {
 }
 std::filesystem::path ConfigPath() { return paths::DataDir() / L"config.json"; }
 
-// Encrypts API keys that are readable in a config's text, whatever else is wrong with it.
+// Encrypts API keys that are readable in a config's text, whatever else is wrong with it: quotes, colons
+// and commas may be missing.
 std::string HidePlainKeys(const std::string& text) {
-    static const std::regex key(R"re(("(?:hypixelApiKey|urchinKey|xadiaKey|watcherKey|bordicKey)"\s*:\s*")([^"\\]*))re");
+    static const std::regex key(R"re((["']?(?:hypixelApiKey|urchinKey|xadiaKey|watcherKey|bordicKey)["']?\s*[:=]?\s*)("(?:[^"\\\r\n]|\\.)*"?|'[^'\r\n]*'?|[^\s,:=}"'][^,}\r\n]*))re");
     std::string out;
     auto from = text.cbegin();
     for (std::sregex_iterator it(text.begin(), text.end(), key), end; it != end; ++it) {
-        const std::string value = (*it)[2];
+        const std::string written = (*it)[2];
+        std::string value = written;
+        const char quote = value[0] == '"' || value[0] == '\'' ? value[0] : 0;
+        if (quote) value.erase(0, 1);
+        if (quote && !value.empty() && value.back() == quote) value.pop_back();
         out.append(from, (*it)[0].first);
         from = (*it)[0].second;
         out += (*it)[1].str();
-        if (value.empty() || value.rfind(kSecretPrefix, 0) == 0) out += value;
-        else if (const auto s = secret::Protect(value)) out += kSecretPrefix + *s;  // or left out
+        if (value.empty() || value.rfind(kSecretPrefix, 0) == 0) out += written;
+        else if (const auto s = secret::Protect(value)) out += '"' + (kSecretPrefix + *s) + '"';
+        else out += "\"\"";  // left out
     }
     return out.append(from, text.cend());
 }
@@ -140,8 +146,9 @@ void LoadConfig() {
     std::string text;
     const auto read = files::ReadAll(ConfigPath(), text, 3000);
     if (read != files::Read::Ok) {
-        // Busy: this game runs on the defaults, and saves only what's changed from them.
-        g_base = read == files::Read::Busy ? ToJson() : nlohmann::json();
+        // This game runs on the defaults, and saves only what's changed from them: the file may only be busy,
+        // or another game may write the first one.
+        g_base = ToJson();
         return;
     }
     try {
@@ -259,6 +266,11 @@ void LoadConfig() {
         if (auto c = j.find("themeColors"); c != j.end() && c->is_object())
             for (auto it = c->begin(); it != c->end(); ++it)
                 if (it.value().is_string()) g_cfg.themeColors.emplace_back(it.key(), it.value().get<std::string>());
+    } catch (const nlohmann::json::parse_error& e) {
+        // Not its message, which quotes the file: that could be a key.
+        const auto end = text.begin() + (std::ptrdiff_t)(std::min)(e.byte, text.size());
+        GLOG("config.json can't be read (a mistake near line %d); what's missing gets its default", (int)std::count(text.begin(), end, '\n') + 1);
+        g_damaged = true;
     } catch (const std::exception& e) {
         GLOG("config.json can't be read (%s); what's missing gets its default", e.what());
         g_damaged = true;

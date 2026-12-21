@@ -41,6 +41,18 @@ struct Kept : Entry {
     bool dirty = false;  // changed since the last save
 };
 
+// Adds one record of a player to another of the same one.
+void Combine(Kept& into, const Kept& e) {
+    into.games += e.games;
+    into.added += e.added;
+    into.dirty |= e.dirty;
+    if (e.first && (!into.first || e.first < into.first)) into.first = e.first;
+    if (e.last < into.last) return;
+    into.last = e.last;
+    into.lastServer = e.lastServer;
+    into.mode = e.mode;
+}
+
 // Players by account, or by name where the account isn't known.
 class Book {
 public:
@@ -64,11 +76,10 @@ public:
         if (uuid.empty()) {
             const auto k = keyOf_.find(lower);
             key = k != keyOf_.end() ? k->second : "n:" + lower;
-        } else if (!byKey.count(uuid)) {
-            if (auto old = byKey.extract("n:" + lower)) {
-                old.key() = uuid;
-                byKey.insert(std::move(old));
-            }
+        } else if (const auto old = byKey.extract("n:" + lower)) {  // from before their account was known
+            Kept& e = byKey[uuid];
+            Combine(e, old.mapped());
+            e.dirty = true;
         }
         Kept& e = byKey[key];
         if (Lower(e.name) != lower)
@@ -124,24 +135,24 @@ std::optional<Book> Parse(const std::string& text) {
         auto num = [&](const char* k) { return j.contains(k) && j[k].is_number() ? j[k].get<long long>() : 0LL; };
         const std::string name = str("name");
         if (name.empty()) continue;
-        Kept& e = book.Get(name, str("uuid"));
+        Kept e;
         e.games = (int)num("games");
         e.first = num("first");
         e.last = num("last");
         e.lastServer = ServerId(str("server"));
         if (const auto mode = str("mode"); !mode.empty()) e.mode = stats::ModeFromId(mode);  // older entries are all Bed Wars
+        Combine(book.Get(name, str("uuid")), e);
     }
     return book;
 }
 
 // Adds what changed here to a history that may have changed too.
 void Merge(Book& into, const Kept& e) {
-    const Kept* had = into.Find(e.name, e.uuid);
-    const long long last = had ? had->last : 0;
+    const bool had = into.Find(e.name, e.uuid);
     Kept& m = into.Get(e.name, e.uuid);
     m.games = had ? m.games + e.added : e.added ? e.added : e.games;  // not there: new, or cleared by another game
     m.first = m.first && e.first ? (std::min)(m.first, e.first) : e.first ? e.first : m.first;
-    if (e.last >= last) {
+    if (e.last >= m.last) {
         m.last = e.last;
         m.lastServer = e.lastServer;
         m.mode = e.mode;
@@ -172,7 +183,7 @@ void SaveIfDirty(int waitMs = 0) {
     bool saved = read != files::Read::Busy;
     if (saved) {
         for (const Kept& e : all)
-            if (!merging) book->Get(e.name, e.uuid) = e;
+            if (!merging) Combine(book->Get(e.name, e.uuid), e);
             else if (e.dirty) Merge(*book, e);
         book->Prune((long long)std::time(nullptr));
         nlohmann::json arr = nlohmann::json::array();
@@ -194,13 +205,14 @@ void SaveIfDirty(int waitMs = 0) {
     std::unordered_map<std::string, const Kept*> before;
     for (const Kept& e : all) before[e.uuid.empty() ? "n:" + Lower(e.name) : e.uuid] = &e;
     for (auto& [key, now] : g_book.byKey) {
-        auto b = before.find(key);
-        if (b == before.end()) b = before.find("n:" + Lower(now.name));  // their account has become known
+        const std::string byName = "n:" + Lower(now.name);
+        const auto b = before.find(key), n = before.find(byName);
         Kept since = now;
         if (b != before.end()) {
-            since.added = now.added - b->second->added;
+            since.added -= b->second->added;
             if (!since.added && now.mode == b->second->mode && now.lastServer == b->second->lastServer) continue;
         }
+        if (n != before.end() && key != byName && !g_book.byKey.count(byName)) since.added -= n->second->added;  // their account has become known
         Merge(*book, since);
         Kept& m = *book->Find(now.name, now.uuid);
         m.added = since.added;

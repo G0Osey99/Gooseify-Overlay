@@ -13,6 +13,7 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 #include "config.h"
@@ -371,14 +372,16 @@ void DrawServicesPage() {
         if (f.value == &Cfg().bordicKey)
             changed |= c::Switch("Ping and hidden winstreaks", "No key needed. Sends Bordic the UUID of every player Gooseify looks up", &Cfg().bordicWinstreak);
         for (const auto& s : statuses) {
-            if (strcmp(s.name, f.name) != 0) continue;
+            // Its tags, then its figures ("Urchin MFKDR"), which say which they are.
+            if (std::string_view(s.name).substr(0, strlen(f.name)) != f.name) continue;
+            const std::string which = strcmp(s.name, f.name) == 0 ? "" : std::string(s.name) + ": ";
             if (!s.active && !s.lastError.empty()) {
                 ImGui::PushStyleColor(ImGuiCol_Text, T().bad);
-                c::Note(s.lastError.c_str());
+                c::Note((which + s.lastError).c_str());
                 ImGui::PopStyleColor();
             } else if (s.active) {
                 char line[256];
-                snprintf(line, sizeof line, "%d looked up, %d failed%s%s", s.ok, s.failed,
+                snprintf(line, sizeof line, "%s%d looked up, %d failed%s%s", which.c_str(), s.ok, s.failed,
                          s.lastError.empty() ? "" : "; last: ", s.lastError.c_str());
                 c::Note(line);
             }

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdarg>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -62,6 +63,8 @@ bool g_noRequestsLeft = false;
 int g_requestsLeft = -1;  // of 300, if not -1
 bool g_garbled = false;   // the tag service answers with nonsense
 int g_batches = 0;
+std::string g_badKey;               // Bordic refuses this one
+std::atomic<int> g_held{0};         // requests to Bordic for "Held..." that are waiting
 #define CHECK_URL(u) if ((u).find("api.urchin.gg/v3/players") == std::string::npos) std::printf("unexpected POST to %s\n", (u).c_str())
 std::vector<std::string> g_order;              // every request, in order
 std::map<std::string, std::string> g_owners;   // account UUID -> the name Hypixel has for it
@@ -70,6 +73,7 @@ std::atomic<goose::chat::Place> g_place{goose::chat::Place::Hub};
 std::atomic<goose::stats::GameMode> g_gameMode{goose::stats::GameMode::Bedwars};
 std::vector<std::string> g_sent;  // chat lines sent by autoplay
 std::vector<std::string> g_notified;
+std::string g_log;
 std::vector<std::string> g_printed;  // lines Gooseify put in chat
 
 fs::path Folder() {
@@ -122,7 +126,16 @@ namespace goose {
 bool UnloadRequested() { return g_unload; }
 }
 namespace goose::log {
-void Write(const char*, ...) {}
+void Write(const char* format, ...) {
+    char line[1024];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+    static std::mutex mu;
+    std::lock_guard lock(mu);
+    g_log += line;
+}
 }
 namespace goose::threads {
 void Track(std::thread*) {}
@@ -152,13 +165,15 @@ std::string Response::Header(const std::string& name) const {
 }
 // A player's uuid is "id-" and their name, so every service's URL ends in the name.
 Response Get(const std::string& url, const Headers& headers) {
-    const std::string who = url.substr(url.find_last_of("/=-") + 1);
+    std::string who = url.substr(url.find_last_of("/=-") + 1);
+    if (const size_t id = url.find("cubelify?id=id-"); id != std::string::npos) who = url.substr(id + 15, url.find('&') - id - 15);
     const std::string host = url.find("mojang") != std::string::npos    ? "mojang"
                              : url.find("hypixel") != std::string::npos ? "hypixel"
                              : url.find("cubelify") != std::string::npos ? "bordictags"
                              : url.find("bordic") != std::string::npos  ? "bordic"
                                                                         : "urchin";
     if (who.rfind("Slow", 0) == 0) Sleep(300);
+    if (host == "bordictags" && who.rfind("Held", 0) == 0) ++g_held, Sleep(500);
     std::lock_guard lock(g_netMu);
     const std::string what = host + "/" + who;
     ++g_asked[what];
@@ -170,6 +185,7 @@ Response Get(const std::string& url, const Headers& headers) {
     } else if (host == "mojang") {
         r.body = json{{"id", g_mojang.count(who) ? g_mojang[who] : "id-" + who}}.dump();
     } else if (host == "bordictags") {
+        if (!g_badKey.empty() && url.ends_with("&key=" + g_badKey)) r.status = 403;
         r.body = R"({"tags": []})";
     } else if (host == "bordic") {
         r.body = R"({"data": {"ping": {"success": true, "data": [{"day": "2026-12-20", "avg": 40, "min": 30, "max": 50}]}}})";
@@ -372,6 +388,20 @@ void NoteTests() {
     notes::Remove({"Ghost", "", Mark::None, "", 0, true});
     CHECK(notes::Count() == 2);
 
+    // Two notes under one name: the one without an account is the one that gets it.
+    notes::Set({"Twin", "id-t1", Mark::Good});
+    {
+        json both = json::parse(std::ifstream(Folder() / "notes.json"));
+        both.push_back({{"name", "Twin"}, {"uuid", ""}, {"mark", "avoid"}, {"text", ""}, {"at", 1}});
+        std::ofstream(Folder() / "notes.json") << both;
+    }
+    notes::Load();
+    CHECK(notes::Find("Twin", "id-t2") && notes::Find("Twin", "id-t2")->mark == Mark::Avoid);
+    CHECK(notes::Find("Twin", "id-t1") && notes::Find("Twin", "id-t1")->mark == Mark::Good);
+    notes::Remove({"Twin", "id-t1"});
+    notes::Remove({"Twin", "id-t2"});
+    CHECK(notes::Count() == 2);
+
     // Another game added one since: both are kept.
     const auto file = Folder() / "notes.json";
     json disk = json::parse(std::ifstream(file));
@@ -469,6 +499,37 @@ void ConfigTests() {
     Cfg().theme = "Three";
     CHECK(SaveConfig());
     CHECK(saved()["theme"] == "Three");
+
+    // No file yet, and another game saves the first one, with a key: this one's save keeps it.
+    fs::remove(file);
+    Cfg() = {};
+    LoadConfig();
+    std::ofstream(file) << json{{"version", 2}, {"hypixelApiKey", "theirs"}, {"theme", "Two"}};
+    Cfg().compactRows = true;
+    CHECK(SaveConfig());
+    CHECK(saved()["hypixelApiKey"] == "theirs" && saved()["theme"] == "Two" && saved()["compactRows"] == true);
+
+    // However a key was mistyped, it can't be read in the damaged copy or the log.
+    for (const char* bad : {R"({"urchinKey": SECRET-1, "menuKey": 5})", R"({"urchinKey": 'SECRET-1'})", "{\"urchinKey\": \"SECRET-1,\n\"menuKey\": 5}",
+                            R"({"urchinKey" "SECRET-1"})", R"({urchinKey: "SECRET-1"})", R"({"urchinKey": "SECRET-1\"SECRET-1"})"}) {
+        std::error_code ec;
+        for (const auto& f : fs::directory_iterator(Folder()))
+            if (f.path().filename().string().rfind("config.damaged-", 0) == 0) fs::remove(f.path(), ec);
+        std::ofstream(file) << (std::string(bad) + " oops");
+        g_log.clear();
+        Cfg() = {};
+        LoadConfig();
+        CHECK(g_log.find("SECRET") == std::string::npos && g_log.find("near line") != std::string::npos);
+        for (const auto& f : fs::directory_iterator(Folder())) {
+            if (f.path().filename().string().rfind("config.damaged-", 0) != 0) continue;
+            std::ifstream in(f.path());
+            const std::string copy(std::istreambuf_iterator<char>(in), {});
+            CHECK(copy.find("SECRET") == std::string::npos && copy.find("dpapi:") != std::string::npos);
+        }
+    }
+    Cfg() = {};
+    std::ofstream(file) << json{{"version", 2}, {"theme", "Three"}, {"compactRows", true}};
+    LoadConfig();
 
     // It can't be read at the start: it isn't overwritten, and once it can be, only changes are added.
     Block(file, [&] {
@@ -645,6 +706,40 @@ void TagQueueTests() {
         CHECK(g_batches - before <= 5);
     });
 
+    // A service asked for one player at a time: the lobby goes ahead of everyone already waiting.
+    Cfg().bordicKey = "bkey";
+    stats::providers::ApplyConfig();
+    const char* const chat[] = {"W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"};
+    for (const char* n : chat) stats::Request(n);
+    for (const char* n : chat) CHECK(Until(n, Ok));
+    stats::SetLobby({{"V1", ""}, {"V2", ""}});
+    for (const char* n : {"V1", "V2"}) CHECK(Until(n, [](auto& s) { return Ok(s) && !s.tagsPending; }));
+    CHECK(Asked("bordictags/V2") == 1 && Asked("bordictags/W8") == 0);
+    stats::LeaveLobby();
+    CHECK(Until("W8", [](auto& s) { return !s.tagsPending; }, 6000));
+
+    // Its key is refused: everyone says so, not only the first, and they're asked about again once keys are saved.
+    SetNet([] { g_badKey = "bkey"; });
+    auto unchecked = [](const stats::PlayerStats& s) { return s.tagsFailed && !s.tagsPending; };
+    CHECK(Until("N1", unchecked) && Until("N2", unchecked));
+    CHECK(Asked("bordictags/N1") == 1 && Asked("bordictags/N2") == 0);
+    CHECK(!stats::providers::Statuses()[3].active);
+    SetNet([] { g_badKey.clear(); });
+    stats::providers::ApplyConfig();
+    CHECK(Until("N1", Tagged) && Until("N2", Tagged));
+
+    // An old key refused after a new one was saved says nothing about the new one.
+    SetNet([] { g_badKey = "bkey"; });
+    stats::Request("Held");
+    for (int i = 0; i < 100 && !g_held; ++i) Sleep(20);
+    Cfg().bordicKey = "new";
+    stats::providers::ApplyConfig();
+    CHECK(Until("Held", Tagged));
+    CHECK(stats::providers::Statuses()[3].active);
+    Cfg().bordicKey.clear();
+    stats::providers::ApplyConfig();
+    SetNet([] { g_badKey.clear(); });
+
     // One player the service won't take in a batch doesn't cost the others their tags.
     Fail("urchin/Refused", 400);
     stats::Request("Refused");
@@ -731,6 +826,26 @@ void EncounterTests() {
     encounters::Record({{"Renamed", "id-1"}}, "mini6", "Me", Bed);
     encounters::Stop();
     CHECK(games("Renamed") == 8);
+
+    // Someone known under another name, met by the new one before their account was known: one history,
+    // whichever of the two is first in the file.
+    for (bool accountFirst : {true, false}) {
+        const long long now = (long long)std::time(nullptr);
+        const json account = {{"name", "New"}, {"uuid", "id-5"}, {"games", 11}, {"first", 5}, {"last", now - 90}, {"server", "m1"}};
+        const json byName = {{"name", "New"}, {"uuid", ""}, {"games", 1}, {"first", 9}, {"last", now}, {"server", "m2"}};
+        std::ofstream(Folder() / "encounters.json") << (accountFirst ? json{account, byName} : json{byName, account});
+        encounters::Start();
+        CHECK(encounters::TimesBefore("New", "id-5", "") == 12);
+        encounters::Stop();
+    }
+    std::ofstream(Folder() / "encounters.json") << json::array({{{"name", "Old"}, {"uuid", "id-6"}, {"games", 5}, {"first", 5}, {"last", 6}, {"server", "m1"}},
+                                                                {{"name", "Renamed"}, {"uuid", "id-1"}, {"games", 8}, {"first", 5}, {"last", (long long)std::time(nullptr)}, {"server", "m6"}}});
+    encounters::Start();
+    encounters::Record({{"Newer", ""}}, "mini20", "Me", Bed);
+    encounters::Record({{"Newer", "id-6"}}, "mini21", "Me", Bed);
+    CHECK(encounters::TimesBefore("Newer", "id-6", "") == 7);
+    encounters::Stop();
+    CHECK(games("Newer") == 7);
 
     // It can't be read at the start: what's in it stays. Unreadable for good: it's kept aside.
     Block(Folder() / "encounters.json", [&] {
@@ -820,7 +935,7 @@ void StatsTests() {
     // Bordic hears about nobody until it's asked for: a key alone only gets its tags.
     Cfg().bordicKey = "bkey";
     stats::providers::ApplyConfig();
-    CHECK(Until("Flaky", [](auto& s) { return Asked("bordictags/bkey") > 0 && !s.tagsPending; }));
+    CHECK(Until("Flaky", [](auto& s) { return Asked("bordictags/Flaky") > 0 && !s.tagsPending; }));
     CHECK(Asked("bordic/Flaky") == 0);
     Cfg().bordicWinstreak = true;
     stats::providers::ApplyConfig();

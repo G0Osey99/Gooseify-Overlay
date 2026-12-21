@@ -48,6 +48,7 @@ struct PlayerStats {
     // Tag services (a bit each, see providers::Names) still to answer, and ones that couldn't: with
     // either set, "no tags" doesn't mean clean. Not saved to disk.
     unsigned tagsPending = 0, tagsFailed = 0;
+    unsigned extrasFailed = 0;  // the same for services that give figures instead; only for asking again
     long long fetchedAt = 0;  // unix seconds of the Hypixel lookup; 0 while pending
     double Fkdr() const { return finalDeaths ? (double)finals / finalDeaths : finals; }
     bool HasMonthly() const { return monthlyFinals >= 0 && monthlyFinalDeaths >= 0; }

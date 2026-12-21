@@ -260,6 +260,7 @@ bool Store(PlayerStats s, const std::string& apiKey, Priority priority) {
         s.tags = it->second.tags;
         s.tagsPending = it->second.tagsPending;
         s.tagsFailed = it->second.tagsFailed;
+        s.extrasFailed = it->second.extrasFailed;
         s.monthlyFinals = it->second.monthlyFinals;
         s.monthlyFinalDeaths = it->second.monthlyFinalDeaths;
         s.pingAvg = it->second.pingAvg;
@@ -620,7 +621,7 @@ void Request(const std::string& name, Priority priority) {
             const PlayerStats& s = it->second;
             TagsAsked& asked = g_tagsAsked[key];
             services = ~asked.services;
-            if (GetTickCount64() - asked.at >= kTagsAgainMs) services |= s.tagsFailed & ~s.tagsPending;
+            if (GetTickCount64() - asked.at >= kTagsAgainMs) services |= (s.tagsFailed | s.extrasFailed) & ~s.tagsPending;
             if (services) {
                 asked = {GetTickCount64(), ~0u};
                 uuid = s.uuid;

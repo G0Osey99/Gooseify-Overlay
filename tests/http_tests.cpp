@@ -21,7 +21,7 @@ int g_checks = 0, g_failed = 0;
         if (!(c)) ++g_failed, std::printf("%s:%d: failed: %s\n", __FILE__, __LINE__, #c); \
     } while (0)
 
-std::atomic<bool> g_waiting{false};  // a request for /slow has come in
+std::atomic<int> g_waiting{0};  // requests for /slow and /stall that have come in
 
 // Answers one request, by its path, and closes the connection.
 void Answer(SOCKET s) {
@@ -41,7 +41,11 @@ void Answer(SOCKET s) {
         send(s, out.data(), (int)out.size(), 0);
     };
     if (path == "/slow") {
-        g_waiting = true;
+        ++g_waiting;
+        Sleep(6000);
+    } else if (path == "/stall") {
+        reply("200 OK", "", "{\"half\":", 500);
+        ++g_waiting;
         Sleep(6000);
     } else if (path == "/half") {
         reply("200 OK", "", "{\"half\":", 500);
@@ -92,14 +96,19 @@ int main() {
     CHECK(half.status == 0 && half.body.empty() && !half.error.empty());
     CHECK(http::Get("not a url").status == 0);
 
-    // Unloading: a request in progress ends at once, and none start after it.
+    // Unloading: requests in progress end at once, before the reply and halfway through it, and none start after it.
     std::thread cancel([] {
-        for (int i = 0; i < 250 && !g_waiting; ++i) Sleep(20);
+        for (int i = 0; i < 150 && g_waiting < 2; ++i) Sleep(20);
+        Sleep(100);
         http::Cancel();
     });
     const ULONGLONG before = GetTickCount64();
+    http::Response stalled;
+    std::thread other([&] { stalled = http::Get(base + "/stall"); });
     const auto cut = http::Get(base + "/slow");
-    CHECK(g_waiting && cut.status == 0 && !cut.error.empty());
+    other.join();
+    CHECK(g_waiting == 2 && stalled.status == 0 && !stalled.error.empty());
+    CHECK(cut.status == 0 && !cut.error.empty());
     CHECK(GetTickCount64() - before < 4000);
     cancel.join();
     CHECK(http::Get(base + "/after").status == 0);

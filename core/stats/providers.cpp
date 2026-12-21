@@ -80,6 +80,7 @@ struct Provider {
     int ok = 0, failed = 0;
     std::string lastError;
     ULONGLONG refusedUntil = 0;  // the key was refused: ask nothing until then, or until keys are saved
+    int applied = 0;             // times keys were saved
 
     Provider(unsigned b, const char* n, int ms, size_t batch, ActiveFn a, FetchFn f, ClearFn c)
         : bit(b), name(n), intervalMs(ms), most(batch), active(a), fetch(f), clear(c) {}
@@ -87,7 +88,8 @@ struct Provider {
 
 std::atomic<bool> g_running{false};
 
-constexpr unsigned kUrchin = 1, kXadia = 2, kWatcher = 4, kBordic = 8, kMonthly = 16;  // kMonthly: Urchin's, one player at a time
+constexpr unsigned kUrchin = 1, kXadia = 2, kWatcher = 4, kBordic = 8, kMonthly = 16, kProfile = 32;
+constexpr unsigned kExtras = kMonthly | kProfile;  // figures rather than tags: Urchin's for the month, Bordic's profile
 constexpr ULONGLONG kRefusedMs = 10 * 60'000;  // in case the service was wrong
 
 // ---------- helpers ----------
@@ -217,21 +219,19 @@ int Int(const json& o, const char* key) {
     return v && v->is_number() ? (int)v->get<double>() : -1;
 }
 
-std::atomic<bool> g_bordicKeyRefused{false};  // stop sending the key until it changes
-
 // Cubelify's custom anti-sniper format: {"score": {...}, "tags": [{icon, text, tooltip, color, textColor}]}.
-Outcome BordicTags(const Job& job, const Keys& k, std::vector<Tag>& out) {
+Outcome BordicTags(const Batch& batch, const Keys& k) {
+    const Job& job = batch[0];
     auto r = http::Get("https://bordic.xyz/api/cubelify?id=" + Dashed(job.uuid) + "&key=" + k.bordic);
-    if (r.status == 401 || r.status == 403) {
-        g_bordicKeyRefused = true;
-        return {Result::Fail, "key refused (" + std::to_string(r.status) + ")"};
+    if (r.status == 404) {
+        SetTags(job, "Bordic", kBordic, {});
+        return {};
     }
-    if (r.status == 404) return {};
     if (r.status != 200) return Failed(r);
     auto j = json::parse(r.body, nullptr, false);
     auto tags = parse::BordicTags(j);
     if (!tags) return Unreadable();
-    out = std::move(*tags);
+    SetTags(job, "Bordic", kBordic, std::move(*tags));
     const json* arr = Field(j, "tags");
     static std::atomic<bool> logged{false};
     if (!arr->empty() && !logged.exchange(true)) GLOG("bordic tags: first reply %.400s", arr->dump(-1, ' ', false, json::error_handler_t::replace).c_str());
@@ -249,50 +249,31 @@ Outcome BordicTags(const Job& job, const Keys& k, std::vector<Tag>& out) {
     return {};
 }
 
-Outcome Bordic(const Batch& batch, const Keys& k) {
+Outcome BordicProfile(const Batch& batch, const Keys&) {
     const Job& job = batch[0];
+    const auto r = http::Get("https://api.bordic.xyz/v3/player/profile?uuid=" + job.uuid);
+    if (r.status == 404) return {};  // Bordic has never seen this player
+    if (r.status != 200) return Failed(r);
+    const auto j = json::parse(r.body, nullptr, false);
+    const json* data = Field(j, "data");
+    if (!data) return {Result::Fail, "profile reply has no data"};
     int avg = -1, lo = -1, hi = -1, ws = -1;
-    bool approx = true, known = false;
+    bool approx = true;
     std::string day;
-    if (k.bordicOn) {
-        auto r = http::Get("https://api.bordic.xyz/v3/player/profile?uuid=" + job.uuid);
-        if (r.status != 200 && r.status != 404) return Failed(r);
-        if (r.status == 200) {  // 404: Bordic has never seen this player
-            auto j = json::parse(r.body, nullptr, false);
-            const json* data = Field(j, "data");
-            if (!data) return {Result::Fail, "profile reply has no data"};
-            known = true;
-            if (const json* days = Section(*data, "ping"); days && days->is_array() && !days->empty()) {
-                const json& newest = (*days)[0];  // newest day first
-                avg = Int(newest, "avg");
-                lo = Int(newest, "min");
-                hi = Int(newest, "max");
-                day = Str(newest, "day");
-            }
-            if (const json* w = Section(*data, "winstreak")) {
-                ws = Int(*w, "winstreak");
-                const json* est = Field(*w, "estimated");
-                approx = !(est && est->is_boolean() && !est->get<bool>());
-            }
-        }
+    if (const json* days = Section(*data, "ping"); days && days->is_array() && !days->empty()) {
+        const json& newest = (*days)[0];  // newest day first
+        avg = Int(newest, "avg");
+        lo = Int(newest, "min");
+        hi = Int(newest, "max");
+        day = Str(newest, "day");
     }
-
-    // With a key, Bordic's Cubelify endpoint adds tags (which ones depends on the key's settings in Vega).
-    std::vector<Tag> tags;
-    Outcome outcome;
-    const bool askTags = !k.bordic.empty() && !g_bordicKeyRefused;
-    if (askTags) outcome = BordicTags(job, k, tags);
-    else if (!known) return {Result::Skip};
-
+    if (const json* w = Section(*data, "winstreak")) {
+        ws = Int(*w, "winstreak");
+        const json* est = Field(*w, "estimated");
+        approx = !(est && est->is_boolean() && !est->get<bool>());
+    }
     stats::Update(job.name, [&](PlayerStats& s) {
         if (s.uuid != job.uuid) return;
-        if (askTags && outcome.result == Result::Ok) {
-            std::erase_if(s.tags, [](const Tag& t) { return t.source == "Bordic"; });
-            for (auto& t : tags) s.tags.push_back(std::move(t));
-            s.tagsPending &= ~kBordic;
-            s.tagsFailed &= ~kBordic;
-        }
-        if (!known) return;
         s.pingAvg = avg;
         s.pingMin = lo;
         s.pingMax = hi;
@@ -303,8 +284,7 @@ Outcome Bordic(const Batch& batch, const Keys& k) {
             s.winstreakApprox = approx;
         }
     });
-    if (outcome.result == Result::Retry) outcome.result = Result::Fail;  // the profile part is done; don't redo it
-    return outcome;
+    return {};
 }
 
 // What Bordic's profile added, for when that's turned off.
@@ -325,19 +305,21 @@ Provider g_xadia{kXadia, "Xadia", 550, 100, [](const Keys& k) { return !k.xadia.
                  [](PlayerStats& s) { std::erase_if(s.tags, [](const Tag& t) { return t.source == "Xadia"; }); }};
 Provider g_watcher{kWatcher, "Watcher", 1100, 1, [](const Keys& k) { return !k.watcher.empty(); }, Watcher,
                    [](PlayerStats& s) { std::erase_if(s.tags, [](const Tag& t) { return t.source == "Watcher"; }); }};
-Provider g_bordic{kBordic, "Bordic", 400, 1, [](const Keys& k) { return k.bordicOn || !k.bordic.empty(); }, Bordic, [](PlayerStats& s) {
-                      std::erase_if(s.tags, [](const Tag& t) { return t.source == "Bordic"; });
-                      ClearBordicProfile(s);
-                  }};
-Provider* const g_all[] = {&g_urchin, &g_xadia, &g_watcher, &g_bordic, &g_monthly};
+Provider g_bordic{kBordic, "Bordic", 400, 1, [](const Keys& k) { return !k.bordic.empty(); }, BordicTags,
+                  [](PlayerStats& s) { std::erase_if(s.tags, [](const Tag& t) { return t.source == "Bordic"; }); }};
+Provider g_profile{kProfile, "Bordic ping and winstreak", 400, 1, [](const Keys& k) { return k.bordicOn; }, BordicProfile, ClearBordicProfile};
+Provider* const g_all[] = {&g_urchin, &g_xadia, &g_watcher, &g_bordic, &g_monthly, &g_profile};
 
-// Whether this service gives tags with these keys. Bordic only does with a key.
-bool GivesTags(const Provider& p, const Keys& k) { return p.active(k) && p.bit != kMonthly && (p.bit != kBordic || !k.bordic.empty()); }
-
-// A job is over (or will be retried): if the service never answered for its tags, say so.
+// A job is over (or will be retried): if the service never answered, say so.
 void CloseJob(const Provider& p, const Job& job, Result r) {
     stats::Update(job.name, [&](PlayerStats& s) {
-        if (s.uuid != job.uuid || !(s.tagsPending & p.bit)) return;
+        if (s.uuid != job.uuid) return;
+        if (p.bit & kExtras) {
+            if (r == Result::Ok || r == Result::Skip) s.extrasFailed &= ~p.bit;
+            else if (r != Result::Retry) s.extrasFailed |= p.bit;
+            return;
+        }
+        if (!(s.tagsPending & p.bit)) return;
         if (r != Result::Skip) s.tagsFailed |= p.bit;
         if (r != Result::Retry) s.tagsPending &= ~p.bit;
     });
@@ -371,11 +353,13 @@ Batch Next(Provider& p, Batch& dropped) {
 void Loop(Provider& p) {
     while (g_running) {
         Batch batch, dropped;
+        int applied;
         {
             std::unique_lock lock(p.mu);
             p.cv.wait(lock, [&] { return !p.queue.empty() || !g_running; });
             if (!g_running) break;
             batch = Next(p, dropped);
+            applied = p.applied;
         }
         for (const Job& j : dropped) stats::NotAsked(j.name, p.bit);
         dropped.clear();
@@ -388,6 +372,13 @@ void Loop(Provider& p) {
         Outcome o{Result::Fail};
         if (!crash::Guard(p.name, [&] { o = p.fetch(batch, keys); })) o = {Result::Fail, "unexpected reply"};
         const Result r = o.result;
+        if (r == Result::BadKey) {
+            std::lock_guard lock(p.mu);
+            if (p.applied != applied) {  // that was the old key: ask with the new one
+                p.queue.insert(p.queue.end(), batch.begin(), batch.end());
+                continue;
+            }
+        }
         if (r != Result::Split)
             for (const Job& j : batch) CloseJob(p, j, r);
         {
@@ -455,7 +446,7 @@ void Enqueue(const std::string& name, const std::string& uuid, unsigned services
     for (Provider* p : g_all) {
         if (!(services & p->bit) || !p->active(keys)) continue;
         // Marked before it's queued, so the answer can't come first.
-        if (GivesTags(*p, keys))
+        if (!(p->bit & kExtras))
             stats::Update(name, [&](PlayerStats& s) {
                 if (s.uuid != uuid) return;
                 s.tagsPending |= p->bit;
@@ -478,7 +469,7 @@ void Enqueue(const std::string& name, const std::string& uuid, unsigned services
 std::string Names(unsigned services) {
     std::string out;
     for (const Provider* p : g_all)
-        if (services & p->bit & ~kMonthly) out += (out.empty() ? "" : ", ") + std::string(p->name);
+        if (services & p->bit & ~kExtras) out += (out.empty() ? "" : ", ") + std::string(p->name);
     return out;
 }
 
@@ -504,7 +495,8 @@ void ApplyConfig() {
     if (prev.monthly != next.monthly) again |= kMonthly;
     if (prev.xadia != next.xadia || prev.verifiedOnly != next.verifiedOnly) again |= kXadia;
     if (prev.watcher != next.watcher) again |= kWatcher;
-    if (prev.bordic != next.bordic || prev.bordicOn != next.bordicOn || g_bordicKeyRefused.exchange(false)) again |= kBordic;
+    if (prev.bordic != next.bordic) again |= kBordic;
+    if (prev.bordicOn != next.bordicOn) again |= kProfile;
     const auto players = stats::Resolved();
     for (Provider* each : g_all) {
         Provider& p = *each;
@@ -512,20 +504,19 @@ void ApplyConfig() {
             std::lock_guard lock(p.mu);
             if (p.refusedUntil) again |= p.bit;
             p.refusedUntil = 0;
+            ++p.applied;
             if (again & p.bit) p.lastError.clear();
             if (!p.active(next)) p.queue.clear();
         }
-        if (GivesTags(p, next) || (p.bit == kMonthly && p.active(next))) continue;
+        if (p.active(next)) continue;
         for (const auto& [name, uuid] : players)
             stats::Update(name, [&](PlayerStats& s) {
                 s.tagsPending &= ~p.bit;
                 s.tagsFailed &= ~p.bit;
-                if (!p.active(next)) p.clear(s);
-                else if (p.bit == kBordic) std::erase_if(s.tags, [](const Tag& t) { return t.source == "Bordic"; });  // key gone, profile on
+                s.extrasFailed &= ~p.bit;
+                p.clear(s);
             });
     }
-    if (!next.bordicOn)
-        for (const auto& [name, uuid] : players) stats::Update(name, ClearBordicProfile);
     // Whoever is on screen is asked about again within a second; the rest if they turn up.
     if (again) stats::NotAsked("", again);
 }

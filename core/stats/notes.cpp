@@ -43,6 +43,10 @@ std::vector<Note>::iterator Match(const std::string& name, const std::string& uu
         if (it != g_notes.end()) return it;
     }
     const std::string key = Lower(name);
+    if (uuid.empty()) {  // the note without an account first: another of that name may be someone else's
+        const auto it = std::find_if(g_notes.begin(), g_notes.end(), [&](const Note& n) { return n.uuid.empty() && n.nick == nicked && Lower(n.name) == key; });
+        if (it != g_notes.end()) return it;
+    }
     return std::find_if(g_notes.begin(), g_notes.end(), [&](const Note& n) {
         if (Lower(n.name) != key) return false;
         return !uuid.empty() ? n.uuid.empty() && !n.nick : nicked ? n.uuid.empty() : true;
@@ -53,7 +57,7 @@ void Apply(const Change& c) {  // g_mu held
     const auto it = Match(c.name, c.uuid, c.note.nick);
     const bool found = it != g_notes.end();
     if (c.what == Change::Learn) {
-        if (!found) return;
+        if (!found || it->uuid != c.uuid) return;
         it->name = c.note.name;
         it->uuid = c.note.uuid;
         it->nick = c.note.nick;
