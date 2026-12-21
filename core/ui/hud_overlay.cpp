@@ -67,6 +67,7 @@ void DrawOverlay(bool menuOpen) {
     if (rows.empty())
         hud::Empty(chat::CurrentPlace() == chat::Place::Pregame ? "Players fill in when the game starts, or type /who"
                                                                 : "Players fill in when a game starts");
+    if (Cfg().lobbySummary) columns::DrawSummary(columns::Summarize(rows, now), now.mode);
     if (!parties.empty()) {
         std::string line = "Parties:";
         for (const auto& p : parties) line += " " + std::to_string(p.size) + (p.size == 2 ? "?" : "") + (p.includesYou ? " (you)" : "");

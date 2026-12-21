@@ -41,7 +41,10 @@ void TeamStripe(char team);
 ImVec4 TeamColor(char team);  // Minecraft's colour for a section-sign code
 // Every column is right-aligned numbers except the tags and titles.
 inline bool RightAligned(const Column& c) { return std::string(c.id) != "tags" && std::string(c.id) != "title"; }
-// "Teams  R 3.21  B 1.04": each team's average FKDR (WLR in Duels) on one line, yours underlined.
+// "Average 312 stars  2.41 FKDR   2 tagged   1 nicked": the lobby on one line.
+void DrawSummary(const Summary& lobby, stats::GameMode mode);
+// "Teams  R 3.21  B 1.04": each team's average FKDR (WLR in Duels) on one line, strongest first with a
+// trophy, yours underlined.
 void DrawTeams(const std::vector<Team>& teams, stats::GameMode mode);
 // Why there are no stats, when it's the API key: one line instead of an error on every row.
 void DrawKeyProblem();

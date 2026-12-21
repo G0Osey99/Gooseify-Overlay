@@ -67,6 +67,7 @@ struct Config {
     std::vector<std::string> duelsColumns{"seen", "title", "wins", "wlr", "best", "tags"};
     std::vector<std::string> duelsTabColumns{"hp", "title", "wins", "wlr", "best", "ping", "tags"};
     int overlaySort = 0;      // 0 by team, 1 by the mode's ratio, 2 by stars (wins in Duels), 3 tagged players first
+    bool lobbySummary = true;  // the overlay's line of lobby averages, tagged and nicked players
     bool compactRows = false;  // tighter rows in the overlay and tab list
     float fkdrSteps[4] = {1, 3, 5, 10};          // where FKDR's colour changes, low to high
     float starSteps[4] = {100, 300, 500, 1000};  // the same for stars

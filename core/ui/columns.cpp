@@ -241,12 +241,48 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, const stats
     }
 }
 
+void DrawSummary(const Summary& lobby, stats::GameMode mode) {
+    if (!lobby.known && !lobby.tagged && !lobby.nicked) return;
+    const float gap = ImGui::GetFontSize() * 0.9f, inner = ImGui::GetFontSize() * 0.35f;
+    bool first = true;
+    auto next = [&](float space) {
+        if (!first) ImGui::SameLine(0, space);
+        first = false;
+    };
+    if (lobby.known) {
+        next(0);
+        ImGui::TextColored(T().textDim, "Average");
+        next(gap);
+        const bool duels = mode == stats::GameMode::Duels;
+        ImGui::TextColored(duels ? T().text : StarColor(mode, lobby.experience), "%.0f", lobby.experience);
+        next(inner);
+        ImGui::TextColored(T().textDim, duels ? "wins" : "stars");
+        next(gap);
+        ImGui::TextColored(RatioColor(mode, lobby.ratio), "%.2f", lobby.ratio);
+        next(inner);
+        ImGui::TextColored(T().textDim, "%s", stats::RatioName(mode));
+    }
+    if (lobby.tagged) {
+        next(gap);
+        ImGui::TextColored(T().bad, "%d tagged", lobby.tagged);
+    }
+    if (lobby.nicked) {
+        next(gap);
+        ImGui::TextColored(T().caution, "%d nicked", lobby.nicked);
+    }
+}
+
 void DrawTeams(const std::vector<Team>& teams, stats::GameMode mode) {
     if (teams.empty()) return;
     const float gap = ImGui::GetFontSize() * 0.9f, inner = ImGui::GetFontSize() * 0.35f;
     ImGui::TextColored(T().textDim, "Teams");
     for (const Team& t : teams) {
         ImGui::SameLine(0, gap);
+        if (t.strongest) {
+            ImGui::TextColored(T().caution, ICON_TROPHY);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Strongest team, by %s and %s", stats::RatioName(mode), mode == stats::GameMode::Duels ? "wins" : "stars");
+            ImGui::SameLine(0, inner);
+        }
         const ImVec2 from = ImGui::GetCursorScreenPos();
         ImGui::PushFont(FontFor(Font().hudStrong));
         // Duels don't all have team letters.
