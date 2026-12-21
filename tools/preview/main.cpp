@@ -205,6 +205,8 @@ int main(int argc, char** argv) {
         {"menu-services", [] { goose::ui::ShowMenuPage("Services"); }, true},
         {"menu-about", [] { goose::ui::ShowMenuPage("About"); }, true},
         {"menu-search", [] { goose::ui::ShowMenuPage("Overlay", "key"); }, true},
+        {"menu-large", [] { goose::ui::ShowMenuPage("Appearance"); Cfg().menuScale = 1.3f; }, true},
+        {"menu-small", [] { Cfg().menuScale = 0.8f; }, true},
         {"editor", [] { Cfg().theme = "dark"; Cfg().colorblind = false; goose::ui::ReloadTheme(); goose::ui::hud::SetEditing(true); }, true},
         // Drags the Game HUD from the bottom-right corner to just off the screen's centre: it should snap
         // to the centre line (with a guide) and be selected, showing its own settings.
@@ -224,6 +226,13 @@ int main(int argc, char** argv) {
     };
     for (const Scene& s : scenes) {
         s.setup();
+        // A setting that changes a font size (Menu size, HUD size): new fonts, as the game does between frames.
+        if (std::fabs(goose::ui::MenuScale(h) - goose::ui::Font().uiScale) > 0.001f) {
+            goose::ui::InitFonts(h);
+            io.Fonts->GetTexDataAsRGBA32(&pixels, &font.w, &font.h);
+            font.rgba = pixels;
+            io.Fonts->SetTexID((ImTextureID)1);
+        }
         io.AddMousePosEvent(-1, -1);
         for (int frame = 0; frame < s.frames; ++frame) {
             io.DeltaTime = 1 / 60.f;

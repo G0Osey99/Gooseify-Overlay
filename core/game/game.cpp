@@ -233,7 +233,13 @@ void SendQueued(JNIEnv* env) {
 
 void HandleScreenRequest(JNIEnv* env) {
     const int req = g_screenRequest.exchange(0);
-    if (!req || !Has(displayGuiScreen) || !Has(currentScreen)) return;
+    if (!req) return;
+    if (!Has(displayGuiScreen) || !Has(currentScreen) || (req == 1 && !Has(newGuiScreen))) {
+        static bool logged = false;
+        if (!logged) GLOG("can't open a game screen for the menu (mappings missing): the game may keep the mouse");
+        logged = true;
+        return;
+    }
     jobject current = env->GetObjectField(g_mc, g_fld[currentScreen]);
     if (Failed(env)) return;
 

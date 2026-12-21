@@ -102,6 +102,7 @@ void LoadConfig() {
         readSteps("starSteps", g_cfg.starSteps);
         g_cfg.snapHuds = j.value("snapHuds", true);
         g_cfg.developer = j.value("developer", false);
+        g_cfg.menuScale = std::clamp(j.value("menuScale", 1.0f), 0.75f, 1.5f);
         g_cfg.reduceMotion = j.value("reduceMotion", false);
         auto readLayouts = [](const nlohmann::json& o) {
             std::map<std::string, HudLayout> out;
@@ -197,6 +198,7 @@ void SaveConfig() {
     j["starSteps"] = std::vector<float>(std::begin(g_cfg.starSteps), std::end(g_cfg.starSteps));
     j["snapHuds"] = g_cfg.snapHuds;
     j["developer"] = g_cfg.developer;
+    j["menuScale"] = g_cfg.menuScale;
     j["reduceMotion"] = g_cfg.reduceMotion;
     j["hudLayouts"] = writeLayouts(g_cfg.hudLayouts);
     nlohmann::json profiles = nlohmann::json::array();

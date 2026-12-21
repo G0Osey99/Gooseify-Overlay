@@ -53,6 +53,31 @@ BindFramebufferFn LoadBindFramebuffer() {
     return nullptr;
 }
 
+// While the menu is open the mouse pointer must always be visible and free to move. Windows' own
+// cursor is used (ImGui picks its shape: arrow, text, move); if the game has hidden it with
+// ShowCursor, ImGui draws one itself instead, so there is always exactly one. A cursor the game
+// confined to the window is let go.
+void KeepCursorUsable() {
+    ImGuiIO& io = ImGui::GetIO();
+    if (!g_menuOpen) {
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;  // the game's cursor is the game's business
+        io.MouseDrawCursor = false;
+        return;
+    }
+    io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
+    CURSORINFO info{sizeof info};
+    const bool osShowing = GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING);
+    if (io.MouseDrawCursor != !osShowing) {
+        io.MouseDrawCursor = !osShowing;
+        GLOG("menu cursor: %s", osShowing ? "Windows' own" : "drawn by Gooseify (the game hid the system cursor)");
+    }
+    RECT clip{}, screen{GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), 0, 0};
+    screen.right = screen.left + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    screen.bottom = screen.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (GetClipCursor(&clip) && (clip.left > screen.left || clip.top > screen.top || clip.right < screen.right || clip.bottom < screen.bottom))
+        ClipCursor(nullptr);
+}
+
 void SetMenu(bool open) {
     g_menuOpen = open;
     game::SetMenuScreen(open);      // a real game screen frees the mouse on every launcher
@@ -95,6 +120,12 @@ LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR
         return 0;
     }
 
+    // While the menu is open the pointer is ours: the game (LWJGL or GLFW) answers WM_SETCURSOR with no
+    // cursor while it thinks the mouse is grabbed, so it never sees this message then.
+    if (g_imgui && g_menuOpen && msg == WM_SETCURSOR && LOWORD(l) == HTCLIENT) {
+        if (!ImGui_ImplWin32_WndProcHandler(hwnd, msg, w, l)) SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+        return TRUE;
+    }
     if (g_imgui && g_menuOpen) {
         ImGui_ImplWin32_WndProcHandler(hwnd, msg, w, l);
         if (msg == WM_INPUT) return DefWindowProcW(hwnd, msg, w, l);  // raw mouse input: keep it from the game
@@ -164,7 +195,7 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
         jvm::ProbeOnGameThread();  // runs once
         crash::Guard("game tick", game::Tick);
 
-        ImGui::GetIO().MouseDrawCursor = g_menuOpen;  // the game may have hidden the OS cursor
+        KeepCursorUsable();
         // A new window or HUD size: new fonts, rasterised for it (NewFrame recreates the texture).
         if (ui::FontsNeedRebuild((int)ImGui::GetIO().DisplaySize.y)) {
             ui::InitFonts((int)ImGui::GetIO().DisplaySize.y);

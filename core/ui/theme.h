@@ -111,5 +111,6 @@ Fonts& Font();
 // True when the window or a HUD size changed and has held still for a moment: call InitFonts again
 // (between frames) and recreate the font texture.
 bool FontsNeedRebuild(int screenHeight);
+float MenuScale(int screenHeight);  // the menu's scale: window height, Menu size, and what fits
 
 }  // namespace goose::ui

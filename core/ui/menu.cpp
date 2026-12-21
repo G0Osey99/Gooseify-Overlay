@@ -358,6 +358,11 @@ void DrawAppearancePage() {
     changed |= c::Switch("Colourblind-safe colours", "Good and bad, and the FKDR scale, no longer rely on telling red from green",
                          &Cfg().colorblind);
 
+    c::Section("Menu");
+    if (c::Slider("Menu size", "Only this menu, not Minecraft's GUI scale. HUDs have their own size", &Cfg().menuScale, 0.75f, 1.5f,
+                  "%.2fx"))
+        SaveConfig();
+
     c::Section("Motion");
     if (c::Switch("Reduce motion", "No slides, fades or easing", &Cfg().reduceMotion)) SaveConfig();
 

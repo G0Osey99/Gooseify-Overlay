@@ -277,10 +277,20 @@ ImFont* AddFont(const unsigned char* data, unsigned size, float px) {
 }
 }  // namespace
 
+float MenuScale(int screenHeight) {
+    // Designed at 1080p, times the user's Menu size; but never bigger than the window can hold
+    // (the menu is 880 x 600 at scale 1), so it fits even Minecraft's default 854 x 480 window.
+    const float wanted = std::clamp(screenHeight / 1080.f, 0.85f, 2.0f) * Cfg().menuScale;
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    const float w = display.x > 0 ? display.x : screenHeight * 16 / 9.f;
+    const float fits = (std::min)(w * 0.96f / 880.f, screenHeight * 0.96f / 600.f);
+    return std::round((std::max)(0.5f, (std::min)(wanted, fits)) * 100) / 100;
+}
+
 bool FontsNeedRebuild(int screenHeight) {
     const Fonts& f = Font();
     const bool changed = screenHeight > 0 &&
-                         (screenHeight != f.height || std::fabs(Cfg().hudScale * hud::MaxScale() - f.hudRaster) > 0.001f ||
+                         (screenHeight != f.height || std::fabs(MenuScale(screenHeight) - f.uiScale) > 0.001f || std::fabs(Cfg().hudScale * hud::MaxScale() - f.hudRaster) > 0.001f ||
                           std::fabs(Cfg().tabScale - f.tabRaster) > 0.001f);
     if (!changed) {
         g_pendingSince = -1;
@@ -300,8 +310,8 @@ void InitFonts(int screenHeight) {
     f.height = screenHeight;
     f.hudRaster = Cfg().hudScale * hud::MaxScale();  // the biggest HUD; smaller ones scale down
     f.tabRaster = Cfg().tabScale;
-    // The menu is designed at 1080p; HUD text follows the game's GUI size (the window height / 56).
-    f.uiScale = std::clamp(screenHeight / 1080.f, 0.85f, 2.0f);
+    // HUD text follows the game's GUI size (the window height / 56); the menu has its own size.
+    f.uiScale = MenuScale(screenHeight);
     const float ui = f.uiScale;
     const float hud = std::round(std::clamp(screenHeight / 56.f, 12.f, 40.f) * f.hudRaster);
     const float tab = std::round(std::clamp(screenHeight / 56.f, 12.f, 40.f) * Cfg().tabScale);
