@@ -44,15 +44,15 @@ Nothing new for players here. This makes M7 and everything after it faster and s
 Goal: Gooseify should look like a designed product, not a styled ImGui demo, on every launcher and every resolution.
 
 ### 7.1 Direction (before any code)
-- **Clean modern dark** (like Lunar or Discord): flat dark panels, one accent colour, a modern sans-serif font, quiet borders, smooth but short motion. Next, settle the type scale, spacing, corner radius and how panels sit over the game.
-- **Mock the menu and the main HUDs in Figma first**, then build. Changes are much cheaper in mocks than in C++.
+- *(done, part 1: docs/DESIGN.md)* **Clean modern dark** (like Lunar or Discord): flat dark panels, one accent colour, a modern sans-serif font, quiet borders, smooth but short motion. Next, settle the type scale, spacing, corner radius and how panels sit over the game.
+- *(done differently, part 1)* **Mock the menu and the main HUDs in Figma first**, then build. Changes are much cheaper in mocks than in C++. Instead of Figma mocks, `tools/preview` draws the real screens with sample data into PNGs on any OS (and in CI), so every change can be looked at without the game.
 - A Gooseify mark (logo or wordmark) for the menu header, the launcher and releases.
 
 ### 7.2 Type and icons
-- **Ship our own fonts** in the DLL (e.g. Inter or Geist for the UI, a monospace face for numbers) instead of relying on Segoe UI from `C:\Windows\Fonts`. They look the same on every PC.
-- Numbers use tabular figures so columns don't jitter as they change.
-- **Icon font** (a Lucide subset) for menu navigation, toggles and HUD headers.
-- Fonts are rasterised at the actual screen scale, and re-rasterised when the window size changes, so text stays sharp at every HUD size.
+- *(done, part 1)* **Ship our own fonts** in the DLL (e.g. Inter or Geist for the UI, a monospace face for numbers) instead of relying on Segoe UI from `C:\Windows\Fonts`. They look the same on every PC.
+- *(done, part 1)* Numbers use tabular figures so columns don't jitter as they change.
+- *(done, part 1)* **Icon font** (a Lucide subset) for menu navigation, toggles and HUD headers.
+- *(done, part 1)* Fonts are rasterised at the actual screen scale, and re-rasterised when the window size changes, so text stays sharp at every HUD size.
 
 ### 7.3 Menu redesign
 - **Sidebar navigation** replaces the tab bar, with icons and groups: *Overlay*, *HUDs*, *Alerts*, *Services*, *History*, *Appearance*, *About*. Debug moves behind a developer toggle.

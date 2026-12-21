@@ -143,10 +143,10 @@ void DrawMenu() {
 
     ImGui::SetNextWindowSize({620, 460}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSizeConstraints({520, 360}, {FLT_MAX, FLT_MAX});
-    if (Font().menu) ImGui::PushFont(Font().menu);
+    ImGui::PushFont(Font().menu);
     struct PopMenuFont {
         ~PopMenuFont() {
-            if (Font().menu) ImGui::PopFont();
+            ImGui::PopFont();
         }
     } popFont;  // after End on every return path
     if (!ImGui::Begin("Gooseify")) {

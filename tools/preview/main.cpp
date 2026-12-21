@@ -1,0 +1,218 @@
+// Draws Gooseify's screens with sample data into PNG files, without the game or a GPU: ImGui's draw
+// lists are rasterised in software over a made-up game backdrop. For checking the look on any OS.
+//   gooseify_preview <out dir> [width height]
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "config.h"
+#include "imgui.h"
+#include "ui/ui.h"
+
+extern unsigned long long g_previewNow;
+
+namespace {
+
+struct Image {
+    int w = 0, h = 0;
+    std::vector<float> px;  // RGB, linear 0..1 (blending in sRGB space, as OpenGL2 does)
+    float* at(int x, int y) { return &px[(size_t)(y * w + x) * 3]; }
+};
+
+// A blocky daylight scene, bright and busy, so legibility over the game can be judged.
+void Backdrop(Image& img) {
+    img.px.assign((size_t)img.w * img.h * 3, 0);
+    const int b = std::max(16, img.h / 34);
+    auto hash = [](int x, int y) {
+        unsigned h = (unsigned)x * 374761393u + (unsigned)y * 668265263u;
+        h = (h ^ (h >> 13)) * 1274126177u;
+        return (h ^ (h >> 16)) / 4294967295.f;
+    };
+    for (int y = 0; y < img.h; ++y)
+        for (int x = 0; x < img.w; ++x) {
+            const int bx = x / b, by = y / b;
+            const float ground = 0.55f + 0.08f * std::sin(bx * 0.35f) + 0.05f * std::sin(bx * 0.11f + 1);
+            const float gy = (float)by / (img.h / b);
+            float r, g, bl;
+            const float n = hash(bx, by) * 0.12f - 0.06f;
+            if (gy < ground - 0.02f) {  // sky
+                const float t = gy / ground;
+                r = 0.47f + 0.2f * t; g = 0.65f + 0.15f * t; bl = 1.0f;
+                if (hash(bx / 3, by / 2) > 0.93f && gy < 0.3f) r = g = bl = 0.97f;  // clouds
+            } else if (gy < ground + 0.02f) {  // grass
+                r = 0.36f + n; g = 0.62f + n; bl = 0.22f + n;
+            } else if (gy < ground + 0.12f) {  // dirt
+                r = 0.53f + n; g = 0.38f + n; bl = 0.26f + n;
+            } else {  // stone, with ore
+                const float o = hash(bx * 7, by * 3);
+                r = g = bl = 0.5f + n;
+                if (o > 0.97f) { r = 0.4f; g = 0.85f; bl = 0.85f; }
+            }
+            float* p = img.at(x, y);
+            p[0] = r; p[1] = g; p[2] = bl;
+        }
+}
+
+struct Tex {
+    int w = 0, h = 0;
+    const unsigned char* rgba = nullptr;
+};
+
+void Rasterise(Image& img, const ImDrawData* dd, const Tex& font) {
+    for (int l = 0; l < dd->CmdListsCount; ++l) {
+        const ImDrawList* list = dd->CmdLists[l];
+        const ImDrawVert* vtx = list->VtxBuffer.Data;
+        const ImDrawIdx* idx = list->IdxBuffer.Data;
+        for (const ImDrawCmd& cmd : list->CmdBuffer) {
+            if (cmd.UserCallback) continue;
+            const int cx0 = std::max(0, (int)cmd.ClipRect.x), cy0 = std::max(0, (int)cmd.ClipRect.y);
+            const int cx1 = std::min(img.w, (int)std::ceil(cmd.ClipRect.z)), cy1 = std::min(img.h, (int)std::ceil(cmd.ClipRect.w));
+            const bool textured = cmd.GetTexID() == (ImTextureID)1;  // anything else (skins) draws as a grey square
+            for (unsigned i = 0; i < cmd.ElemCount; i += 3) {
+                const ImDrawVert& a = vtx[cmd.VtxOffset + idx[cmd.IdxOffset + i]];
+                const ImDrawVert& b = vtx[cmd.VtxOffset + idx[cmd.IdxOffset + i + 1]];
+                const ImDrawVert& c = vtx[cmd.VtxOffset + idx[cmd.IdxOffset + i + 2]];
+                const float area = (b.pos.x - a.pos.x) * (c.pos.y - a.pos.y) - (b.pos.y - a.pos.y) * (c.pos.x - a.pos.x);
+                if (std::fabs(area) < 1e-6f) continue;
+                const int x0 = std::max(cx0, (int)std::floor(std::min({a.pos.x, b.pos.x, c.pos.x})));
+                const int x1 = std::min(cx1, (int)std::ceil(std::max({a.pos.x, b.pos.x, c.pos.x})));
+                const int y0 = std::max(cy0, (int)std::floor(std::min({a.pos.y, b.pos.y, c.pos.y})));
+                const int y1 = std::min(cy1, (int)std::ceil(std::max({a.pos.y, b.pos.y, c.pos.y})));
+                for (int y = y0; y < y1; ++y)
+                    for (int x = x0; x < x1; ++x) {
+                        const float px = x + 0.5f, py = y + 0.5f;
+                        float w0 = ((b.pos.x - px) * (c.pos.y - py) - (b.pos.y - py) * (c.pos.x - px)) / area;
+                        float w1 = ((c.pos.x - px) * (a.pos.y - py) - (c.pos.y - py) * (a.pos.x - px)) / area;
+                        float w2 = 1 - w0 - w1;
+                        if (w0 < -1e-5f || w1 < -1e-5f || w2 < -1e-5f) continue;
+                        auto ch = [&](ImU32 col, int s) { return ((col >> s) & 0xFF) / 255.f; };
+                        float col[4];
+                        for (int k = 0; k < 4; ++k)
+                            col[k] = w0 * ch(a.col, k * 8) + w1 * ch(b.col, k * 8) + w2 * ch(c.col, k * 8);
+                        float t[4] = {1, 1, 1, 1};
+                        if (textured) {
+                            const float u = w0 * a.uv.x + w1 * b.uv.x + w2 * c.uv.x;
+                            const float v = w0 * a.uv.y + w1 * b.uv.y + w2 * c.uv.y;
+                            const int tx = std::clamp((int)(u * font.w), 0, font.w - 1);
+                            const int ty = std::clamp((int)(v * font.h), 0, font.h - 1);
+                            const unsigned char* tp = font.rgba + (ty * font.w + tx) * 4;
+                            for (int k = 0; k < 4; ++k) t[k] = tp[k] / 255.f;
+                        } else {
+                            t[0] = t[1] = t[2] = 0.45f;
+                        }
+                        const float alpha = col[3] * t[3];
+                        float* d = img.at(x, y);
+                        for (int k = 0; k < 3; ++k) d[k] = d[k] * (1 - alpha) + col[k] * t[k] * alpha;
+                    }
+            }
+        }
+    }
+}
+
+// PNG with stored (uncompressed) deflate blocks: large files, no zlib needed.
+void WritePng(const std::string& path, Image& img) {
+    std::vector<unsigned char> raw;
+    raw.reserve((size_t)img.h * (img.w * 3 + 1));
+    for (int y = 0; y < img.h; ++y) {
+        raw.push_back(0);
+        for (int x = 0; x < img.w; ++x)
+            for (int k = 0; k < 3; ++k) raw.push_back((unsigned char)std::clamp(img.at(x, y)[k] * 255.f + 0.5f, 0.f, 255.f));
+    }
+    static unsigned table[256];
+    for (unsigned n = 0; n < 256; ++n) {
+        unsigned c = n;
+        for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        table[n] = c;
+    }
+    auto crc = [&](const unsigned char* p, size_t n) {
+        unsigned c = 0xFFFFFFFFu;
+        for (size_t i = 0; i < n; ++i) c = table[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+        return c ^ 0xFFFFFFFFu;
+    };
+    std::vector<unsigned char> z = {0x78, 0x01};
+    unsigned s1 = 1, s2 = 0;
+    for (size_t off = 0; off < raw.size(); off += 65535) {
+        const size_t n = std::min<size_t>(65535, raw.size() - off);
+        z.push_back(off + n >= raw.size() ? 1 : 0);
+        z.push_back(n & 0xFF); z.push_back(n >> 8); z.push_back(~n & 0xFF); z.push_back((~n >> 8) & 0xFF);
+        z.insert(z.end(), raw.begin() + off, raw.begin() + off + n);
+    }
+    for (unsigned char c : raw) { s1 = (s1 + c) % 65521; s2 = (s2 + s1) % 65521; }
+    const unsigned adler = (s2 << 16) | s1;
+    for (int k = 3; k >= 0; --k) z.push_back((adler >> (k * 8)) & 0xFF);
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return;
+    auto be = [](std::vector<unsigned char>& v, unsigned x) { for (int k = 3; k >= 0; --k) v.push_back((x >> (k * 8)) & 0xFF); };
+    auto chunk = [&](const char* type, const std::vector<unsigned char>& data) {
+        std::vector<unsigned char> c;
+        be(c, (unsigned)data.size());
+        c.insert(c.end(), type, type + 4);
+        c.insert(c.end(), data.begin(), data.end());
+        be(c, crc(c.data() + 4, c.size() - 4));
+        std::fwrite(c.data(), 1, c.size(), f);
+    };
+    static const unsigned char sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    std::fwrite(sig, 1, 8, f);
+    std::vector<unsigned char> ihdr;
+    be(ihdr, img.w); be(ihdr, img.h);
+    ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0});
+    chunk("IHDR", ihdr);
+    chunk("IDAT", z);
+    chunk("IEND", {});
+    std::fclose(f);
+}
+
+}  // namespace
+
+// One screen: set it up, run a few frames so auto-sized windows settle, draw the last one.
+struct Scene {
+    const char* name;
+    std::function<void()> setup;
+    bool menuOpen;
+};
+
+int main(int argc, char** argv) {
+    const std::string out = argc > 1 ? argv[1] : ".";
+    const int w = argc > 3 ? std::atoi(argv[2]) : 1920, h = argc > 3 ? std::atoi(argv[3]) : 1080;
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {(float)w, (float)h};
+    goose::ui::InitFonts(h);
+    Tex font;
+    unsigned char* pixels = nullptr;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &font.w, &font.h);
+    font.rgba = pixels;
+    io.Fonts->SetTexID((ImTextureID)1);
+
+    using goose::Cfg;
+    const Scene scenes[] = {
+        {"hud", [] { Cfg().tabMode = 0; }, false},
+        {"tab", [] { Cfg().tabMode = 2; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = false; }, false},
+        {"menu", [] { Cfg().tabMode = 0; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = true; }, true},
+    };
+    for (const Scene& s : scenes) {
+        s.setup();
+        io.MousePos = {-1, -1};
+        for (int frame = 0; frame < 6; ++frame) {
+            io.DeltaTime = 1 / 60.f;
+            g_previewNow += 16;
+            ImGui::NewFrame();
+            goose::ui::Draw(s.menuOpen);
+            ImGui::Render();
+        }
+        Image img;
+        img.w = w;
+        img.h = h;
+        Backdrop(img);
+        Rasterise(img, ImGui::GetDrawData(), font);
+        WritePng(out + "/" + s.name + ".png", img);
+        std::printf("%s/%s.png\n", out.c_str(), s.name);
+    }
+    ImGui::DestroyContext();
+}

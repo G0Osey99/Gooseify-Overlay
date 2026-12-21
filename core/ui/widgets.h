@@ -29,7 +29,12 @@ void McCentered(const std::string& text);   // each line centred in the window
 // Always call EndHud, whatever BeginHud returned.
 bool BeginHud(const char* name, const ImVec2* defaultPos, bool menuOpen, ImGuiWindowFlags extra = 0);
 void EndHud();
-void HudTitle(const char* title, const std::string& detail = {});  // "BED WARS" plus a dim detail
-void HeadersRow();  // a table's header row in the dim header colour
+// The top line of a HUD: an icon (icons.h, or null), the title, and a muted detail.
+void HudTitle(const char* icon, const char* title, const std::string& detail = {});
+void HeadersRow();  // a table's header row: small and muted
+// Fonts: HUD code asks for Font().hud / hudStrong / hudSmall; inside the tab list (UseTabFonts(true))
+// FontFor maps them to the tab list's own sizes.
+void UseTabFonts(bool on);
+ImFont* FontFor(ImFont* hudFont);
 
 }  // namespace goose::ui

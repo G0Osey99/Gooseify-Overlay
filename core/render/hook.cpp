@@ -159,6 +159,11 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
         crash::Guard("game tick", game::Tick);
 
         ImGui::GetIO().MouseDrawCursor = g_menuOpen;  // the game may have hidden the OS cursor
+        // A new window or HUD size: new fonts, rasterised for it (NewFrame recreates the texture).
+        if (ui::FontsNeedRebuild((int)ImGui::GetIO().DisplaySize.y)) {
+            ui::InitFonts((int)ImGui::GetIO().DisplaySize.y);
+            ImGui_ImplOpenGL2_DestroyFontsTexture();
+        }
         ImGui_ImplOpenGL2_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();

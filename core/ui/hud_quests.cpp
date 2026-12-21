@@ -1,5 +1,6 @@
 // Your Bed Wars quests, in lobbies.
 #include "ui/screens.h"
+#include "ui/icons.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -40,9 +41,9 @@ void DrawQuests(bool menuOpen) {
     }
     int done = 0;
     for (const auto& q : v.quests) done += q.status == quests::Quest::Status::Done;
-    HudTitle("QUESTS", v.ready ? std::to_string(done) + " / " + std::to_string(v.quests.size()) + " done" : std::string());
+    HudTitle(ICON_LIST_CHECKS, "Quests", v.ready ? std::to_string(done) + " / " + std::to_string(v.quests.size()) + " done" : std::string());
     if (!v.ready) {
-        ImGui::TextDisabled("%s", v.status.empty() ? "Loads with Session Stats." : v.status.c_str());
+        ImGui::TextDisabled("%s", v.status.empty() ? "Loads with Session Stats" : v.status.c_str());
         EndHud();
         return;
     }
@@ -53,7 +54,9 @@ void DrawQuests(bool menuOpen) {
                 weeklyHeader = true;
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::TextColored(T().textDim, "WEEKLY");
+                ImGui::PushFont(Font().hudSmall);
+                ImGui::TextColored(T().textDim, "Weekly");
+                ImGui::PopFont();
             }
             ImGui::TableNextRow();
             ImGui::TableNextColumn();

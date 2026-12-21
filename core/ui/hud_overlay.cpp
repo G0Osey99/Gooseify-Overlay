@@ -1,5 +1,6 @@
 // The Bed Wars overlay: the lobby with stats, encounters and parties.
 #include "ui/screens.h"
+#include "ui/icons.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -43,11 +44,11 @@ void DrawOverlay(bool menuOpen) {
         EndHud();
         return;
     }
-    HudTitle("BED WARS", players.empty() ? std::string() : std::to_string(players.size()) + " players");
+    HudTitle(ICON_SWORDS, "Bed Wars", players.empty() ? std::string() : std::to_string(players.size()) + " players");
     if (rows.empty())
         ImGui::TextDisabled(chat::CurrentPlace() == chat::Place::Pregame
-                                ? "Players fill in when the game starts (or /who now)."
-                                : "No players yet. They fill in when a Bed Wars game starts.");
+                                ? "Players fill in when the game starts, or type /who"
+                                : "Players fill in when a Bed Wars game starts");
 
     const auto parties = chat::Parties();
     if (!parties.empty()) {
@@ -60,10 +61,10 @@ void DrawOverlay(bool menuOpen) {
     const bool showMonthly = !Cfg().urchinKey.empty() && Cfg().urchinMonthly;
     const bool showTags = !Cfg().urchinKey.empty() || !Cfg().xadiaKey.empty() || !Cfg().watcherKey.empty() ||
                           !Cfg().bordicKey.empty();
-    std::vector<const char*> headers = {"PLAYER", "SEEN", "STARS", "FKDR"};
+    std::vector<const char*> headers = {"Player", "Seen", "Stars", "FKDR"};
     if (showMonthly) headers.push_back("MFKDR");
-    for (const char* h : {"WLR", "FINALS", "WINS", "WS"}) headers.push_back(h);
-    if (showTags) headers.push_back("TAGS");
+    for (const char* h : {"WLR", "Finals", "Wins", "WS"}) headers.push_back(h);
+    if (showTags) headers.push_back("Tags");
     if (!rows.empty() &&
         ImGui::BeginTable("bw", (int)headers.size(), ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         for (const char* h : headers) ImGui::TableSetupColumn(h);
@@ -79,7 +80,7 @@ void DrawOverlay(bool menuOpen) {
             ImGui::TableNextColumn();
             switch (r.state) {
                 case stats::State::Pending: ImGui::TextDisabled("..."); continue;
-                case stats::State::Nicked: ImGui::TextColored(T().bad, "NICK"); continue;
+                case stats::State::Nicked: ImGui::TextColored(T().bad, "Nick"); continue;
                 case stats::State::NoKey: ImGui::TextDisabled("no API key"); continue;
                 case stats::State::Error: ImGui::TextDisabled("%s", r.error.c_str()); continue;
                 case stats::State::Ok: break;

@@ -40,7 +40,17 @@ ctest --test-dir build -C Release --output-on-failure
 
 The version comes from `git describe` and is refreshed on every build. It shows in the log's first line and in the menu's Debug tab. Tag a commit (`git tag v0.6.0`) to get a readable version instead of a commit hash.
 
-GitHub Actions (`.github/workflows/build.yml`) builds Release on every push and pull request, runs the tests, and uploads a zip with the exe, the DLL, its symbols, the README and the license.
+GitHub Actions (`.github/workflows/build.yml`) builds Release on every push and pull request, runs the tests, and uploads a zip with the exe, the DLL, its symbols, the README and the licenses.
+
+To check a UI change without the game, the preview renderer draws every screen with sample data into PNG files. It builds on macOS, Linux and Windows (CI uploads its pictures as the `ui-preview` artifact):
+
+```bash
+cmake -S tools/preview -B build-preview
+cmake --build build-preview
+build-preview/gooseify_preview .
+```
+
+The look is explained in [docs/DESIGN.md](docs/DESIGN.md). Gooseify carries the Inter font (SIL Open Font License) and Lucide icons (ISC); their licenses are in `assets/fonts`.
 
 ## Run
 

@@ -1,0 +1,137 @@
+// The rest of Gooseify, as far as the UI can see it, answered with sample data (core/ui/sample.cpp).
+#include <windows.h>
+
+#include <string>
+#include <vector>
+
+#include "config.h"
+#include "core.h"
+#include "game/autoplay.h"
+#include "game/chat.h"
+#include "game/game.h"
+#include "game/jvm.h"
+#include "game/log_watcher.h"
+#include "notify.h"
+#include "stats/encounters.h"
+#include "stats/hypixel.h"
+#include "stats/providers.h"
+#include "stats/quests.h"
+#include "stats/session.h"
+#include "ui/sample.h"
+
+#ifndef _WIN32
+unsigned long long g_previewNow = 10'000'000;  // advanced by main, one frame at a time
+unsigned long long GetTickCount64() { return g_previewNow; }
+#else
+unsigned long long g_previewNow = 0;  // Windows has the real clock
+#endif
+
+namespace goose {
+Config& Cfg() {
+    static Config c = [] {
+        Config c;
+        c.hypixelApiKey = "sample";
+        c.urchinKey = "sample";
+        c.watcherKey = "sample";
+        return c;
+    }();
+    return c;
+}
+void SaveConfig() {}
+void RequestUnload() {}
+}  // namespace goose
+
+namespace goose::autoplay {
+std::string Mode() { return "bedwars_eight_two"; }
+std::string ModeName(const std::string&) { return "Doubles"; }
+}  // namespace goose::autoplay
+
+namespace goose::chat {
+std::string CurrentGameKey() { return "m181CJ"; }
+Place CurrentPlace() { return Place::Game; }
+Source CurrentSource() { return Source::Game; }
+const char* Name(Place) { return "game"; }
+const char* Name(Source) { return "game chat"; }
+std::vector<PartyJoin> Parties() { return {}; }
+std::vector<std::string> Players() { return ui::sample::LobbyNames(); }
+std::string Server() { return "mini181CJ"; }
+}  // namespace goose::chat
+
+namespace goose::encounters {
+void Clear() {}
+size_t Count() { return 214; }
+std::vector<Entry> Recent(const std::string&, size_t) {
+    return {{"Larkspur_", 5, 1766000000, 1766300000, "m181CJ"}, {"EmberVale", 2, 1765000000, 1766200000, "m77A"}};
+}
+int TimesBefore(const std::string& name, const std::string&) { return name == "Larkspur_" ? 4 : name == "EmberVale" ? 1 : 0; }
+}  // namespace goose::encounters
+
+namespace goose::game {
+bool ChatReadable() { return true; }
+const GameHud& CurrentHud() {
+    static GameHud h = ui::sample::GameHud(GetTickCount64());
+    return h;
+}
+const TabList& CurrentTab() {
+    static TabList t = ui::sample::Tab();
+    return t;
+}
+int GameFramebuffer() { return 0; }
+std::vector<MappingStatus> Mappings() { return {{"Minecraft", true}, {"GuiIngame", true}}; }
+void PrintChat(const std::string&) {}
+}  // namespace goose::game
+
+namespace goose::jvm {
+const char* Name(Launcher) { return "Lunar"; }
+const char* Name(Naming) { return "Lunar"; }
+const ProbeResult& Probe() {
+    static ProbeResult p{true, true, Launcher::Lunar, Naming::Lunar, true, "sample"};
+    return p;
+}
+}  // namespace goose::jvm
+
+namespace goose::logwatch {
+std::string ActivePath() { return "C:\\Users\\you\\.lunarclient\\logs\\latest.log"; }
+void SetPathOverride(const std::string&) {}
+}  // namespace goose::logwatch
+
+namespace goose::notify {
+std::vector<Item> Active(unsigned long long now, unsigned long long) { return ui::sample::Notifications(now); }
+const char* Name(Kind k) {
+    static const char* n[] = {"Parties joining", "Tagged players", "Bed destroyed", "Trap set off", "Potions running out"};
+    return n[(int)k];
+}
+void Push(Kind, const std::string&, const std::string&, unsigned) {}
+}  // namespace goose::notify
+
+namespace goose::quests {
+View Get() { return ui::sample::Quests(); }
+}  // namespace goose::quests
+
+namespace goose::session {
+View Get() { return ui::sample::Session(); }
+void Reset() {}
+std::string Self() { return ui::sample::Self(); }
+}  // namespace goose::session
+
+namespace goose::stats {
+void ClearCache() {}
+void SetApiKey(const std::string&) {}
+std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
+    const auto lobby = ui::sample::Lobby();
+    std::vector<BedwarsStats> out;
+    for (const auto& n : names) {
+        BedwarsStats s;
+        s.name = n;
+        for (const auto& l : lobby)
+            if (l.name == n) s = l;
+        out.push_back(s);
+    }
+    return out;
+}
+}  // namespace goose::stats
+
+namespace goose::stats::providers {
+void ApplyConfig() {}
+std::vector<Status> Statuses() { return {{"Urchin", true, 31, 0, ""}, {"Watcher", true, 29, 2, "HTTP 502"}}; }
+}  // namespace goose::stats::providers

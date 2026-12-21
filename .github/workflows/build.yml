@@ -32,6 +32,7 @@ jobs:
           $version = git describe --tags --always --dirty
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item build/Release/Gooseify.exe, build/Release/gooseify.dll, README.md, LICENSE dist/
+          Copy-Item assets/fonts/*-LICENSE.txt dist/  # Inter (OFL) and Lucide (ISC) are inside the DLL
           # Symbols, so crash offsets from a release build can be turned into function names.
           Copy-Item build/Release/gooseify.pdb dist/ -ErrorAction SilentlyContinue
           Compress-Archive dist/* "Gooseify-$version.zip"
@@ -41,3 +42,21 @@ jobs:
         with:
           name: Gooseify-${{ env.VERSION }}
           path: Gooseify-*.zip
+
+  # The UI drawn with sample data, as PNGs to look at in the run's artifacts.
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S tools/preview -B build-preview -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-preview --parallel
+      - name: Draw
+        run: |
+          mkdir -p preview
+          build-preview/gooseify_preview preview 1920 1080
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-preview
+          path: preview/*.png

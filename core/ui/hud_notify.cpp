@@ -1,5 +1,6 @@
 // Corner notifications, and the check that raises one for tagged players.
 #include "ui/screens.h"
+#include "ui/icons.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -56,8 +57,8 @@ void DrawNotifications(bool menuOpen) {
         if (!wasOpen || std::abs(pos.x - placed.x) > 0.5f || std::abs(pos.y - placed.y) > 0.5f)
             ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
         if (BeginHud("Notifications", nullptr, true, ImGuiWindowFlags_NoSavedSettings)) {
-            HudTitle("NOTIFICATIONS");
-            ImGui::TextDisabled("Drag this box. They pop up here.");
+            HudTitle(ICON_BELL, "Notifications");
+            ImGui::TextDisabled("Drag this box to move where they appear");
             const ImVec2 p = ImGui::GetWindowPos();
             g_notifyBox = ImGui::GetWindowSize();
             const bool dragged = wasOpen && std::abs(pos.x - placed.x) <= 0.5f && std::abs(pos.y - placed.y) <= 0.5f &&
@@ -103,7 +104,7 @@ void DrawNotifications(bool menuOpen) {
         char id[48];
         snprintf(id, sizeof id, "##notify%d", (int)(it->seq % 8));  // at most 6 on screen: slots never clash
         if (BeginHud(id, nullptr, false, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) {
-            const float wrap = 300 * Font().hudScale * Cfg().hudScale * 1.5f;
+            const float wrap = ImGui::GetFontSize() * 18;
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap);
             ImGui::TextColored(Rgb(it->color), "%s", it->title.c_str());
             if (!it->body.empty()) ImGui::TextColored(T().textSoft, "%s", it->body.c_str());

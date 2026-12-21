@@ -1,5 +1,6 @@
 // The Game HUD: generator timers and your potion effects.
 #include "ui/screens.h"
+#include "ui/icons.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -39,8 +40,8 @@ void DrawGameHud(bool menuOpen) {
         EndHud();
         return;
     }
-    HudTitle("GAME");
-    if (!any) ImGui::TextDisabled("Generator timers and your potions show here in games.");
+    HudTitle(ICON_TIMER, "Game");
+    if (!any) ImGui::TextDisabled("Generator timers and your potions show here in games");
     if (any && ImGui::BeginTable("game", 3, ImGuiTableFlags_SizingFixedFit)) {
         auto gen = [](const char* name, const ImVec4& color, const game::Generator& g) {
             if (!g.count && !g.estimated) return;

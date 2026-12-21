@@ -1,0 +1,62 @@
+# Gooseify design
+
+How Gooseify looks and why. The values live in `core/ui/theme.h`; this file explains them. Screens
+can be checked without the game: `tools/preview` draws them with sample data into PNG files.
+
+## Direction
+
+- **Product.** An overlay for Hypixel Bed Wars that tells you, in the second before a fight, who is
+  in your lobby and how dangerous they are.
+- **Character.** Quick, exact, a little competitive.
+- **World.** The things you read mid-game: the scoreboard, the tab list, the hotbar. Small text over
+  bright, blocky terrain that changes every second.
+- **Moments.** The threat colours in the player tables (stars and FKDR) are the only rich colour on
+  screen, because they are the content. Everything around them is graphite and quiet.
+- **Signature.** A thin team-colour stripe at the left edge of each player row, the way Hypixel
+  colours names by team. It appears on player rows and nowhere else.
+
+## Colour
+
+- One graphite ramp for every surface: `#0f0f10` (menu navigation), `#141415` (menu and HUD
+  panels), `#19191b` (groups), `#232325` (inputs, hovered and selected rows). HUD panels are
+  slightly transparent; the tab list is opaque because it covers the game's own.
+- Borders are hairlines: primary text at 8%.
+- Three text roles: primary `#ededed`, secondary `#a1a1a6`, muted `#85858b` (headers, captions,
+  units). White is kept for the one value that matters in a row.
+- One accent, sky blue `#6cb4ff`, for what's selected or switched on. Never decoration.
+- Status colours carry meaning only: good `#4cc38a`, bad `#e5484d`, caution `#f5a524`.
+- The stats ramps (FKDR, stars) keep Hypixel's familiar order (grey, white, gold, orange or aqua,
+  red or pink) but toned to sit together.
+
+## Type
+
+- Inter, carried inside the DLL, so it looks the same on every PC. Medium for text, SemiBold for
+  titles and names. Digits are tabular (cut into the font), so columns don't jitter.
+- Menu sizes at 1080p: 14 body, 12 descriptions, 20 page titles; scaled with the window height.
+- HUD text follows the game's own GUI size (window height / 56) times the HUD size setting.
+  Headers are 80% of that and muted.
+- Every font is rasterised at the size it's drawn at and rebuilt when the window or a HUD size
+  changes, so nothing is a scaled bitmap.
+- Sentence case everywhere ("Bed Wars", "Finals"); acronyms stay as they are (FKDR, WLR).
+
+## Icons
+
+Lucide, merged into every font, drawn in the muted text colour. Only the icons listed in
+`tools/fonts/make_fonts.py` are carried; add one there and rerun it to get a new `ICON_` define.
+
+## Space and shape
+
+- A 4 px grid. Panels pad 16 (menu) and 12 by 8 (HUDs).
+- Radii nest: windows 12, controls 8, small badges 4. HUD panels 8.
+- Depth comes from surface steps and hairlines, not shadows or glows.
+
+## Motion
+
+Short and purposeful: 120 to 200 ms, one ease-out curve. Hover and press change colour; the menu
+fades and rises a few pixels when it opens; notifications slide in. *Reduce motion* turns it off.
+
+## Copy
+
+- No exclamation marks, no trailing periods on labels and short hints.
+- Empty states say what will appear and when ("Players fill in when a Bed Wars game starts").
+- Numbers keep one format per column.

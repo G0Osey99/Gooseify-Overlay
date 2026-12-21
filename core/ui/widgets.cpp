@@ -27,6 +27,19 @@
 
 namespace goose::ui {
 
+namespace {
+bool g_inTab = false;  // between BeginTabFonts and EndTabFonts: the tab list's sizes apply
+}  // namespace
+
+void UseTabFonts(bool on) { g_inTab = on; }
+
+// The tab list's counterpart of a HUD font, while it is being drawn.
+ImFont* FontFor(ImFont* hudFont) {
+    if (!g_inTab) return hudFont;
+    const Fonts& f = Font();
+    return hudFont == f.hudStrong ? f.tabStrong : hudFont == f.hudSmall ? f.tabSmall : f.tab;
+}
+
 std::string Ago(long long unixSeconds) {
     const long long s = (long long)std::time(nullptr) - unixSeconds;
     if (s < 60) return "just now";
@@ -179,36 +192,46 @@ bool BeginHud(const char* name, const ImVec2* defaultPos, bool menuOpen, ImGuiWi
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, t.hudPadding);
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, t.hudCellPadding);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, menuOpen ? 1.f : 0.f);  // edges show while arranging
-    if (Font().hud) ImGui::PushFont(Font().hud);
+    ImGui::PushFont(Font().hud);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
                              ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar |
                              ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | extra;
     if (!menuOpen) flags |= ImGuiWindowFlags_NoInputs;  // click-through while you play
     const bool open = ImGui::Begin(name, nullptr, flags);
-    if (open) ImGui::SetWindowFontScale(Font().hudScale * Cfg().hudScale);
+    // Until the fonts are rebuilt for a new HUD size, scale the old ones.
+    if (open) ImGui::SetWindowFontScale(Cfg().hudScale / Font().hudRaster);
     return open;
 }
 
 void EndHud() {
     ImGui::End();
-    if (Font().hud) ImGui::PopFont();
+    ImGui::PopFont();
     ImGui::PopStyleVar(4);
     ImGui::PopStyleColor(4);
 }
 
-// "BED WARS" in the panel's top line, with an optional dim detail after it.
-void HudTitle(const char* title, const std::string& detail) {
-    ImGui::TextColored(T().accent, "%s", title);
+// The panel's top line: an icon, the title in the strong face, and an optional muted detail.
+void HudTitle(const char* icon, const char* title, const std::string& detail) {
+    ImGui::PushFont(FontFor(Font().hudStrong));
+    if (icon) {
+        ImGui::TextColored(T().textDim, "%s", icon);
+        ImGui::SameLine(0, ImGui::GetFontSize() * 0.45f);
+    }
+    ImGui::TextColored(T().text, "%s", title);
+    ImGui::PopFont();
     if (!detail.empty()) {
-        ImGui::SameLine(0, 10);
+        ImGui::SameLine(0, ImGui::GetFontSize() * 0.6f);
         ImGui::TextColored(T().textDim, "%s", detail.c_str());
     }
 }
 
+// A table's header row: small, muted, sentence case.
 void HeadersRow() {
+    ImGui::PushFont(FontFor(Font().hudSmall));
     ImGui::PushStyleColor(ImGuiCol_Text, T().textDim);
     ImGui::TableHeadersRow();
     ImGui::PopStyleColor();
+    ImGui::PopFont();
 }
 
 const char* Roman(int n) {

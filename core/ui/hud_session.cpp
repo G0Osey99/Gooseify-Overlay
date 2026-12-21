@@ -1,5 +1,6 @@
 // Session Stats: your numbers since the session started, against your overall.
 #include "ui/screens.h"
+#include "ui/icons.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -62,7 +63,7 @@ void DrawSession(bool menuOpen) {
         return;
     }
     if (!v.ready) {
-        HudTitle("SESSION");
+        HudTitle(ICON_TROPHY, "Session");
         ImGui::TextDisabled("%s", v.status.c_str());
         EndHud();
         return;
@@ -73,11 +74,11 @@ void DrawSession(bool menuOpen) {
     snprintf(detail, sizeof detail, "%lld:%02lld:%02lld  \xC2\xB7  %d games  \xC2\xB7  WS %s", v.seconds / 3600,
              v.seconds / 60 % 60, v.seconds % 60, d.wins + d.losses,
              o.winstreak < 0 ? "?" : std::to_string(o.winstreak).c_str());
-    HudTitle("SESSION", detail);
+    HudTitle(ICON_TROPHY, "Session", detail);
     if (ImGui::BeginTable("session", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn("");
-        ImGui::TableSetupColumn("SESSION");
-        ImGui::TableSetupColumn("OVERALL");
+        ImGui::TableSetupColumn("Session");
+        ImGui::TableSetupColumn("Overall");
         HeadersRow();
         RatioRow("FKDR", Ratio(d.finals, d.finalDeaths), o.Fkdr());
         RatioRow("WLR", Ratio(d.wins, d.losses), o.Wlr());

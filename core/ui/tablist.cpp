@@ -100,10 +100,10 @@ void DrawTabList() {
     const bool showMonthly = !Cfg().urchinKey.empty() && Cfg().urchinMonthly;
     const bool showTags = !Cfg().urchinKey.empty() || !Cfg().xadiaKey.empty() || !Cfg().watcherKey.empty() ||
                           !Cfg().bordicKey.empty();
-    std::vector<const char*> headers = {"", "PLAYER", "HP", "STARS", "FKDR"};
+    std::vector<const char*> headers = {"", "Player", "HP", "Stars", "FKDR"};
     if (showMonthly) headers.push_back("MFKDR");
-    for (const char* h : {"WLR", "WS", "PING"}) headers.push_back(h);
-    if (showTags) headers.push_back("TAGS");
+    for (const char* h : {"WLR", "WS", "Ping"}) headers.push_back(h);
+    if (showTags) headers.push_back("Tags");
 
     // Some clients (Lunar) keep drawing their own list, so ours is opaque and at least as big as theirs.
     const ImGuiIO& io = ImGui::GetIO();
@@ -124,9 +124,10 @@ void DrawTabList() {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
                                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
-    if (Font().hud) ImGui::PushFont(Font().hud);
+    ImGui::PushFont(Font().tab);
+    UseTabFonts(true);
     if (ImGui::Begin("##gooseify_tab", nullptr, flags)) {
-        ImGui::SetWindowFontScale(Font().hudScale * Cfg().tabScale);
+        ImGui::SetWindowFontScale(Cfg().tabScale / Font().tabRaster);
         if (!tab.header.empty()) McCentered(tab.header);
 
         // Centre the table when the window is wider than it (last frame's width).
@@ -165,7 +166,7 @@ void DrawTabList() {
                 if (ok)
                     ImGui::TextColored(StarColor(s.stars), "%d", (int)s.stars);
                 else if (s.state == stats::State::Nicked)
-                    ImGui::TextColored(T().bad, "NICK");
+                    ImGui::TextColored(T().bad, "Nick");
                 ImGui::TableNextColumn();
                 if (ok) ImGui::TextColored(FkdrColor(s.Fkdr()), "%.2f", s.Fkdr());
                 if (showMonthly) {
@@ -201,7 +202,8 @@ void DrawTabList() {
         if (!tab.footer.empty()) McCentered(tab.footer);
     }
     ImGui::End();
-    if (Font().hud) ImGui::PopFont();
+    UseTabFonts(false);
+    ImGui::PopFont();
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor(3);
 }

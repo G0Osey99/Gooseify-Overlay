@@ -1,0 +1,127 @@
+#include "ui/sample.h"
+
+namespace goose::ui::sample {
+
+namespace {
+struct Row {
+    const char* name;
+    const char* team;  // section-sign colour code and letter
+    double stars;
+    int finals, finalDeaths, wins, losses, ws;
+    int ping;
+};
+// Eight teams of two. Figures are made up but shaped like real lobbies: mostly low stars, a couple of sweats.
+const Row kRows[] = {
+    {"Gooseling", "\xC2\xA7" "cR", 212, 4120, 1630, 1310, 880, 4, 38},
+    {"pondhopper", "\xC2\xA7" "cR", 96, 610, 590, 240, 310, 0, 61},
+    {"Larkspur_", "\xC2\xA7" "9B", 1184, 51200, 3920, 9640, 2210, 37, 24},
+    {"tidewater", "\xC2\xA7" "9B", 402, 9880, 2400, 2110, 1300, 6, 92},
+    {"Mossbank", "\xC2\xA7" "aG", 58, 210, 330, 70, 150, -1, 140},
+    {"quietfern", "\xC2\xA7" "aG", 33, 120, 260, 41, 98, 0, 0},
+    {"EmberVale", "\xC2\xA7" "eY", 731, 22100, 2950, 4810, 1720, 12, 47},
+    {"Thistlewood", "\xC2\xA7" "eY", 145, 1220, 1110, 400, 470, 1, 75},
+};
+constexpr int kCount = sizeof kRows / sizeof kRows[0];
+}  // namespace
+
+std::vector<std::string> LobbyNames() {
+    std::vector<std::string> out;
+    for (const auto& r : kRows) out.push_back(r.name);
+    return out;
+}
+
+std::string Self() { return kRows[0].name; }
+
+std::vector<stats::BedwarsStats> Lobby() {
+    std::vector<stats::BedwarsStats> out;
+    for (int i = 0; i < kCount; ++i) {
+        const Row& r = kRows[i];
+        stats::BedwarsStats s;
+        s.name = r.name;
+        s.state = stats::State::Ok;
+        s.stars = r.stars;
+        s.finals = r.finals;
+        s.finalDeaths = r.finalDeaths;
+        s.wins = r.wins;
+        s.losses = r.losses;
+        s.winstreak = r.ws;
+        s.beds = r.wins * 2;
+        s.bedsLost = r.losses + r.wins / 3;
+        s.pingAvg = r.ping;
+        s.fetchedAt = 1;
+        out.push_back(s);
+    }
+    out[2].tags.push_back({"Urchin", "S", "Sniper", "queues into streamers", 0xFFAA00});
+    out[4].tags.push_back({"Watcher", "BC", "Blatant cheater", "killaura", 0xFF5555});
+    out[4].state = stats::State::Ok;
+    out[5].state = stats::State::Nicked;
+    out[7].state = stats::State::Pending;
+    out[3].monthlyFinals = 820;
+    out[3].monthlyFinalDeaths = 190;
+    return out;
+}
+
+session::View Session() {
+    session::View v;
+    v.ready = true;
+    v.seconds = 3 * 3600 + 14 * 60 + 9;
+    v.updatedAgo = 12;
+    v.overall = Lobby()[0];
+    v.delta.finals = 46;
+    v.delta.finalDeaths = 14;
+    v.delta.wins = 11;
+    v.delta.losses = 6;
+    v.delta.beds = 19;
+    v.delta.bedsLost = 7;
+    return v;
+}
+
+game::GameHud GameHud(unsigned long long now) {
+    game::GameHud h;
+    h.inGame = true;
+    h.diamond = {4, 18, "II", false};
+    h.emerald = {2, 41, "I", true};
+    h.effects.push_back({1, "Speed", 2, now + 23000});
+    h.effects.push_back({8, "Jump Boost", 4, now + 4000});
+    return h;
+}
+
+quests::View Quests() {
+    using S = quests::Quest::Status;
+    quests::View v;
+    v.ready = true;
+    v.quests = {
+        {"First Win of the Day", "Win a game", false, S::Done, 1, 1},
+        {"One More Game", "Play 2 games", false, S::Active, 1, 2},
+        {"Bed Removal Co.", "Break 6 beds", false, S::Active, 4, 6},
+        {"Weekly Bed Wars Wins", "Win 50 games", true, S::Active, 31, 50},
+        {"Weekly Final Killer", "Get 250 final kills", true, S::NotStarted, 0, 250},
+    };
+    return v;
+}
+
+game::TabList Tab() {
+    game::TabList t;
+    t.visible = true;
+    t.header = "\xC2\xA7" "bYou are playing on \xC2\xA7" "e\xC2\xA7" "lMC.HYPIXEL.NET";
+    t.footer = "\xC2\xA7" "aRanks, Boosters & MORE! \xC2\xA7" "c\xC2\xA7" "lSTORE.HYPIXEL.NET";
+    for (int i = 0; i < kCount; ++i) {
+        game::TabPlayer p;
+        p.name = kRows[i].name;
+        const std::string code(kRows[i].team, 3);  // the section sign (2 bytes) and colour code
+        p.formatted = code + "\xC2\xA7" "l" + kRows[i].team[3] + " " + code + kRows[i].name;
+        p.health = i == 3 ? 6 : 20 - i;
+        p.ping = 1;
+        t.players.push_back(p);
+    }
+    return t;
+}
+
+std::vector<notify::Item> Notifications(unsigned long long now) {
+    return {
+        {notify::Kind::Tagged, "Mossbank is tagged", "Watcher: Blatant cheater", 0xFF5555, now - 1200, 1},
+        {notify::Kind::Party, "Party of 2 joined", "tidewater and Larkspur_", 0x55FFFF, now - 600, 2},
+    };
+}
+
+}  // namespace goose::ui::sample
