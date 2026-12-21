@@ -74,7 +74,7 @@ The log, config and ImGui layout live in `%LOCALAPPDATA%\Gooseify\`.
 - **Chat** comes straight from the game's chat list through JNI. `latest.log` is only a fallback, for games whose names aren't in the mapping table yet. The **Debug** tab shows which one is in use.
 - **Opening the menu** in game also opens an empty game screen, so the mouse is free on every launcher. **Right Shift** or **Esc** closes it.
 - **F2 screenshots** include the overlay. Gooseify also draws into the game's own framebuffer.
-- **Debug → Mappings** lists every Minecraft class and member Gooseify looked up, as ok or MISS. Supported so far: MCP names (Lunar) and SRG names (Forge). Vanilla/OptiFine (obfuscated names) still falls back to `latest.log`.
+- **Debug → Mappings** lists every Minecraft class and member Gooseify looked up, as ok or MISS. Supported: MCP names (Lunar), SRG names (Forge) and Notch names (vanilla and OptiFine, the obfuscated ones; taken from MCP's 1.8.9 mapping file). Badlion still falls back to `latest.log`.
 
 ## If the game crashes
 

@@ -30,9 +30,9 @@ Gooseify.exe (launcher)                     javaw.exe (Minecraft)
 1. **M0 — toolchain.** VS Build Tools (C++), CMake. The project builds `gooseify.dll` and `Gooseify.exe`.
 2. **M1 — inject + menu.** Inject into the game, ImGui menu on Right Shift, config saves and loads, clean unload.
 3. **M2 — Bed Wars stats overlay.** Read the lobby from `latest.log` (`ONLINE:` from `/who`, "has joined", "has quit"), look up each player, and show a table (stars, FKDR, WLR, finals, wins, winstreak). Nicked players are flagged.
-4. **M3 — JNI game layer.** *(MCP and SRG done; Notch names still to do)* Launcher detection, finding classes through the game-thread class loader, a mapping table per launcher (notch names on vanilla/OptiFine, SRG on Forge, Lunar's own names). First uses: print to chat, read chat directly instead of from the log.
+4. **M3 — JNI game layer.** *(done: MCP, SRG and Notch names)* Launcher detection, finding classes through the game-thread class loader, a mapping table per launcher (notch names on vanilla/OptiFine, SRG on Forge, Lunar's own names). First uses: print to chat, read chat directly instead of from the log.
 5. **M4 — In-game integration.** *(done: tab stats, Session Stats, chat tags, party detector (parties joining after you), encounters)* Tab-list stats and badges, chat tags, Session Stats HUD (session FKDR/WLR/BBLR vs overall), party detector, encounters history.
-6. **M5 — Extras.** *(done: Game HUD (generators, potions), notifications)* Trap alerts, AutoGG / AutoGL, auto requeue, quests HUD, Notch mappings.
+6. **M5 — Extras.** *(done: Game HUD (generators, potions), notifications)* Trap alerts, AutoGG / AutoGL, auto requeue, quests HUD. *(Notch mappings done.)*
 7. **M6 — Foundations.** Split the UI and game code, design tokens, config versioning, stats disk cache, tests, CI.
 8. **M7 — UI refresh.** Clean modern dark: Figma mocks, our own fonts and icons, sidebar menu, HUD editor, column chooser, themes.
 9. **M8 — SkyWars and Duels.**

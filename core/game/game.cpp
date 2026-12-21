@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <iterator>
 #include <map>
 #include <regex>
@@ -66,17 +67,41 @@ bool Has(Meth m) { return g_meth[m] != nullptr; }
 std::string JavaString(JNIEnv* env, jstring s);  // defined below
 bool Has(Fld f) { return g_fld[f] != nullptr; }
 
+// A descriptor written with MCP class names, rewritten with Notch names for vanilla.
+// "Lnet/minecraft/client/Minecraft;" becomes "Lave;"; java and authlib classes stay as they are.
+std::string NotchDesc(const char* desc) {
+    std::string out;
+    for (const char* p = desc; *p;) {
+        if (*p != 'L') {
+            out += *p++;
+            continue;
+        }
+        const char* end = std::strchr(p, ';');
+        if (!end) return desc;
+        const std::string cls(p + 1, end);
+        std::string renamed = cls;
+        for (const auto& r : kNotchDescClasses)
+            if (cls == r.mcp) renamed = r.notch;
+        out += 'L' + renamed + ';';
+        p = end + 1;
+    }
+    return out;
+}
+
 void Resolve(JNIEnv* env) {
     g_resolved = true;
     const jvm::Naming naming = jvm::Probe().naming;
     const bool srg = naming == jvm::Naming::McpSrg;
-    if (naming != jvm::Naming::Mcp && !srg) {
+    const bool notch = naming == jvm::Naming::Notch;
+    if (naming != jvm::Naming::Mcp && !srg && !notch) {
         GLOG("game layer: naming scheme '%s' has no mapping table yet", jvm::Name(naming));
         return;
     }
+    auto memberName = [&](const MemberName& m) { return notch ? m.notch : srg ? m.srg : m.mcp; };
+    auto memberDesc = [&](const MemberName& m) { return notch ? NotchDesc(m.desc) : std::string(m.desc); };
 
     for (int i = 0; i < ClsCount; ++i) {
-        if (jclass c = jvm::LoadGameClass(env, kClasses[i].mcp)) {
+        if (jclass c = jvm::LoadGameClass(env, notch ? kClasses[i].notch : kClasses[i].mcp)) {
             g_cls[i] = static_cast<jclass>(env->NewGlobalRef(c));
             env->DeleteLocalRef(c);
         }
@@ -84,15 +109,15 @@ void Resolve(JNIEnv* env) {
     for (int i = 0; i < MethCount; ++i) {
         const auto& m = kMethods[i];
         if (!g_cls[m.owner]) continue;
-        const char* name = srg ? m.srg : m.mcp;
-        g_meth[i] = m.isStatic ? env->GetStaticMethodID(g_cls[m.owner], name, m.desc)
-                               : env->GetMethodID(g_cls[m.owner], name, m.desc);
+        const std::string desc = memberDesc(m);
+        g_meth[i] = m.isStatic ? env->GetStaticMethodID(g_cls[m.owner], memberName(m), desc.c_str())
+                               : env->GetMethodID(g_cls[m.owner], memberName(m), desc.c_str());
         if (Failed(env)) g_meth[i] = nullptr;
     }
     for (int i = 0; i < FldCount; ++i) {
         const auto& f = kFields[i];
         if (!g_cls[f.owner]) continue;
-        g_fld[i] = env->GetFieldID(g_cls[f.owner], srg ? f.srg : f.mcp, f.desc);
+        g_fld[i] = env->GetFieldID(g_cls[f.owner], memberName(f), memberDesc(f).c_str());
         if (Failed(env)) g_fld[i] = nullptr;
     }
 
@@ -109,7 +134,7 @@ void Resolve(JNIEnv* env) {
     for (auto c : g_cls) ok += c != nullptr;
     for (auto m : g_meth) ok += m != nullptr;
     for (auto f : g_fld) ok += f != nullptr;
-    GLOG("game layer: %d/%d mappings resolved (%s names)", ok, total, srg ? "SRG" : "MCP");
+    GLOG("game layer: %d/%d mappings resolved (%s names)", ok, total, notch ? "Notch" : srg ? "SRG" : "MCP");
     for (int i = 0; i < MethCount; ++i) if (!g_meth[i]) GLOG("  missing %s", kMethods[i].label);
     for (int i = 0; i < FldCount; ++i) if (!g_fld[i]) GLOG("  missing %s", kFields[i].label);
 

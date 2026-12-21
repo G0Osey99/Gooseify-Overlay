@@ -23,7 +23,7 @@ What's left from M5, minus themes (now in M7) and clips and the backend (now M11
 - **AutoGG / AutoGL**: one line at game end or start, with an optional delay and custom text. One message per game, never repeated.
 - **Auto requeue**: `/play` the same mode after you're eliminated or the game ends. Off by default, with a toggle and a cancel key.
 - **Quests HUD**: Bed Wars daily and weekly quests and how far along each one is, from the API.
-- **Notch mappings** (left over from M3): vanilla and OptiFine read chat through JNI, not from `latest.log`.
+- *(done, part 2)* **Notch mappings** (left over from M3): vanilla and OptiFine read chat through JNI, not from `latest.log`.
 
 **Done when** every M5 item in SPEC.md is either shipped or has moved to a later milestone, and vanilla and OptiFine show **Game** as the chat source in the Debug tab.
 
