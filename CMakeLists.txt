@@ -1,0 +1,96 @@
+cmake_minimum_required(VERSION 3.24)
+project(Gooseify LANGUAGES C CXX)
+
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "Minecraft runs on 64-bit Java. Configure with: cmake -B build -A x64")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Static CRT so the DLL doesn't need the VC++ redistributable inside the game process.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# Lets CMake 4.x configure dependencies that still declare very old minimum versions.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+
+include(FetchContent)
+
+# --- Dear ImGui (no CMake project of its own; we build the files we need) ---
+FetchContent_Declare(imgui
+  GIT_REPOSITORY https://github.com/ocornut/imgui.git
+  GIT_TAG v1.91.8
+  GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(imgui)
+
+add_library(imgui STATIC
+  ${imgui_SOURCE_DIR}/imgui.cpp
+  ${imgui_SOURCE_DIR}/imgui_draw.cpp
+  ${imgui_SOURCE_DIR}/imgui_tables.cpp
+  ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+  ${imgui_SOURCE_DIR}/imgui_demo.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl2.cpp)
+target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_link_libraries(imgui PUBLIC opengl32 dwmapi)
+
+# --- MinHook (SOURCE_SUBDIR trick: fetch only, build our own static target) ---
+FetchContent_Declare(minhook
+  GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
+  GIT_TAG master
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR _no_cmake)
+FetchContent_MakeAvailable(minhook)
+
+add_library(minhook STATIC
+  ${minhook_SOURCE_DIR}/src/buffer.c
+  ${minhook_SOURCE_DIR}/src/hook.c
+  ${minhook_SOURCE_DIR}/src/trampoline.c
+  ${minhook_SOURCE_DIR}/src/hde/hde64.c)
+target_include_directories(minhook PUBLIC ${minhook_SOURCE_DIR}/include)
+
+# --- nlohmann/json ---
+FetchContent_Declare(json
+  URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz)
+FetchContent_MakeAvailable(json)
+
+# --- JNI headers (only headers; jvm.dll is found at runtime inside the game) ---
+set(GOOSE_JDK "$ENV{JAVA_HOME}" CACHE PATH "JDK folder; only include/jni.h is used")
+if(NOT EXISTS "${GOOSE_JDK}/include/jni.h")
+  file(GLOB _jdks "C:/Program Files/Java/jdk*" "C:/Program Files/Eclipse Adoptium/jdk*" "C:/Program Files/Microsoft/jdk*")
+  foreach(_jdk IN LISTS _jdks)
+    if(EXISTS "${_jdk}/include/jni.h")
+      set(GOOSE_JDK "${_jdk}" CACHE PATH "" FORCE)
+      break()
+    endif()
+  endforeach()
+endif()
+if(NOT EXISTS "${GOOSE_JDK}/include/jni.h")
+  message(FATAL_ERROR "No JDK found. Install one or pass -DGOOSE_JDK=<path to JDK>.")
+endif()
+message(STATUS "JNI headers from ${GOOSE_JDK}")
+
+# --- gooseify.dll (injected into the game) ---
+add_library(gooseify_core SHARED
+  core/dllmain.cpp
+  core/core.cpp
+  core/util/log.cpp
+  core/util/paths.cpp
+  core/config.cpp
+  core/net/http.cpp
+  core/stats/hypixel.cpp
+  core/game/jvm.cpp
+  core/game/chat.cpp
+  core/game/game.cpp
+  core/game/log_watcher.cpp
+  core/render/hook.cpp
+  core/render/ui.cpp)
+set_target_properties(gooseify_core PROPERTIES OUTPUT_NAME gooseify)
+target_include_directories(gooseify_core PRIVATE core "${GOOSE_JDK}/include" "${GOOSE_JDK}/include/win32")
+target_compile_definitions(gooseify_core PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_link_libraries(gooseify_core PRIVATE imgui minhook nlohmann_json::nlohmann_json winhttp)
+
+# --- Gooseify.exe (finds the game and injects the DLL) ---
+add_executable(gooseify_launcher launcher/main.cpp)
+set_target_properties(gooseify_launcher PROPERTIES OUTPUT_NAME Gooseify)
+target_compile_definitions(gooseify_launcher PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+add_dependencies(gooseify_launcher gooseify_core)

@@ -1,0 +1,132 @@
+// Gooseify.exe: finds a running Minecraft window and loads gooseify.dll into it.
+//
+// The DLL is copied to %TEMP% under a unique name first, so you can rebuild
+// while an older copy is still loaded in the game.
+
+#include <windows.h>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+struct GameWindow {
+    DWORD pid;
+    std::wstring title;
+    std::wstring exe;
+};
+
+static std::wstring ProcessImage(DWORD pid) {
+    std::wstring path;
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t buf[MAX_PATH];
+        DWORD len = MAX_PATH;
+        if (QueryFullProcessImageNameW(p, 0, buf, &len)) path.assign(buf, len);
+        CloseHandle(p);
+    }
+    return path;
+}
+
+static BOOL CALLBACK CollectGameWindows(HWND hwnd, LPARAM lp) {
+    auto* out = reinterpret_cast<std::vector<GameWindow>*>(lp);
+    if (!IsWindowVisible(hwnd)) return TRUE;
+
+    // LWJGL 2 (vanilla / OptiFine / Forge 1.8.9) or GLFW (Lunar, newer launchers).
+    wchar_t cls[64]{};
+    GetClassNameW(hwnd, cls, 64);
+    if (wcscmp(cls, L"LWJGL") != 0 && wcscmp(cls, L"GLFW30") != 0) return TRUE;
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    std::wstring exe = fs::path(ProcessImage(pid)).filename().wstring();
+    if (_wcsicmp(exe.c_str(), L"javaw.exe") != 0 && _wcsicmp(exe.c_str(), L"java.exe") != 0) return TRUE;
+
+    wchar_t title[256]{};
+    GetWindowTextW(hwnd, title, 256);
+    out->push_back({pid, title, exe});
+    return TRUE;
+}
+
+static bool Inject(DWORD pid, const std::wstring& dllPath) {
+    HANDLE proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
+                                  PROCESS_VM_WRITE | PROCESS_VM_READ,
+                              FALSE, pid);
+    if (!proc) {
+        std::wcerr << L"OpenProcess failed (" << GetLastError() << L"). Is the game running as admin?\n";
+        return false;
+    }
+
+    BOOL wow64 = FALSE;
+    IsWow64Process(proc, &wow64);
+    if (wow64) {
+        std::wcerr << L"The game is running on 32-bit Java. Gooseify only supports 64-bit Java.\n";
+        CloseHandle(proc);
+        return false;
+    }
+
+    const size_t bytes = (dllPath.size() + 1) * sizeof(wchar_t);
+    void* remote = VirtualAllocEx(proc, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    bool ok = remote && WriteProcessMemory(proc, remote, dllPath.c_str(), bytes, nullptr);
+
+    if (ok) {
+        auto loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
+        HANDLE thread = CreateRemoteThread(proc, nullptr, 0, loadLibrary, remote, 0, nullptr);
+        ok = thread != nullptr;
+        if (thread) {
+            WaitForSingleObject(thread, 15000);
+            DWORD exitCode = 0;  // low 32 bits of the HMODULE; 0 means LoadLibraryW failed
+            GetExitCodeThread(thread, &exitCode);
+            ok = exitCode != 0;
+            CloseHandle(thread);
+        }
+    }
+
+    if (remote) VirtualFreeEx(proc, remote, 0, MEM_RELEASE);
+    CloseHandle(proc);
+    return ok;
+}
+
+int wmain() {
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    fs::path dll = fs::path(self).parent_path() / L"gooseify.dll";
+    if (!fs::exists(dll)) {
+        std::wcerr << L"gooseify.dll not found next to Gooseify.exe\n";
+        return 1;
+    }
+
+    std::vector<GameWindow> games;
+    EnumWindows(CollectGameWindows, reinterpret_cast<LPARAM>(&games));
+    if (games.empty()) {
+        std::wcerr << L"No Minecraft window found. Start the game first.\n";
+        return 1;
+    }
+
+    size_t pick = 0;
+    if (games.size() > 1) {
+        for (size_t i = 0; i < games.size(); ++i)
+            std::wcout << i + 1 << L") [" << games[i].pid << L"] " << games[i].title << L"\n";
+        std::wcout << L"Which one? ";
+        std::wcin >> pick;
+        if (pick < 1 || pick > games.size()) return 1;
+        --pick;
+    }
+
+    fs::path temp = fs::temp_directory_path() / (L"gooseify_" + std::to_wstring(GetTickCount64()) + L".dll");
+    std::error_code ec;
+    fs::copy_file(dll, temp, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        std::wcerr << L"Couldn't copy the DLL to " << temp.wstring() << L"\n";
+        return 1;
+    }
+
+    std::wcout << L"Injecting into " << games[pick].title << L" (pid " << games[pick].pid << L")... ";
+    if (!Inject(games[pick].pid, temp.wstring())) {
+        std::wcout << L"failed.\n";
+        return 1;
+    }
+    std::wcout << L"done. Press Right Shift in game to open the menu.\n";
+    return 0;
+}

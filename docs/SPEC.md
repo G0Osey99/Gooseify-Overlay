@@ -1,0 +1,56 @@
+# Gooseify — spec
+
+Gooseify is our own Minecraft 1.8.9 overlay for Hypixel. It works the way Zeachify does: a small launcher injects a native DLL into the running game (`javaw.exe`). The DLL draws its UI in-game with Dear ImGui and talks to the game through JNI. This works on any launcher (vanilla, OptiFine, Lunar, Badlion) with no mod loader needed.
+
+This is a clean-room build. We use Zeachify's public changelog and the names of its settings to see which features people expect. We don't copy its code, assets or branding.
+
+## How it works
+
+```
+Gooseify.exe (launcher)                     javaw.exe (Minecraft)
+  ├─ finds the game window (LWJGL / GLFW30)   └─ gooseify.dll
+  ├─ copies gooseify.dll to %TEMP%               ├─ render hook: opengl32!wglSwapBuffers → ImGui (OpenGL2 backend)
+  └─ LoadLibraryW via CreateRemoteThread          ├─ input: subclassed WndProc (menu key, swallow input while menu open)
+                                                  ├─ jvm: JNI_GetCreatedJavaVMs, game-thread class loader, launcher detection
+                                                  ├─ chat source: latest.log tail now → JNI chat hook later
+                                                  ├─ stats: Mojang name→UUID, Hypixel /v2/player, cache, worker thread
+                                                  └─ config: %LOCALAPPDATA%\Gooseify\config.json
+```
+
+## External APIs
+
+| API | Used for | Notes |
+|---|---|---|
+| `api.mojang.com/users/profiles/minecraft/{name}` | name → UUID | 204/404 usually means the player is nicked |
+| `api.hypixel.net/v2/player?uuid=` | Bed Wars / SkyWars / Duels stats, rank | `API-Key` header. The user brings their own key. Development keys expire. |
+| Urchin / Coral (later) | blacklist tags, monthly stats | Zeachify needs a Coral/Urchin key for monthly comparisons |
+| Our own backend (later) | cosmetics, friends, voice, mini-games | Needs a server we run. Out of scope until the basics work. |
+
+## Milestones
+
+1. **M0 — toolchain.** VS Build Tools (C++), CMake. The project builds `gooseify.dll` and `Gooseify.exe`.
+2. **M1 — inject + menu.** Inject into the game, ImGui menu on Right Shift, config saves and loads, clean unload.
+3. **M2 — Bed Wars stats overlay.** Read the lobby from `latest.log` (`ONLINE:` from `/who`, "has joined", "has quit"), look up each player, and show a table (stars, FKDR, WLR, finals, wins, winstreak). Nicked players are flagged.
+4. **M3 — JNI game layer.** *(MCP and SRG done; Notch names still to do)* Launcher detection, finding classes through the game-thread class loader, a mapping table per launcher (notch names on vanilla/OptiFine, SRG on Forge, Lunar's own names). First uses: print to chat, read chat directly instead of from the log.
+5. **M4 — In-game integration.** Tab-list stats and badges, chat tags, Session Stats HUD (session FKDR/WLR/BBLR vs overall), party detector, encounters history.
+6. **M5 — Extras.** Notifications, themes, game timers (generators, traps, potions), clips, then the backend-based features (cosmetics, friends, voice).
+
+## Feature inventory (from Zeachify's settings groups)
+
+Planned, roughly in order:
+
+- **Stats overlay** (BW / SW / Duels / TNT columns, column order, colours, bold self, best-team indicator, encounters)
+- **Session Stats HUD**, **tab stats**, **chat tags**, **blacklist tags**
+- **Party detector**, **auto party finder** (filter by min FKDR / stars; the user accepts or rejects each request)
+- **AutoGG / AutoGL**, **auto requeue**, **map dodge notify**
+- **HUDs**: generator timers, quests, trap / potion / fatigue warnings
+- **Notifications** (corner and mode per category), **menu theming**
+- **Clips** (replay buffer), **stickers / emoji in chat**
+- Later, needs a backend: **cosmetics**, **friends mini-games**, **voice chat**
+
+Not planned. These automate gameplay, reveal hidden information or break Hypixel's rules:
+
+- Revealing invisible players' items or other hidden information
+- Auto-solving or auto-blocking in-game challenges (math solver, defusal auto-block)
+- Auto-rolling and claiming nicks
+- Chat auto-spam

@@ -1,0 +1,46 @@
+#include "core.h"
+
+#include <atomic>
+
+#include "config.h"
+#include "game/jvm.h"
+#include "game/log_watcher.h"
+#include "render/hook.h"
+#include "stats/hypixel.h"
+#include "util/log.h"
+
+namespace goose {
+
+namespace {
+std::atomic<bool> g_unload{false};
+}
+
+void RequestUnload() { g_unload = true; }
+bool UnloadRequested() { return g_unload; }
+
+void Run(HMODULE self) {
+    GLOG("---- Gooseify loaded ----");
+    LoadConfig();
+    stats::SetApiKey(Cfg().hypixelApiKey);
+    logwatch::SetPathOverride(Cfg().logPathOverride);
+
+    if (!jvm::Init()) GLOG("no JavaVM found; is this really Minecraft?");
+    stats::Start();
+    logwatch::Start();
+
+    if (render::Install()) {
+        while (!g_unload) Sleep(100);
+        // ImGui and the WndProc subclass are torn down on the game thread during the next frame.
+        while (!render::ShutdownDone()) Sleep(50);
+        render::Uninstall();
+    } else {
+        GLOG("render hook failed; unloading");
+    }
+
+    logwatch::Stop();
+    stats::Stop();
+    GLOG("---- Gooseify unloaded ----");
+    FreeLibraryAndExitThread(self, 0);
+}
+
+}  // namespace goose

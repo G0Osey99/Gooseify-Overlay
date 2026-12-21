@@ -1,0 +1,183 @@
+#include "render/hook.h"
+
+#include <windows.h>
+
+#include <GL/gl.h>
+
+#include <MinHook.h>
+#include <atomic>
+#include <string>
+
+#include "config.h"
+#include "core.h"
+#include "game/game.h"
+#include "game/jvm.h"
+#include "imgui.h"
+#include "imgui_impl_opengl2.h"
+#include "imgui_impl_win32.h"
+#include "render/ui.h"
+#include "util/log.h"
+#include "util/paths.h"
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
+
+namespace goose::render {
+
+namespace {
+using SwapBuffersFn = BOOL(WINAPI*)(HDC);
+SwapBuffersFn g_origSwap = nullptr;
+WNDPROC g_origWndProc = nullptr;
+HWND g_wnd = nullptr;
+bool g_imgui = false;
+std::atomic<bool> g_menuOpen{false};
+std::atomic<bool> g_shutdownDone{false};
+std::string g_iniPath;
+
+// glBindFramebuffer isn't in opengl32's 1.1 exports; fetched once a context is current.
+using BindFramebufferFn = void(APIENTRY*)(GLenum target, GLuint framebuffer);
+BindFramebufferFn g_bindFramebuffer = nullptr;
+constexpr GLenum kGlFramebuffer = 0x8D40;         // GL_FRAMEBUFFER (same value as the EXT enum)
+constexpr GLenum kGlFramebufferBinding = 0x8CA6;  // GL_FRAMEBUFFER_BINDING
+
+BindFramebufferFn LoadBindFramebuffer() {
+    for (const char* name : {"glBindFramebuffer", "glBindFramebufferEXT"}) {
+        auto p = reinterpret_cast<intptr_t>(wglGetProcAddress(name));
+        if (p > 3 && p != -1) return reinterpret_cast<BindFramebufferFn>(p);  // 1, 2, 3, -1 mean "not found" on some drivers
+    }
+    return nullptr;
+}
+
+void SetMenu(bool open) {
+    g_menuOpen = open;
+    game::SetMenuScreen(open);      // a real game screen frees the mouse on every launcher
+    if (open) ClipCursor(nullptr);  // until that screen opens next frame
+}
+
+// Tells left and right Shift / Ctrl / Alt apart so they can be bound separately.
+UINT ResolveVk(WPARAM w, LPARAM l) {
+    UINT scan = (l >> 16) & 0xFF;
+    bool extended = (l >> 24) & 1;
+    switch (w) {
+        case VK_SHIFT: return MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX);
+        case VK_CONTROL: return extended ? VK_RCONTROL : VK_LCONTROL;
+        case VK_MENU: return extended ? VK_RMENU : VK_LMENU;
+        default: return (UINT)w;
+    }
+}
+
+bool IsInputMessage(UINT msg) {
+    return (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) || (msg >= WM_KEYFIRST && msg <= WM_KEYLAST);
+}
+
+LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(l & (1 << 30)) && ResolveVk(w, l) == (UINT)Cfg().menuKey) {
+        SetMenu(!g_menuOpen);
+        return 0;
+    }
+    if (g_menuOpen && msg == WM_KEYDOWN && w == VK_ESCAPE) {
+        SetMenu(false);
+        return 0;
+    }
+
+    if (g_imgui && g_menuOpen) {
+        ImGui_ImplWin32_WndProcHandler(hwnd, msg, w, l);
+        if (msg == WM_INPUT) return DefWindowProcW(hwnd, msg, w, l);  // raw mouse input: keep it from the game
+        if (IsInputMessage(msg)) return 0;                              // the menu has focus
+    }
+    return CallWindowProcW(g_origWndProc, hwnd, msg, w, l);
+}
+
+void InitImGui(HDC dc) {
+    g_wnd = WindowFromDC(dc);
+    if (!g_wnd) return;
+
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    g_iniPath = paths::Narrow((paths::DataDir() / L"imgui.ini").wstring());
+    io.IniFilename = g_iniPath.c_str();
+    io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;  // leave the OS cursor to the game
+    ImGui::StyleColorsDark();
+
+    ImGui_ImplWin32_Init(g_wnd);
+    ImGui_ImplOpenGL2_Init();
+    g_origWndProc = reinterpret_cast<WNDPROC>(
+        SetWindowLongPtrW(g_wnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(HookedWndProc)));
+    g_imgui = true;
+    GLOG("ImGui ready on window %p", (void*)g_wnd);
+}
+
+void ShutdownImGui() {
+    if (g_origWndProc &&
+        GetWindowLongPtrW(g_wnd, GWLP_WNDPROC) == reinterpret_cast<LONG_PTR>(HookedWndProc)) {
+        SetWindowLongPtrW(g_wnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_origWndProc));
+    }
+    ImGui_ImplOpenGL2_Shutdown();
+    ImGui_ImplWin32_Shutdown();
+    ImGui::DestroyContext();
+    g_imgui = false;
+}
+
+BOOL WINAPI HookedSwapBuffers(HDC dc) {
+    if (UnloadRequested()) {
+        if (g_imgui) {
+            game::Shutdown();
+            ShutdownImGui();
+            jvm::Shutdown();
+        }
+        g_shutdownDone = true;
+        return g_origSwap(dc);
+    }
+
+    if (!g_imgui) InitImGui(dc);
+    if (g_imgui) {
+        jvm::ProbeOnGameThread();  // runs once
+        game::Tick();
+
+        ImGui::GetIO().MouseDrawCursor = g_menuOpen;  // the game may have hidden the OS cursor
+        ImGui_ImplOpenGL2_NewFrame();
+        ImGui_ImplWin32_NewFrame();
+        ImGui::NewFrame();
+        ui::Draw(g_menuOpen);
+        ImGui::Render();
+        ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());  // saves and restores the GL state it touches
+
+        // Draw once more into the game's own framebuffer. It still holds this frame, and F2
+        // screenshots are read from it at the start of the next tick, so they include the overlay.
+        const int fbo = game::GameFramebuffer();
+        if (fbo > 0) {
+            if (!g_bindFramebuffer) g_bindFramebuffer = LoadBindFramebuffer();
+            if (g_bindFramebuffer) {
+                GLint previous = 0;
+                glGetIntegerv(kGlFramebufferBinding, &previous);
+                g_bindFramebuffer(kGlFramebuffer, (GLuint)fbo);
+                ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());
+                g_bindFramebuffer(kGlFramebuffer, (GLuint)previous);
+            }
+        }
+    }
+    return g_origSwap(dc);
+}
+}  // namespace
+
+bool Install() {
+    if (MH_Initialize() != MH_OK) return false;
+    if (MH_CreateHookApi(L"opengl32", "wglSwapBuffers", reinterpret_cast<LPVOID>(&HookedSwapBuffers),
+                         reinterpret_cast<LPVOID*>(&g_origSwap)) != MH_OK ||
+        MH_EnableHook(MH_ALL_HOOKS) != MH_OK) {
+        GLOG("couldn't hook wglSwapBuffers");
+        MH_Uninitialize();
+        return false;
+    }
+    return true;
+}
+
+void Uninstall() {
+    MH_DisableHook(MH_ALL_HOOKS);
+    Sleep(100);  // let a frame that's already inside our hook finish
+    MH_Uninitialize();
+}
+
+bool ShutdownDone() { return g_shutdownDone; }
+bool MenuOpen() { return g_menuOpen; }
+
+}  // namespace goose::render

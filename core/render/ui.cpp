@@ -1,0 +1,172 @@
+#include "render/ui.h"
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "config.h"
+#include "core.h"
+#include "game/chat.h"
+#include "game/game.h"
+#include "game/jvm.h"
+#include "game/log_watcher.h"
+#include "imgui.h"
+#include "stats/hypixel.h"
+
+namespace goose::ui {
+
+namespace {
+ImVec4 FkdrColor(double v) {
+    if (v < 1) return {0.67f, 0.67f, 0.67f, 1};
+    if (v < 3) return {1, 1, 1, 1};
+    if (v < 5) return {1, 0.9f, 0.3f, 1};
+    if (v < 10) return {1, 0.6f, 0.2f, 1};
+    return {1, 0.3f, 0.3f, 1};
+}
+
+ImVec4 StarColor(double stars) {
+    if (stars < 100) return {0.67f, 0.67f, 0.67f, 1};
+    if (stars < 300) return {1, 1, 1, 1};
+    if (stars < 500) return {1, 0.85f, 0.2f, 1};
+    if (stars < 1000) return {0.3f, 0.9f, 1, 1};
+    return {1, 0.4f, 1, 1};
+}
+
+void DrawOverlay(bool menuOpen) {
+    std::vector<std::string> players = chat::Players();
+    if (players.empty() && !menuOpen) return;
+
+    auto rows = stats::Snapshot(players);
+    std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+        if ((a.state == stats::State::Ok) != (b.state == stats::State::Ok)) return a.state == stats::State::Ok;
+        return a.Fkdr() > b.Fkdr();
+    });
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse;
+    if (!menuOpen) flags |= ImGuiWindowFlags_NoInputs;  // click-through while you play
+    ImGui::SetNextWindowPos({10, 10}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    if (!ImGui::Begin("Bed Wars", nullptr, flags)) {
+        ImGui::End();
+        return;
+    }
+    if (rows.empty()) ImGui::TextDisabled("No players yet. Type /who in a lobby.");
+
+    if (!rows.empty() &&
+        ImGui::BeginTable("bw", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_PadOuterX)) {
+        for (const char* h : {"Player", "Stars", "FKDR", "WLR", "Finals", "Wins", "WS"}) ImGui::TableSetupColumn(h);
+        ImGui::TableHeadersRow();
+        for (const auto& r : rows) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(r.name.c_str());
+            ImGui::TableNextColumn();
+            switch (r.state) {
+                case stats::State::Pending: ImGui::TextDisabled("..."); continue;
+                case stats::State::Nicked: ImGui::TextColored({1, 0.3f, 0.3f, 1}, "NICK"); continue;
+                case stats::State::NoKey: ImGui::TextDisabled("no API key"); continue;
+                case stats::State::Error: ImGui::TextDisabled("%s", r.error.c_str()); continue;
+                case stats::State::Ok: break;
+            }
+            ImGui::TextColored(StarColor(r.stars), "%d", (int)r.stars);
+            ImGui::TableNextColumn();
+            ImGui::TextColored(FkdrColor(r.Fkdr()), "%.2f", r.Fkdr());
+            ImGui::TableNextColumn();
+            ImGui::Text("%.2f", r.Wlr());
+            ImGui::TableNextColumn();
+            ImGui::Text("%d", r.finals);
+            ImGui::TableNextColumn();
+            ImGui::Text("%d", r.wins);
+            ImGui::TableNextColumn();
+            if (r.winstreak < 0)
+                ImGui::TextDisabled("?");  // hidden in the player's API settings; Coral can fill this in later
+            else
+                ImGui::Text("%d", r.winstreak);
+        }
+        ImGui::EndTable();
+    }
+    ImGui::End();
+}
+
+void DrawMenu() {
+    static char key[128] = {};
+    static char logPath[512] = {};
+    static bool loaded = false;
+    if (!loaded) {
+        strncpy_s(key, Cfg().hypixelApiKey.c_str(), _TRUNCATE);
+        strncpy_s(logPath, Cfg().logPathOverride.c_str(), _TRUNCATE);
+        loaded = true;
+    }
+
+    ImGui::SetNextWindowSize({480, 340}, ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Gooseify")) {
+        ImGui::End();
+        return;
+    }
+    if (ImGui::BeginTabBar("tabs")) {
+        if (ImGui::BeginTabItem("Overlay")) {
+            if (ImGui::Checkbox("Show Bed Wars overlay", &Cfg().overlayVisible)) SaveConfig();
+
+            ImGui::SeparatorText("Hypixel API key");
+            ImGui::InputText("##key", key, sizeof key, ImGuiInputTextFlags_Password);
+            ImGui::SameLine();
+            if (ImGui::Button("Save key")) {
+                Cfg().hypixelApiKey = key;
+                SaveConfig();
+                stats::SetApiKey(key);
+            }
+            ImGui::TextDisabled("Get one at developer.hypixel.net");
+
+            ImGui::SeparatorText("latest.log");
+            ImGui::InputText("##log", logPath, sizeof logPath);
+            ImGui::SameLine();
+            if (ImGui::Button("Use path")) {
+                Cfg().logPathOverride = logPath;
+                SaveConfig();
+                logwatch::SetPathOverride(logPath);
+            }
+            ImGui::TextDisabled("Leave empty to find it automatically.");
+
+            ImGui::Separator();
+            if (ImGui::Button("Clear stats cache")) stats::ClearCache();
+            ImGui::SameLine();
+            if (ImGui::Button("Unload Gooseify")) RequestUnload();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Debug")) {
+            const auto& p = jvm::Probe();
+            ImGui::Text("JavaVM:    %s", p.vmFound ? "found" : "not found");
+            ImGui::Text("Launcher:  %s", jvm::Name(p.launcher));
+            ImGui::Text("Naming:    %s", jvm::Name(p.naming));
+            ImGui::Text("Probe:     %s", p.detail.c_str());
+            std::string log = logwatch::ActivePath();
+            ImGui::TextWrapped("Log:       %s", log.empty() ? "(none found)" : log.c_str());
+            ImGui::Text("Lobby:     %d players", (int)chat::Players().size());
+            ImGui::Text("Chat from: %s", chat::Name(chat::CurrentSource()));
+            ImGui::Text("Game FBO:  %d", game::GameFramebuffer());
+            ImGui::Text("FPS:       %.0f", ImGui::GetIO().Framerate);
+
+            auto maps = game::Mappings();
+            int ok = 0;
+            for (const auto& m : maps) ok += m.ok;
+            if (ImGui::CollapsingHeader(("Mappings " + std::to_string(ok) + "/" + std::to_string(maps.size())).c_str())) {
+                for (const auto& m : maps)
+                    ImGui::TextColored(m.ok ? ImVec4(0.4f, 1, 0.4f, 1) : ImVec4(1, 0.4f, 0.4f, 1), "%s %s",
+                                       m.ok ? "ok  " : "MISS", m.label);
+            }
+            if (ImGui::Button("Test chat message")) game::PrintChat("Chat output works.");
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    ImGui::End();
+}
+}  // namespace
+
+void Draw(bool menuOpen) {
+    if (Cfg().overlayVisible) DrawOverlay(menuOpen);
+    if (menuOpen) DrawMenu();
+}
+
+}  // namespace goose::ui
