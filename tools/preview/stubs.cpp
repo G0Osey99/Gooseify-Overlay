@@ -33,6 +33,7 @@ Config& Cfg() {
         c.hypixelApiKey = "sample";
         c.urchinKey = "sample";
         c.watcherKey = "sample";
+        c.bordicWinstreak = true;
         return c;
     }();
     return c;
@@ -119,7 +120,9 @@ std::string Self() { return ui::sample::Self(); }
 namespace goose::stats {
 void ClearCache() {}
 void Retry(const std::string&) {}
-void Request(const std::string&) {}
+void Request(const std::string&, Priority) {}
+KeyState g_previewKey = KeyState::Ok;  // set by main
+KeyState Key() { return g_previewKey; }
 void SetApiKey(const std::string&) {}
 std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
     const auto lobby = ui::sample::Lobby();

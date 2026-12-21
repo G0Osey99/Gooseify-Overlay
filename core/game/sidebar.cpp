@@ -2,16 +2,19 @@
 #include "game/internal.h"
 
 #include <algorithm>
-#include <unordered_map>
 #include <cctype>
 #include <regex>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <windows.h>
 
 #include "game/chat.h"
 #include "game/parse.h"
+#include "stats/hypixel.h"
 #include "stats/session.h"
+#include "util/log.h"
 
 namespace goose::game::detail {
 using namespace map;
@@ -26,7 +29,8 @@ bool PlaceSupported() {
 }
 
 // The sidebar's lines as shown (team prefix + name + suffix), colour codes removed. Empty if none.
-std::vector<std::string> SidebarLines(JNIEnv* env) {
+// title: the sidebar's own ("BED WARS"), cleaned the same way; "" if it can't be read.
+std::vector<std::string> SidebarLines(JNIEnv* env, std::string& title) {
     std::vector<std::string> lines;
     jobject world = env->GetObjectField(g_mc, g_fld[theWorld]);
     if (Failed(env) || !world) return lines;
@@ -34,6 +38,11 @@ std::vector<std::string> SidebarLines(JNIEnv* env) {
     if (Failed(env) || !board) return lines;
     jobject objective = env->CallObjectMethod(board, g_meth[getObjectiveInDisplaySlot], 1);  // 1: sidebar
     if (Failed(env) || !objective) return lines;
+    if (Has(objectiveTitle)) {
+        auto t = static_cast<jstring>(env->CallObjectMethod(objective, g_meth[objectiveTitle]));
+        if (!Failed(env) && t) title = chat::StripColors(JavaString(env, t));
+        std::erase_if(title, [](char c) { return (unsigned char)c >= 0x80; });
+    }
     jobject scores = env->CallObjectMethod(board, g_meth[getSortedScores], objective);
     if (Failed(env) || !scores) return lines;
     auto arr = static_cast<jobjectArray>(env->CallObjectMethod(scores, g_collToArray));
@@ -67,10 +76,10 @@ struct TeamMark {
     char color = 0;   // section-sign colour code
     char letter = 0;  // the letter Hypixel puts before the name (R, B, G, Y...)
 };
-std::unordered_map<std::string, TeamMark> g_teams;  // name -> team, from the last TabNames
+std::unordered_map<std::string, TeamMark> g_teams;  // name -> team, from the last TabPlayers
 
-std::vector<std::string> TabNames(JNIEnv* env) {
-    std::vector<std::string> names;
+std::vector<stats::LobbyPlayer> TabPlayers(JNIEnv* env) {
+    std::vector<stats::LobbyPlayer> names;
     g_teams.clear();
     if (!Has(getNetHandler) || !Has(getPlayerInfoMap) || !Has(getGameProfile) || !Has(profileName)) return names;
     jobject net = env->CallObjectMethod(g_mc, g_meth[getNetHandler]);
@@ -81,7 +90,7 @@ std::vector<std::string> TabNames(JNIEnv* env) {
     if (Failed(env) || !arr) return names;
     const jsize n = env->GetArrayLength(arr);
     for (jsize i = 0; i < n; ++i) {
-        if (env->PushLocalFrame(8) != JNI_OK) break;
+        if (env->PushLocalFrame(16) != JNI_OK) break;
         jobject info = env->GetObjectArrayElement(arr, i);
         jobject profile = info ? env->CallObjectMethod(info, g_meth[getGameProfile]) : nullptr;
         if (Failed(env)) profile = nullptr;
@@ -109,11 +118,19 @@ std::vector<std::string> TabNames(JNIEnv* env) {
                 }
                 g_teams[s] = mark;
             }
-            if (valid) names.push_back(std::move(s));
+            std::string uuid;
+            if (valid && Has(profileId) && Has(uuidToString)) {
+                jobject id = env->CallObjectMethod(profile, g_meth[profileId]);
+                auto text = !Failed(env) && id ? static_cast<jstring>(env->CallObjectMethod(id, g_meth[uuidToString])) : nullptr;
+                if (!Failed(env) && text) uuid = JavaString(env, text);
+                std::erase(uuid, '-');
+            }
+            if (valid) names.push_back({std::move(s), std::move(uuid)});
         }
         env->PopLocalFrame(nullptr);
     }
-    std::sort(names.begin(), names.end());  // stable order, so an unchanged list compares equal
+    std::sort(names.begin(), names.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
+    // Sorted, so an unchanged list compares equal.
     return names;
 }
 
@@ -125,33 +142,35 @@ void UpdatePlace(JNIEnv* env) {
     if (now - g_lastPlaceCheck < 1000) return;
     g_lastPlaceCheck = now;
 
-    const auto lines = SidebarLines(env);
-    std::string id;
-    const chat::Place place = chat::ClassifySidebar(lines, id);
+    std::string title, id;
+    const auto lines = SidebarLines(env, title);
+    const chat::Place place = chat::ClassifySidebar(lines, id, title);
+    static std::unordered_set<std::string> seenTitles;  // logged once each, to check the wording
+    if (!title.empty() && seenTitles.size() < 30 && seenTitles.insert(title).second) GLOG("sidebar title: %s", title.c_str());
     chat::SetPlace(place, id);
     // For a moment after the game starts the tab list still holds the scrambled pregame names
     // (random 10-character names); wait for the real ones before using it.
     // Once none of the names the game started with is left (yours isn't scrambled, so one may stay),
     // the list is the real one; 3 s in, it's used regardless.
     static ULONGLONG gameSince = 0;
-    static std::vector<std::string> startNames;  // sorted, as TabNames returns them
+    static std::vector<std::string> startNames;  // sorted, as TabPlayers returns them
     if (place != chat::Place::Game) {
         gameSince = 0;
         startNames.clear();
     } else {
-        auto names = TabNames(env);
+        const auto players = TabPlayers(env);
         if (!gameSince) {
             gameSince = now;
-            startNames = names;
+            for (const auto& p : players) startNames.push_back(p.name);
         }
         // Your own name is never scrambled; every other starting name must be gone, and the new list
         // about as long as the old one (not caught halfway through the swap).
         const std::string self = session::Self();
         size_t same = 0;
-        for (const auto& n : names)
-            if (n != self) same += std::binary_search(startNames.begin(), startNames.end(), n);
-        const bool swapped = startNames.size() >= 2 && same == 0 && names.size() + 1 >= startNames.size();
-        if (now - gameSince >= 3000 || swapped) chat::SetPlayersFromTab(names);
+        for (const auto& p : players)
+            if (p.name != self) same += std::binary_search(startNames.begin(), startNames.end(), p.name);
+        const bool swapped = startNames.size() >= 2 && same == 0 && players.size() + 1 >= startNames.size();
+        if (now - gameSince >= 3000 || swapped) chat::SetPlayersFromTab(players);
     }
 }
 

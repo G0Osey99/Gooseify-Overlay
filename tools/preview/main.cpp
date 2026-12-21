@@ -12,12 +12,16 @@
 
 #include "config.h"
 #include "imgui.h"
+#include "stats/hypixel.h"
 #include "ui/hud.h"
 #include "ui/screens.h"
 #include "ui/theme.h"
 #include "ui/ui.h"
 
 extern unsigned long long g_previewNow;
+namespace goose::stats {
+extern KeyState g_previewKey;
+}
 
 namespace {
 
@@ -227,8 +231,9 @@ int main(int argc, char** argv) {
              io.AddMouseButtonEvent(0, frame >= 2);  // still held on the last frame, so the guide shows
          },
          13},
+        {"key-refused", [] { goose::ui::hud::SetEditing(false); goose::stats::g_previewKey = goose::stats::KeyState::Refused; }, false},
         // Themes, on the HUDs.
-        {"theme-midnight", [] { goose::ui::hud::SetEditing(false); Cfg().theme = "midnight"; goose::ui::ReloadTheme(); }, false},
+        {"theme-midnight", [] { goose::stats::g_previewKey = goose::stats::KeyState::Ok; Cfg().theme = "midnight"; goose::ui::ReloadTheme(); }, false},
         {"theme-hypixel", [] { Cfg().theme = "hypixel"; goose::ui::ReloadTheme(); }, false},
         {"theme-colorblind", [] { Cfg().theme = "dark"; Cfg().colorblind = true; goose::ui::ReloadTheme(); }, false},
     };

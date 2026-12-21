@@ -1,8 +1,9 @@
-// Tests for the parts with state: the stats cache and its retries, the tag services, encounters and
-// the config file. The real code runs, threads included, against a made-up network and a temporary
-// folder. Takes about 10 seconds, most of it waiting for a retry.
+// Tests for the parts with state: the stats cache and its retries, the tag services, encounters, the
+// config file and auto requeue. The real code runs, threads included, against a made-up network and a
+// temporary folder. Takes about 20 seconds, most of it waiting for retries and delays.
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -12,13 +13,18 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "config.h"
 #include "core.h"
+#include "game/autoplay.h"
+#include "game/chat.h"
+#include "game/game.h"
 #include "net/http.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
@@ -26,6 +32,7 @@
 #include "util/crash.h"
 #include "util/log.h"
 #include "util/paths.h"
+#include "util/secret.h"
 #include "util/threads.h"
 
 namespace fs = std::filesystem;
@@ -47,6 +54,11 @@ std::map<std::string, int> g_asked;    // host/player -> requests
 std::map<std::string, int> g_failing;  // host/player -> status to answer with
 std::string g_goodKey = "good";
 bool g_noRequestsLeft = false;
+std::vector<std::string> g_order;              // every request, in order
+std::map<std::string, std::string> g_owners;   // account UUID -> the name Hypixel has for it
+std::map<std::string, std::string> g_mojang;   // name -> UUID, for names whose UUID isn't "id-<name>"
+std::atomic<goose::chat::Place> g_place{goose::chat::Place::Hub};
+std::vector<std::string> g_sent;  // chat lines sent by autoplay
 
 fs::path Folder() {
     static const fs::path dir = [] {
@@ -68,6 +80,24 @@ void Fail(const std::string& what, int status) {  // 0: works again
 }
 }  // namespace
 
+#ifndef _WIN32  // Windows runs the real one
+namespace goose::secret {
+std::optional<std::string> Protect(const std::string& plain) { return "test" + std::string(plain.rbegin(), plain.rend()); }
+std::optional<std::string> Unprotect(const std::string& s) {
+    if (s.rfind("test", 0) != 0) return std::nullopt;
+    return std::string(s.rbegin(), s.rend() - 4);
+}
+}
+#endif
+namespace goose::chat {
+Place CurrentPlace() { return g_place; }
+std::string CurrentGameKey() { return "m1A"; }
+}
+namespace goose::game {
+bool ChatReadable() { return true; }
+void PrintChat(const std::string&) {}
+void SendChat(const std::string& msg) { g_sent.push_back(msg); }
+}
 namespace goose {
 bool UnloadRequested() { return g_unload; }
 }
@@ -105,19 +135,27 @@ Response Get(const std::string& url, const Headers& headers) {
     const std::string who = url.substr(url.find_last_of("/=-") + 1);
     const std::string host = url.find("mojang") != std::string::npos    ? "mojang"
                              : url.find("hypixel") != std::string::npos ? "hypixel"
+                             : url.find("cubelify") != std::string::npos ? "bordictags"
+                             : url.find("bordic") != std::string::npos  ? "bordic"
                                                                         : "urchin";
+    if (who.rfind("Slow", 0) == 0) Sleep(300);
     std::lock_guard lock(g_netMu);
     const std::string what = host + "/" + who;
     ++g_asked[what];
+    g_order.push_back(what);
     Response r;
     r.status = 200;
     if (auto f = g_failing.find(what); f != g_failing.end()) {
         r.status = f->second;
     } else if (host == "mojang") {
-        r.body = json{{"id", "id-" + who}}.dump();
+        r.body = json{{"id", g_mojang.count(who) ? g_mojang[who] : "id-" + who}}.dump();
+    } else if (host == "bordictags") {
+        r.body = R"({"tags": []})";
+    } else if (host == "bordic") {
+        r.body = R"({"data": {"ping": {"success": true, "data": [{"day": "2026-12-20", "avg": 40, "min": 30, "max": 50}]}}})";
     } else if (host == "hypixel") {
         if (headers.empty() || paths::Narrow(headers[0].second) != g_goodKey) r.status = 403;
-        else r.body = json{{"player", {{"stats", {{"Bedwars", {{"final_kills_bedwars", 10}}}}}}}}.dump();
+        else r.body = json{{"player", {{"displayname", g_owners.count(who) ? g_owners[who] : who}, {"stats", {{"Bedwars", {{"final_kills_bedwars", 10}}}}}}}}.dump();
         if (g_noRequestsLeft) r.headers = {{"RateLimit-Remaining", "0"}, {"RateLimit-Reset", "100"}};
     } else {
         r.body = R"({"tags":[{"tag_type":"sniper"}]})";
@@ -174,6 +212,150 @@ void ConfigTests() {
     SaveConfig();
     LoadConfig();
     CHECK(Cfg().urchinKey == "def");
+
+    // Keys aren't readable in the file, and one from elsewhere is asked for again.
+    auto saved = [&] {
+        std::ifstream in(file);
+        return json::parse(in);
+    };
+    CHECK(saved()["urchinKey"].get<std::string>().rfind("dpapi:", 0) == 0);
+    CHECK(saved().dump().find("\"def\"") == std::string::npos);
+    CHECK(saved()["xadiaKey"] == "");
+    auto j = saved();
+    j["urchinKey"] = "dpapi:bm90IG91cnM=";
+    std::ofstream(file) << j;
+    LoadConfig();
+    CHECK(Cfg().urchinKey.empty());
+    CHECK(Cfg().hypixelApiKey == "abc");
+
+    // From version 1: plain keys are encrypted at once, and requeue on elimination only stays on for
+    // someone who uses requeue. Bordic stays as it was.
+    for (bool uses : {false, true}) {
+        Cfg() = {};
+        std::ofstream(file) << json{{"version", 1}, {"hypixelApiKey", "plain"}, {"autoRequeue", uses}, {"requeueOnElimination", true}, {"bordicWinstreak", true}};
+        LoadConfig();
+        CHECK(Cfg().requeueOnElimination == uses);
+        CHECK(Cfg().bordicWinstreak);
+        CHECK(Cfg().hypixelApiKey == "plain");
+        CHECK(saved()["hypixelApiKey"].get<std::string>().rfind("dpapi:", 0) == 0);
+    }
+    CHECK(!Config{}.bordicWinstreak);
+}
+
+// Runs autoplay's per-frame tick for a while; true once `line` has been sent.
+bool Sent(const std::string& line, int ms) {
+    const auto end = GetTickCount64() + ms;
+    do {
+        autoplay::Tick();
+        for (const auto& s : g_sent)
+            if (s == line) return true;
+        Sleep(10);
+    } while (GetTickCount64() < end);
+    return false;
+}
+
+void AutoplayTests() {
+    Cfg() = {};
+    Cfg().autoRequeue = true;
+    Cfg().requeueDelay = 0.2f;
+    g_place = chat::Place::Game;
+    CHECK(Sent("/locraw", 3000));
+    CHECK(autoplay::OnLocraw(R"({"server":"mini1A","gametype":"BEDWARS","mode":"BEDWARS_EIGHT_ONE"})"));
+    CHECK(!autoplay::OnLocraw(R"({"server":"mini1A","gametype":"BEDWARS","mode":"BEDWARS_EIGHT_ONE"})"));  // you asked
+    CHECK(autoplay::Mode() == "bedwars_eight_one");
+    const std::string play = "/play bedwars_eight_one";
+
+    // Eliminated: your party may still be playing, so it waits for the game to end.
+    autoplay::GameStarted();
+    autoplay::Eliminated();
+    CHECK(!Sent(play, 400));
+    autoplay::GameEnded();
+    CHECK(Sent(play, 1000));
+    g_sent.clear();
+    autoplay::GameEnded();  // once per game
+    CHECK(!Sent(play, 400));
+
+    autoplay::GameStarted();
+    autoplay::GameEnded();
+    autoplay::Cancel();
+    CHECK(!Sent(play, 400));
+
+    Cfg().requeueOnElimination = true;
+    autoplay::GameStarted();
+    autoplay::Eliminated();
+    CHECK(Sent(play, 1000));
+    g_sent.clear();
+    autoplay::GameStarted();
+    autoplay::Eliminated();
+    autoplay::LeftServer();  // left by yourself first
+    CHECK(!Sent(play, 400));
+}
+
+// An account's UUID, made of one character. owner: the name Hypixel has for it.
+std::string Account(char c, const std::string& owner) {
+    std::string uuid(32, c);
+    uuid[12] = '4';
+    std::lock_guard lock(g_netMu);
+    g_owners[uuid] = owner;
+    return uuid;
+}
+const std::string kMadeUp = "aaaaaaaaaaaa1aaaaaaaaaaaaaaaaaaa";  // version 1
+
+void LobbyTests() {
+    auto nicked = [](const stats::BedwarsStats& s) { return s.state == State::Nicked; };
+    const std::string real = Account('b', "Real");
+
+    // The tab list's UUID saves asking Mojang; a made-up one is a nick without asking anyone.
+    stats::SetLobby({{"Real", real}, {"FakeName", kMadeUp}});
+    CHECK(Until("Real", Ok));
+    CHECK(Asked("mojang/Real") == 0);
+    CHECK(Asked("hypixel/" + real) == 1);
+    CHECK(Until("FakeName", nicked));
+    CHECK(Asked("mojang/FakeName") == 0);
+
+    // An account's UUID under a name that isn't theirs is a nick, and whose it is isn't kept.
+    // Someone who has just changed their name isn't one.
+    const std::string renamed = Account('d', "OldName");
+    {
+        std::lock_guard lock(g_netMu);
+        g_mojang["NewName"] = renamed;
+    }
+    stats::SetLobby({{"Borrowed", Account('c', "Hidden")}, {"NewName", renamed}});
+    CHECK(Until("Borrowed", nicked));
+    CHECK(Of("Borrowed").uuid.empty());
+    CHECK(Until("NewName", Ok));
+
+    // Known by name from chat, then in a game as a nick with that name: not that account's stats.
+    CHECK(Until("Twin", Ok));
+    stats::SetLobby({{"Real", real}, {"Twin", kMadeUp}});
+    CHECK(Until("Twin", nicked));
+
+    // A list where most UUIDs are made up isn't believed.
+    stats::SetLobby({{"Odd1", kMadeUp}, {"Odd2", kMadeUp}, {"Real", real}});
+    CHECK(Until("Odd1", Ok));
+    CHECK(Until("Odd2", Ok));
+
+    // Your lobby goes ahead of chat, and is dropped from the queue when you leave.
+    stats::Request("Slow1");
+    Sleep(50);
+    stats::Request("Chatter");
+    stats::Request("Both");
+    stats::SetLobby({{"Mate", ""}, {"Both", ""}});
+    CHECK(Until("Chatter", Ok));
+    {
+        std::lock_guard lock(g_netMu);
+        auto at = [](const char* what) { return std::find(g_order.begin(), g_order.end(), what); };
+        CHECK(at("mojang/Mate") < at("mojang/Chatter"));
+        CHECK(at("mojang/Both") < at("mojang/Chatter"));
+    }
+    stats::Request("Slow2");
+    Sleep(50);
+    stats::SetLobby({{"Gone", ""}});
+    stats::LeaveLobby();
+    CHECK(Until("Slow2", Ok));
+    Sleep(300);
+    CHECK(Asked("mojang/Gone") == 0);
+    CHECK(Until("Gone", Ok));  // and can be asked for again
 }
 
 void EncounterTests() {
@@ -232,13 +414,37 @@ void StatsTests() {
     CHECK(Until("Flaky", Ok));
     CHECK(Asked("hypixel/Flaky") == before + 1);
 
-    // A refused key isn't used again for the same player; a new one is.
+    // Bordic hears about nobody until it's asked for: a key alone only gets its tags.
+    Cfg().bordicKey = "bkey";
+    stats::providers::ApplyConfig();
+    CHECK(Until("Flaky", [](auto& s) { return Asked("bordictags/bkey") > 0 && !s.tagsPending; }));
+    CHECK(Asked("bordic/Flaky") == 0);
+    Cfg().bordicWinstreak = true;
+    stats::providers::ApplyConfig();
+    CHECK(Until("Flaky", [](auto& s) { return s.pingAvg == 40; }));
+    Cfg().bordicWinstreak = false;
+    Cfg().bordicKey.clear();
+    stats::providers::ApplyConfig();
+    CHECK(Until("Flaky", [](auto& s) { return s.pingAvg == -1; }));
+
+    LobbyTests();
+
+    // A refused key stops all lookups until there's a new one. Stats already loaded stay.
+    auto noKey = [](const stats::BedwarsStats& s) { return s.state == State::NoKey; };
+    CHECK(stats::Key() == stats::KeyState::Ok);
     stats::SetApiKey("expired");
-    CHECK(Until("Newcomer", [](auto& s) { return s.state == State::Error; }));
-    Until("Newcomer", Ok, 6000);
+    CHECK(Until("Newcomer", noKey));
+    CHECK(stats::Key() == stats::KeyState::Refused);
+    CHECK(Until("Another", noKey));
+    Until("Newcomer", Ok, 500);
     CHECK(Asked("hypixel/Newcomer") == 1);
+    CHECK(Asked("mojang/Another") == 0);
+    CHECK(Ok(Of("Flaky")));
+    stats::SetApiKey("");
+    CHECK(stats::Key() == stats::KeyState::Missing);
     stats::SetApiKey("good");
     CHECK(Until("Newcomer", Ok));
+    CHECK(Until("Another", Ok));
 
     // Unloading doesn't wait for the rate limit to reset.
     {
@@ -261,6 +467,7 @@ void StatsTests() {
 int main() {
     ConfigTests();
     EncounterTests();
+    AutoplayTests();
     StatsTests();
     std::error_code ec;
     fs::remove_all(Folder(), ec);

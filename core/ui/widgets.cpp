@@ -17,6 +17,7 @@
 #include "game/jvm.h"
 #include "game/log_watcher.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "notify.h"
 #include <windows.h>
 #include "stats/encounters.h"
@@ -84,15 +85,28 @@ void DrawTags(const stats::BedwarsStats& s) {
                           stats::providers::Names(s.tagsFailed ? s.tagsFailed : s.tagsPending).c_str());
 }
 
+bool RightText(const ImVec4& color, const std::string& text, const std::string& suffix) {
+    const float textW = ImGui::CalcTextSize(text.c_str()).x;
+    const float gap = suffix.empty() ? 0.f : 4.f;
+    const float w = textW + gap + (suffix.empty() ? 0.f : ImGui::CalcTextSize(suffix.c_str()).x);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float x = p.x + (std::max)(0.f, std::floor(ImGui::GetContentRegionAvail().x - w)), h = ImGui::GetTextLineHeight();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddText({x, p.y}, ImGui::GetColorU32(color), text.c_str());
+    if (!suffix.empty()) dl->AddText({x + textW + gap, p.y}, ImGui::GetColorU32(T().textDim), suffix.c_str());
+    // Drawn directly, with the item left at the cell's start: a column that was once wide can shrink again.
+    ImGui::Dummy({w, h});
+    return ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect({x, p.y}, {x + w, p.y + h});
+}
+
 void DrawWinstreak(const stats::BedwarsStats& r) {
     if (r.winstreak < 0) {
-        ImGui::TextDisabled("?");  // hidden in the player's API settings
+        RightText(ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "?");  // hidden in the player's API settings
     } else if (r.winstreakFromBordic) {
-        ImGui::TextColored(T().textEstimate, r.winstreakApprox ? "~%d" : "%d", r.winstreak);
-        if (ImGui::IsItemHovered())
+        if (RightText(T().textEstimate, (r.winstreakApprox ? "~" : "") + std::to_string(r.winstreak)))
             ImGui::SetTooltip(r.winstreakApprox ? "Hidden on Hypixel; Bordic's estimate" : "Hidden on Hypixel; from Bordic");
     } else {
-        ImGui::Text("%d", r.winstreak);
+        RightText(T().text, std::to_string(r.winstreak));
     }
 }
 
@@ -204,10 +218,25 @@ void HudTitle(const char* icon, const char* title, const std::string& detail) {
 }
 
 // A table's header row: small, muted, sentence case.
-void HeadersRow() {
+void HeadersRow(unsigned right) {
     ImGui::PushFont(FontFor(Font().hudSmall));
     ImGui::PushStyleColor(ImGuiCol_Text, T().textDim);
-    ImGui::TableHeadersRow();
+    ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+    ImGuiTable* table = ImGui::GetCurrentTable();
+    for (int i = 0; i < ImGui::TableGetColumnCount(); ++i) {
+        if (!ImGui::TableSetColumnIndex(i)) continue;
+        const char* name = ImGui::TableGetColumnName(i);
+        if (!(right >> i & 1)) {
+            ImGui::PushID(i);
+            ImGui::TableHeader(name);
+            ImGui::PopID();
+            continue;
+        }
+        RightText(T().textDim, name);
+        // What TableHeader does, so the column is never narrower than its title.
+        ImGuiTableColumn& c = table->Columns[i];
+        c.ContentMaxXHeadersIdeal = (std::max)(c.ContentMaxXHeadersIdeal, c.WorkMinX + ImGui::CalcTextSize(name).x);
+    }
     ImGui::PopStyleColor();
     ImGui::PopFont();
 }

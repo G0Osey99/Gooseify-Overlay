@@ -78,6 +78,7 @@ add_library(gooseify_core SHARED
   core/util/threads.cpp
   core/notify.cpp
   core/util/paths.cpp
+  core/util/secret.cpp
   core/config.cpp
   core/net/http.cpp
   core/stats/hypixel.cpp
@@ -103,6 +104,7 @@ add_library(gooseify_core SHARED
   core/ui/widgets.cpp
   core/ui/hud.cpp
   core/ui/columns.cpp
+  core/ui/rows.cpp
   core/ui/controls.cpp
   core/ui/tablist.cpp
   core/ui/hud_overlay.cpp
@@ -150,6 +152,7 @@ if(GOOSE_TESTS)
   add_executable(gooseify_tests
     tests/tests.cpp
     core/game/parse.cpp
+    core/ui/rows.cpp
     core/stats/calc.cpp
     core/stats/tag_parse.cpp)
   target_include_directories(gooseify_tests PRIVATE core)
@@ -160,6 +163,8 @@ if(GOOSE_TESTS)
   add_executable(gooseify_state_tests
     tests/state_tests.cpp
     core/config.cpp
+    core/util/secret.cpp
+    core/game/autoplay.cpp
     core/stats/hypixel.cpp
     core/stats/providers.cpp
     core/stats/encounters.cpp

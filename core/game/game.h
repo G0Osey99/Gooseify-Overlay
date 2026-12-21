@@ -14,6 +14,7 @@ void PrintChat(const std::string& msg);  // any thread; shows "[Gooseify] msg" i
 // sent at most once a second, so Gooseify never trips Hypixel's spam filter.
 void SendChat(const std::string& msg);
 void SetMenuScreen(bool open);           // any thread; opens an empty game screen so the mouse is free
+bool ScreenOpen();                       // game thread; chat, the inventory or any other screen is open
 void WindowClosing();                    // any thread; the game window was asked to close
 
 int GameFramebuffer();  // the game's main framebuffer object, or -1 (game thread)

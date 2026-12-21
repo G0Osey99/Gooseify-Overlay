@@ -27,7 +27,11 @@ void McCentered(const std::string& text);   // each line centred in the window
 
 // The top line of a HUD: an icon (icons.h, or null), the title, and a muted detail.
 void HudTitle(const char* icon, const char* title, const std::string& detail = {});
-void HeadersRow();  // a table's header row: small and muted
+// A table's header row: small and muted. right: a bit per column, set for right-aligned ones.
+void HeadersRow(unsigned right = 0);
+// Text against the right edge of a table cell, with an optional muted suffix. The column is still
+// sized by the text alone. True while the mouse is over it.
+bool RightText(const ImVec4& color, const std::string& text, const std::string& suffix = {});
 // Fonts: HUD code asks for Font().hud / hudStrong / hudSmall; inside the tab list (UseTabFonts(true))
 // FontFor maps them to the tab list's own sizes.
 void UseTabFonts(bool on);

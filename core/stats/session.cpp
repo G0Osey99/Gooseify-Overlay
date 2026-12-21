@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "stats/quests.h"
+#include "stats/session_counts.h"
 #include "util/log.h"
 #include "util/threads.h"
 #include "util/crash.h"
@@ -36,22 +37,7 @@ stats::BedwarsStats g_base, g_current;
 long long g_startedAt = 0, g_lastFetch = 0, g_lastOk = 0, g_refreshAt = 0;  // unix seconds
 std::string g_status = "waiting for your username";
 
-// Live counting. g_gameStart is what the HUD showed when this game began; while Hypixel hasn't
-// saved the game yet, gameStart + live is ahead of the API, and once it has, the API is.
-struct Counts {
-    int finals = 0, finalDeaths = 0, beds = 0, bedsLost = 0;
-};
-Counts g_gameStart, g_live;
-bool g_inGame = false;
-
-Counts Effective() {  // g_mu held
-    Counts c;
-    c.finals = std::max(g_current.finals, g_gameStart.finals + g_live.finals);
-    c.finalDeaths = std::max(g_current.finalDeaths, g_gameStart.finalDeaths + g_live.finalDeaths);
-    c.beds = std::max(g_current.beds, g_gameStart.beds + g_live.beds);
-    c.bedsLost = std::max(g_current.bedsLost, g_gameStart.bedsLost + g_live.bedsLost);
-    return c;
-}
+LiveCounts g_counts;  // guarded by g_mu
 
 long long Now() { return (long long)std::time(nullptr); }
 std::filesystem::path SessionFile() { return paths::DataDir() / L"session.json"; }
@@ -108,11 +94,14 @@ void Loop() {
         }
 
         std::string questsJson;
+        const long long askedAt = Now();
         stats::BedwarsStats s = stats::LookupNow(self, &questsJson);
         if (s.state == stats::State::Ok) quests::Update(questsJson);  // outside g_mu: may fetch the quest list
         std::lock_guard lock(g_mu);
         if (s.state != stats::State::Ok) {
-            g_status = s.state == stats::State::NoKey ? "add your Hypixel API key in the menu" : "couldn't load stats: " + s.error;
+            g_status = s.state != stats::State::NoKey ? "couldn't load stats: " + s.error
+                       : s.error.empty()               ? "add your Hypixel API key in the menu"
+                                                       : "Hypixel refused your API key; check it in the menu";
             if (s.state == stats::State::NoKey) g_lastFetch = 0;  // retry as soon as a key is saved
             continue;
         }
@@ -128,6 +117,13 @@ void Loop() {
         GLOG("session refresh: finals %d/%d, wins %d/%d, beds %d/%d", s.finals, s.finalDeaths, s.wins, s.losses, s.beds,
              s.bedsLost);
         g_current = s;
+        g_counts.Fetched({s.finals, s.finalDeaths, s.beds, s.bedsLost}, askedAt);
+        // A session reset in the middle of a miscounted game started from numbers that were too high.
+        const Counts shown = g_counts.Now();
+        g_base.finals = std::min(g_base.finals, shown.finals);
+        g_base.finalDeaths = std::min(g_base.finalDeaths, shown.finalDeaths);
+        g_base.beds = std::min(g_base.beds, shown.beds);
+        g_base.bedsLost = std::min(g_base.bedsLost, shown.bedsLost);
         g_lastOk = Now();
         g_status.clear();
         Save();
@@ -155,6 +151,7 @@ void SetSelf(const std::string& name) {
     if (g_self == name) return;
     g_self = name;
     g_haveBase = false;
+    g_counts.Reset();
     g_lastFetch = 0;
     g_status = "loading your stats";
     g_cv.notify_all();
@@ -168,7 +165,7 @@ void Refresh() {
 void Reset() {
     std::lock_guard lock(g_mu);
     if (!g_haveBase) return;
-    const Counts eff = Effective();
+    const Counts eff = g_counts.Now();
     g_base = g_current;
     g_base.finals = eff.finals;
     g_base.finalDeaths = eff.finalDeaths;
@@ -180,24 +177,21 @@ void Reset() {
 
 void GameStarted() {
     std::lock_guard lock(g_mu);
-    g_gameStart = Effective();
-    g_live = {};
-    g_inGame = true;
+    g_counts.GameStarted(Now());
 }
 
 void LeftServer() {
     std::lock_guard lock(g_mu);
-    g_inGame = false;  // keep g_live: the API may not have this game yet
+    g_counts.LeftServer(Now());
 }
 
 void Count(Event e) {
     std::lock_guard lock(g_mu);
-    if (!g_inGame) return;
     switch (e) {
-        case Event::Final: ++g_live.finals; break;
-        case Event::FinalDeath: ++g_live.finalDeaths; break;
-        case Event::Bed: ++g_live.beds; break;
-        case Event::BedLost: ++g_live.bedsLost; break;
+        case Event::Final: g_counts.Count(&Counts::finals); break;
+        case Event::FinalDeath: g_counts.Count(&Counts::finalDeaths); break;
+        case Event::Bed: g_counts.Count(&Counts::beds); break;
+        case Event::BedLost: g_counts.Count(&Counts::bedsLost); break;
     }
 }
 
@@ -218,14 +212,14 @@ View Get() {
     auto& d = v.delta;
     d.name = g_current.name;
     d.state = stats::State::Ok;
-    const Counts eff = Effective();
+    const Counts eff = g_counts.Now();
     d.finals = eff.finals - g_base.finals;
     d.finalDeaths = eff.finalDeaths - g_base.finalDeaths;
     d.wins = g_current.wins - g_base.wins;  // wins and losses come from the API only
     d.losses = g_current.losses - g_base.losses;
     d.beds = eff.beds - g_base.beds;
     d.bedsLost = eff.bedsLost - g_base.bedsLost;
-    v.live = g_inGame;
+    v.live = g_counts.InGame();
     d.stars = g_current.stars - g_base.stars;
     d.winstreak = g_current.winstreak;
     return v;

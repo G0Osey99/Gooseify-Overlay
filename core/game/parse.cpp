@@ -34,7 +34,13 @@ std::string ChatSender(const std::string& plain) {
     return m[2].str();
 }
 
-Place ClassifySidebar(const std::vector<std::string>& lines, std::string& serverId) {
+bool PrivateChat(const std::string& plain) {
+    for (const char* prefix : {"Party > ", "Guild > ", "Officer > ", "From ", "To "})
+        if (plain.rfind(prefix, 0) == 0) return true;
+    return false;
+}
+
+Place ClassifySidebar(const std::vector<std::string>& lines, std::string& serverId, const std::string& title) {
     static const std::regex team(R"(^[A-Z] (Red|Blue|Green|Yellow|Aqua|White|Pink|Gray): )");
     static const std::regex idLine(R"(^\d\d/\d\d/\d\d\s+([A-Za-z0-9]+))");
     bool teams = false, players = false, map = false;
@@ -46,6 +52,7 @@ Place ClassifySidebar(const std::vector<std::string>& lines, std::string& server
         if (l.rfind("Map: ", 0) == 0) map = true;
         if (serverId.empty() && std::regex_search(l, m, idLine)) serverId = m[1].str();
     }
+    if (!title.empty() && title.find("BED WARS") == std::string::npos) teams = players = false;
     return lines.empty()    ? Place::Unknown
            : teams          ? Place::Game
            : players && map ? Place::Pregame

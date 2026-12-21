@@ -235,7 +235,11 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
         ImGui_ImplOpenGL2_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
-        crash::Guard("ui", [] { ui::Draw(g_menuOpen); });
+        // Not while typing in chat or on any other screen.
+        const int key = Cfg().overlayKey;
+        const bool keyDown = key && !g_menuOpen && !game::ScreenOpen() && GetForegroundWindow() == g_wnd &&
+                             (GetAsyncKeyState(key) & 0x8000);
+        crash::Guard("ui", [&] { ui::Draw(g_menuOpen, keyDown); });
         ImGui::Render();
         ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());  // saves and restores the GL state it touches
 

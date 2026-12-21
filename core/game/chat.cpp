@@ -48,12 +48,14 @@ void FlushJoinGroup() {
         std::lock_guard lock(g_mu);
         g_parties.push_back(j);
     }
+    // Two solo players often land in the same tick; three rarely do.
+    const bool sure = j.size > 2;
     char msg[128];
-    snprintf(msg, sizeof msg, "%s\xC2\xA7" "e%d\xC2\xA7" "r joined (%d/%d)", j.includesYou ? "Your party of " : "Party of ",
-             j.size, j.lobbyCount, j.lobbyMax);
+    snprintf(msg, sizeof msg, "%s\xC2\xA7" "e%d\xC2\xA7" "r joined (%d/%d)",
+             !sure ? "Possible party of " : j.includesYou ? "Your party of " : "Party of ", j.size, j.lobbyCount, j.lobbyMax);
     game::PrintChat(msg);
     if (!j.includesYou)
-        notify::Push(notify::Kind::Party, "Party of " + std::to_string(j.size) + " joined",
+        notify::Push(notify::Kind::Party, (sure ? "Party of " : "Possible party of ") + std::to_string(j.size) + " joined",
                      "Lobby now " + std::to_string(j.lobbyCount) + "/" + std::to_string(j.lobbyMax), 0xFFFF55);
     GLOG("party detected: %d joined together%s (%d/%d)", j.size, j.includesYou ? ", you included" : "", j.lobbyCount,
          j.lobbyMax);
@@ -167,7 +169,7 @@ void OnMessage(const std::string& text, int tick) {
             g_players = names;
         }
         GLOG("/who: %d players (from %s)", (int)names.size(), Name(CurrentSource()));
-        for (const auto& n : names) stats::Request(n);
+        for (const auto& n : names) stats::Request(n, stats::Priority::Lobby);
         std::string key;
         {
             std::lock_guard lock(g_mu);
@@ -188,6 +190,7 @@ void OnMessage(const std::string& text, int tick) {
         session::LeftServer();
         autoplay::LeftServer();
         session::Refresh();  // you left a server; a game you were in may have just been saved
+        stats::LeaveLobby();
         g_group = {};        // joins from the old server's tick don't carry over
         // New server: the lobby list and its parties are stale.
         std::string server = msg.substr(15);
@@ -228,6 +231,7 @@ void SetPlace(Place p, const std::string& serverId) {
     if (p == Place::Hub && (old == Place::Game || old == Place::Pregame)) {
         g_players.clear();
         g_parties.clear();
+        stats::LeaveLobby();
     }
 }
 
@@ -247,15 +251,19 @@ const char* Name(Place p) {
     }
 }
 
-void SetPlayersFromTab(const std::vector<std::string>& names) {
+void SetPlayersFromTab(const std::vector<stats::LobbyPlayer>& players) {
+    static std::vector<stats::LobbyPlayer> last;  // game thread only
+    std::vector<std::string> names;
+    for (const auto& p : players) names.push_back(p.name);
     std::string key;
     {
         std::lock_guard lock(g_mu);
-        if (names == g_players) return;
+        if (names == g_players && players == last) return;
+        last = players;
         g_players = names;
         key = GameKey();
     }
-    for (const auto& n : names) stats::Request(n);
+    stats::SetLobby(players);
     if (!key.empty()) encounters::Record(names, key, session::Self());
 }
 
@@ -264,7 +272,7 @@ void KeepStatsFresh() {
     const ULONGLONG now = GetTickCount64();
     if (now - last < 1000) return;
     last = now;
-    for (const auto& n : Players()) stats::Request(n);
+    for (const auto& n : Players()) stats::Request(n, stats::Priority::Lobby);
 }
 
 void OnTitle(const std::string& title, const std::string& subtitle) {

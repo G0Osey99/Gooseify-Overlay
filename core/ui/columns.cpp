@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 
 #include "config.h"
 #include "imgui_internal.h"
@@ -47,7 +48,9 @@ std::vector<const Column*> Visible(const std::vector<std::string>& configured, b
     std::vector<const Column*> out;
     for (const auto& id : configured) {
         const Column* col = Find(id);
-        if (!col || (col->tabOnly && !tab) || (id == "mfkdr" && !monthly) || (id == "tags" && !tags)) continue;
+        if (!col || (col->tabOnly && !tab) || (id == "mfkdr" && !monthly) || (id == "tags" && !tags) ||
+            (id == "ping" && !c.bordicWinstreak))
+            continue;
         if (small && (id == "finals" || id == "wins" || id == "beds" || id == "bblr")) continue;
         out.push_back(col);
     }
@@ -61,7 +64,8 @@ namespace {
 // A placeholder bar while a player's stats load.
 void Skeleton(float width) {
     const float h = ImGui::GetTextLineHeight();
-    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    p.x += (std::max)(0.f, ImGui::GetContentRegionAvail().x - width);
     const ImVec2 a{p.x, p.y + h * 0.25f}, b{p.x + width, p.y + h * 0.75f};
     ImGui::GetWindowDrawList()->AddRectFilled(a, b, ImGui::GetColorU32(ImVec4{1, 1, 1, 0.08f}), h * 0.25f);
     ImGui::Dummy({width, h});
@@ -81,7 +85,12 @@ void Badge(const char* text, const ImVec4& color) {
     ImGui::Dummy({0, 0});
 }
 
-void Ratio(double v, const ImVec4& color) { ImGui::TextColored(color, "%.2f", v); }
+void Ratio(double v, const ImVec4& color) {
+    char text[32];
+    snprintf(text, sizeof text, "%.2f", v);
+    RightText(color, text);
+}
+void Number(int v, const ImVec4& color) { RightText(color, std::to_string(v)); }
 
 }  // namespace
 
@@ -111,25 +120,21 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, bool menuOp
         const std::string id = col->id;
         if (id == "hp") {
             if (r.tab && r.tab->health >= 0)
-                ImGui::TextColored(r.tab->health >= 15 ? T().good : r.tab->health >= 8 ? T().mild : T().bad, "%d", r.tab->health);
+                Number(r.tab->health, r.tab->health >= 15 ? T().good : r.tab->health >= 8 ? T().mild : T().bad);
             continue;
         }
         if (id == "seen") {
-            if (r.seen > 0) ImGui::TextColored(r.seen >= 3 ? T().caution : T().textSoft, "%dx", r.seen);
+            if (r.seen > 0) RightText(r.seen >= 3 ? T().caution : T().textSoft, std::to_string(r.seen) + "x");
             continue;
         }
         if (id == "ping") {
             // Hypixel sends every player's ping as 1 or 0, so prefer Bordic's recorded average.
             if (s.pingAvg > 0) {
-                ImGui::TextColored(PingColor(s.pingAvg), "%d", s.pingAvg);
-                if (const std::string age = PingAge(s.pingDay); !age.empty()) {  // how old Bordic's figure is
-                    ImGui::SameLine(0, 4);
-                    ImGui::TextColored(T().textDim, "%s", age.c_str());
-                }
+                RightText(PingColor(s.pingAvg), std::to_string(s.pingAvg), PingAge(s.pingDay));  // and how old Bordic's figure is
             } else if (r.tab && r.tab->ping > 1) {
-                ImGui::TextColored(PingColor(r.tab->ping), "%d", r.tab->ping);
+                Number(r.tab->ping, PingColor(r.tab->ping));
             } else {
-                ImGui::TextColored(T().textUnknown, "-");
+                RightText(T().textUnknown, "-");
             }
             continue;
         }
@@ -146,7 +151,7 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, bool menuOp
             switch (s.state) {
                 case stats::State::Pending: Skeleton(skeleton); break;
                 case stats::State::Nicked: Badge("Nick", T().bad); break;
-                case stats::State::NoKey: ImGui::TextColored(T().textDim, "No API key"); break;
+                case stats::State::NoKey: RightText(T().textUnknown, "-"); break;  // DrawKeyProblem says why
                 case stats::State::Error: {
                     std::string text = s.error.empty() ? "Lookup failed" : s.error;
                     text[0] = (char)std::toupper((unsigned char)text[0]);
@@ -167,39 +172,47 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, bool menuOp
             }
             continue;
         }
-        if (id == "stars") ImGui::TextColored(StarColor(s.stars), "%d", (int)s.stars);
+        if (id == "stars") Number((int)s.stars, StarColor(s.stars));
         else if (id == "fkdr") Ratio(s.Fkdr(), FkdrColor(s.Fkdr()));
         else if (id == "mfkdr") {
             if (!s.HasMonthly() || (s.monthlyFinals == 0 && s.monthlyFinalDeaths == 0))
-                ImGui::TextColored(T().textUnknown, "-");
+                RightText(T().textUnknown, "-");
             else
                 Ratio(s.Mfkdr(), FkdrColor(s.Mfkdr()));
         } else if (id == "wlr") Ratio(s.Wlr(), r.self ? T().textBright : T().text);
         else if (id == "bblr") Ratio(s.Bblr(), r.self ? T().textBright : T().text);
-        else if (id == "finals") ImGui::Text("%d", s.finals);
-        else if (id == "wins") ImGui::Text("%d", s.wins);
-        else if (id == "beds") ImGui::Text("%d", s.beds);
+        else if (id == "finals") Number(s.finals, T().text);
+        else if (id == "wins") Number(s.wins, T().text);
+        else if (id == "beds") Number(s.beds, T().text);
         else if (id == "ws") DrawWinstreak(s);
     }
 }
 
-void Sort(std::vector<Row>& rows) {
-    const int mode = Cfg().overlaySort;
-    auto threat = [](const Row& r) { return r.s->Fkdr(); };
-    auto tagged = [](const Row& r) {
-        return std::any_of(r.s->tags.begin(), r.s->tags.end(), [](const stats::Tag& t) { return !t.info && t.verified; });
-    };
-    std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) {
-        const bool okA = a.s->state == stats::State::Ok, okB = b.s->state == stats::State::Ok;
-        if (mode == 0 && a.team != b.team) {  // teams together; players without a team last
-            if (!a.team || !b.team) return a.team != 0;
-            return a.team < b.team;
+void DrawTeams(const std::vector<Team>& teams) {
+    if (teams.empty()) return;
+    const float gap = ImGui::GetFontSize() * 0.9f, inner = ImGui::GetFontSize() * 0.35f;
+    ImGui::TextColored(T().textDim, "Teams");
+    for (const Team& t : teams) {
+        ImGui::SameLine(0, gap);
+        const ImVec2 from = ImGui::GetCursorScreenPos();
+        ImGui::PushFont(FontFor(Font().hudStrong));
+        ImGui::TextColored(TeamColor(t.team), "%c", t.letter ? t.letter : '?');
+        ImGui::PopFont();
+        ImGui::SameLine(0, inner);
+        if (t.known) ImGui::TextColored(FkdrColor(t.fkdr), "%.2f", t.fkdr);
+        else ImGui::TextColored(T().textUnknown, "-");
+        if (t.self) {
+            const ImVec2 to = ImGui::GetItemRectMax();
+            ImGui::GetWindowDrawList()->AddLine({from.x, to.y}, {to.x, to.y}, ImGui::GetColorU32(T().textBright), 1.5f);
         }
-        if (okA != okB) return okA;
-        if (mode == 3 && tagged(a) != tagged(b)) return tagged(a);
-        if (mode == 2) return a.s->stars > b.s->stars;
-        return threat(a) > threat(b);
-    });
+    }
+}
+
+void DrawKeyProblem() {
+    const stats::KeyState key = stats::Key();
+    if (key == stats::KeyState::Ok) return;
+    ImGui::TextColored(T().bad, "%s", key == stats::KeyState::Refused ? "Hypixel refused your API key. Change it in the menu, under Services"
+                                                                      : "Add your Hypixel API key in the menu to see stats");
 }
 
 bool Chooser(const char* id, std::vector<std::string>& configured, bool tab) {
