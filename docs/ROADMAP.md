@@ -2,22 +2,183 @@
 
 Decided 2026-12-21: Gooseify is for a **public release** with **no backend**. The UI refresh goes **clean modern dark**. After Bed Wars come **SkyWars and Duels**. **Clips and the backend are cut.** M0–M4 are done (see [SPEC.md](SPEC.md)). This splits the old catch-all M5 into smaller milestones, puts a foundations pass in front of the UI refresh, and gives the refresh its own milestone.
 
-Reordered 2026-12-21 after a full project review: reliability and a private beta come before new modes, and lobby tools come before SkyWars and Duels. Milestones keep their numbers, so older notes still make sense.
+Replanned 2026-12-21 after an audit of the whole app (injection, game reading, stats, UI, and the product against Hypixel's rules). Nobody can test in the game right now, so everything that can be fixed and tested without it comes first, and **all in-game checks are in one list at the end**. Milestones keep their numbers.
 
-Order and why:
+What's next, in order:
 
-1. **M5 — Finish Extras** *(done)*
-2. **M6 — Foundations** *(done)*
-3. **M7 — UI refresh** *(built; its checks in the game are part of the private beta)*
-4. **M7.5 — Reliability** *(done)* — fix what the review found, before more is built on top.
-5. **Private beta** — check it on real launchers, windows and scaling.
-6. **M9 — Lobby tools** *(built; to be checked in game)* — helps the Bed Wars players Gooseify already serves.
-7. **M8 — SkyWars and Duels** *(built; to be checked in game)* — needs a stats model per mode first.
-8. **M10 — Public release** — parked until the Hypixel key question is settled (see M10).
+1. **M9.5 — Audit fixes** — bugs the audit found by reading the code and running parts of it against made-up input. None has been seen in the game yet, and a few depend on Hypixel's exact wording.
+2. **M9.6 — Hypixel's rules** — small changes to make now, and questions only Hypixel can answer.
+3. **M9.7 — More for each game** — the missing features worth the most.
+4. **M10 — Public release** — parked until M9.6's questions are answered.
+5. **In-game checks** — last. Nothing is released before they pass.
 
-Features added after M6 use the new design system, so they don't need restyling in M7.
+Finished: M5, M6, M7, M7.5, M8 and M9. They're kept below for reference. Sizes: S is about one file, M is several.
 
 ---
+
+## M9.5 — Audit fixes
+
+### Part 1: Nothing gets lost
+- **Right Shift while typing** (S): a capital typed with it in Minecraft's chat opens the menu, and in the note editor closes it and loses the note. The menu key has to leave text alone.
+- **Dead key after the menu** (S): hold W, open the menu, let go, close it, and the next W press does nothing. Let key releases through to the game.
+- **Locked files** (S): if notes, settings or encounters can't be opened at the start, the next save replaces them. Tell "missing" from "can't open", and don't save until they've loaded. Keep a copy of a damaged encounters.json too.
+- **Two games at once** (M): each overwrites the other's notes, encounters and settings. Merge before saving.
+- **Crash while unloading** (S): a long Bordic tag cut in the middle of a letter makes the last save throw.
+- **Notes on nicks** (S): a note on a nick moves to the real owner of that name for good. Mark such notes and never tie them to an account.
+- **Encounters** (M): keep the UUID so renamed players keep their history, leave nicks out, prune old entries, and count a game once after a re-inject (`mini12A` and `m12A` are the same server).
+
+### Part 2: The right stats, in time
+- **Hub chat uses up Hypixel's limit** (S): everyone who talks costs a request, and a game's players can then stay loading. Keep a reserve for your lobby, and leave public hub chat out unless it's asked for.
+- **Tags come too late** (S, then M): tag services answer in the order asked, so chat and old lobbies go first (15 s for one player in a test). Your lobby first, drop players from lobbies you've left, then use the services' bulk lookups.
+- **Watcher** (S): look up by UUID, not name; read every type, not only the first; check which status counts as confirmed (needs one real reply).
+- **A reply that can't be read looks like "no tags"** (S): show it as failed.
+- **A refused service key** (S): try again after 10 minutes, and whenever Save is pressed. Follow `Retry-After`.
+- **Dropped connections** (S): half a reply counts as a good one. Treat it as a network error, so it's tried again.
+- **Monthly FKDR** (S): can show lifetime numbers when Urchin has no baseline.
+- **Tag wording** (S): Urchin's *confirmed* and *closet* cheater are both `CC`, and *replays needed* counts as a warning.
+- **Switching accounts in the game** (S): your name is read once, so Session Stats and your own row stay on the old account.
+
+### Part 3: Reading the game
+- **Old lobby stays on screen** (S) after a disconnect or Limbo, and the next game can be saved under the old server.
+- **Players vanish while they're dead** (S–M): the overlay copies the tab list each second, so rows and team averages jump. Keep the game's roster and dim who's missing.
+- **AutoGG never fires in Duels, AutoGL only in Bed Wars** (S–M), though the menu promises every game.
+- **Auto requeue in other games** (S): another game's "1st Killer" line can send you to Bed Wars.
+- **Generator timers** (M): emerald times are wrong with four teams, and tiers don't move on while you're away.
+- **Other games read as Duels** (S): a Murder Mystery lobby with "Mode: Classic" becomes Classic Duels.
+- **Lines anyone can type** (S): "Protect your bed…" in chat sets off AutoGL and live counting.
+- **Trap names** (S): add the Reveal and Blindness traps, with who set them off. In Castle the line starts with the bed's name.
+- **Your own final death** (S) counts as a kill when the line starts "Name's heart was…".
+- **Party of strangers** (S): joins that pile up while loading look like a party.
+- **AutoGL in team modes** (S): `/ac` probably reaches only your team.
+- **Chat tags** (S): lines such as "Winner: Red" are looked up as players.
+- **Hypixel in another language** (S): nothing is recognised. Notice it and say so.
+- **`latest.log` fallback** (S–M): stops at midnight, may follow another launcher's log, and probably misses coloured lines.
+
+### Part 4: UI
+- **Panels over each other** (M): at 854 x 480 with 16 players, Session Stats hides about eight names; it also happens at 1280 x 720. Move default HUDs apart. Same for the Streaming profile, and for notifications over Quests.
+- **Tab list in big lobbies** (M): one column with no limit, so about 35 of 80 players fit at 1080p. Wrap it like the game does.
+- **Gray and blue teams are too dark** (S): 2.5:1 and 3.6:1 contrast, against DESIGN.md's 4.5:1.
+- **HUD editor's Size slider** (S) moves under the pointer while it's dragged, and jumps between sizes.
+- **One failed lookup widens the whole table** (S).
+- **Unverified tags** (S) are only dimmer (2.1:1). Give them a mark, such as `BC?`.
+- **Text under 12 px** (M) when a HUD is made smaller.
+- **Search** (S–M): settings show under the wrong page, and "color", "opacity" and theme names find nothing.
+- **Controls that mislead** (S): column chips ticked for columns that can't show; "Show a test" does nothing with party alerts off; Enter doesn't save a key; "Clear history" stays armed after you leave the page.
+- **Undo** (S–M): applying a layout profile overwrites an unsaved one, and deleting a profile takes one click.
+- **Smaller**: unlabelled colour steps, a new session's 0.00 shown as bad, opacity low enough to be unreadable, off switches that barely show, rows that move as stats load.
+
+### Part 5: Launcher and first run
+- **Launcher messages** (S): started with a double-click, the window closes before they can be read. A load that takes over 15 s is reported as done.
+- **Injecting while the game is loading** (S–M): the game is looked for once, so Gooseify stays half working. Keep trying.
+- **API key** (S): trim spaces, add an *Open page* button, show the result where the key was entered, and say that development keys expire.
+- **Not 1.8.9** (S–M): newer versions are accepted. Refuse them with a reason.
+- **Native crashes** (M) leave nothing in the log.
+- **Unloading** (S–M): cancel requests in progress and close the connection, and count frames still inside our code instead of waiting 100 ms.
+- **Plain-text keys** (S) can stay in an old `config.damaged-*.json`.
+- **Smaller**: Alt+F4 does nothing with the menu open; a menu left open keeps taking the pointer from other windows; failed saves are only in the log.
+
+### Part 6: Tests, licences and true docs
+- **Tests** (M): `chat.cpp`, `sidebar.cpp`, `hud.cpp`, `session.cpp`, `quests.cpp` and `http.cpp` have none beyond the helpers they use. Chat and place changes come first; the audit's probes show they run without Windows. Also check `mappings.h` against the public 1.8.9 names in CI.
+- **Licences** (S): the zip leaves out Dear ImGui's, MinHook's and nlohmann/json's. Required before anyone else gets a copy.
+- **README and SPEC** (S): Badlion gets little more than the `/who` overlay; fonts, colours and where settings are have changed; Watcher isn't asked by UUID; a native crash isn't logged. Themes and layouts aren't described.
+- **Menu text** (S): AutoGG, AutoGL and requeue should say which games they work in.
+- **Unused** (S): `notifyCorner` does nothing.
+
+**Done when** every item is fixed or crossed out with a reason, each fix that can have a test has one, and the preview shows no overlap at 854 x 480, 1280 x 720 and 1920 x 1080 with 16 players.
+
+## M9.6 — Hypixel's rules
+
+Read on 2026-12-21: the [API policy](https://developer.hypixel.net/policies/) (updated 18 November 2026) and [Allowed Modifications](https://support.hypixel.net/hc/en-us/articles/6472550754962).
+
+**What they say**
+- The API may not be polled to track the stats a player earns, "session tracking" included. That is what Session Stats does.
+- Players shouldn't put their API key into any publicly available mod, even an allowed one.
+- Stats of lobby players should be cached for hours or days. Ours last 30 minutes.
+- A product must say it isn't affiliated with or endorsed by Hypixel. Ours doesn't.
+- A modification that doesn't clearly fit an allowed category should be assumed to be disallowed. Automating any gameplay action, and changing how the client talks to the server, are strictly disallowed. HUDs may not add information a player couldn't normally see.
+
+**To do now**
+- Say "not affiliated with or endorsed by Hypixel" in the README, the menu and the launcher (S).
+- The Session Stats switch should stop the requests, not only hide the window (S). Today your stats are asked for every 90 s even when it's off.
+- Cache other players' stats for hours (S).
+
+**To decide or ask Hypixel**
+- **Session Stats**: count from chat only, ask once per session, or drop it. A backend doesn't change this rule.
+- **Auto requeue**, **AutoGG / AutoGL** and the hidden `/locraw`: they send commands or chat for you. Requeue is the riskiest.
+- **HP in the tab list** (it's the number Hypixel sends for its own list) and **generator times** while you're away.
+- **Stats overlays, blacklist tags and injection**: neither page mentions them.
+
+**Done when** the three changes are in, and each question has an answer or the feature is off by default with a warning.
+
+## M9.7 — More for each game
+
+By value to a player. Nothing here reads hidden information or plays for you.
+
+1. **Bed Wars stats for the mode you're in** (M): solo, doubles, threes or fours, not only overall. Hypixel already sends them.
+2. **Next event and game time** (S–M): Diamond II to Sudden Death, from the sidebar. It also corrects the generator timers.
+3. **Beds and players left per team** (M), with eliminated players marked. Builds on Part 3's roster.
+4. **This game's kills, finals and beds** (S–M), from chat, so without the API.
+5. **Your party marked** in the overlay (M), and people who say your name.
+6. **A shorter overlay** (S–M): name, tags, stars and FKDR, with tags next to the name.
+7. **Alerts** (S): an optional sound; other teams' beds; "all beds destroyed"; blindness as well as fatigue.
+8. **Duels opponent card** (S) once their name is known.
+9. **Backup** (S): export and import notes and encounters.
+10. **Seraph tags** (S–M), if its terms allow it.
+11. **Only if M9.6 allows**: requeue for SkyWars and Duels, session history, stars gained, leaving Dreams and private games out.
+
+---
+
+## M10 — Public release
+
+**Parked (2026-12-21)** until M9.6's questions are answered. With today's policy the plan below doesn't work as written: players may not put their key into a public mod, and session tracking isn't allowed with or without a backend. The choices are a small caching backend with an approved application (it settles the keys, not Session Stats), staying private, or a release without Hypixel's stats.
+
+With no backend, everything runs on the player's PC, and each player brings their own keys.
+
+- **API keys**: Hypixel development keys expire, which public users will hit all the time. Options without a backend: a clear guide and an in-menu *Key expired* warning with a link to renew, or applying for a Hypixel production key (but a key built into the DLL can be extracted, so that needs a proxy, which is a backend). To decide before this milestone.
+- **Launcher app**: a small window instead of a console. It shows status, an *Inject* button, *Inject automatically when Minecraft starts* and a link to the logs.
+- **Update check** against GitHub Releases (no server of our own), with release notes in the menu.
+- **Signed builds** (an unsigned injector gets flagged by SmartScreen and antivirus) and a portable zip.
+- **Crash reports**: a *Copy report* button that gathers the `FATAL:` log and build ID for a GitHub issue, instead of uploading anything. Include Java's `hs_err_pid` file: Gooseify's own handler doesn't see access violations.
+- **Player docs**: a README and a short site for players, not just developers, with the anticheat warning up front.
+- **Issue templates** on GitHub for bugs and feature requests.
+
+## In-game checks
+
+Last on purpose: these need someone at the computer, on Hypixel. Do them in this order, since the first ones decide whether the rest mean anything. Then a private beta with a handful of players.
+
+**1. It starts** (each of Lunar, Forge, vanilla, OptiFine)
+- Inject, open the menu, unload, inject again. Debug → Mappings has no MISS.
+- F11 in the menu, in a lobby and in a game. Alt-tab and back.
+- Hold W, open the menu, let go, close it, press W. Type capitals with Right Shift in chat.
+- 1080p and 1440p, at 100% and 150% Windows scaling. With OBS, Discord or Steam overlays on.
+
+**2. It reads the game right**
+- Sidebar titles and lines in Bed Wars (Castle and dream modes too), SkyWars and each duel type; an unknown duel's sidebar is logged once per server. Murder Mystery isn't taken for a duel.
+- What UUIDs nicks have in the tab list; whether dead players leave it; whether SkyWars or Duels lists have bots that show as nicks.
+- Wording of traps, end of game, party joins, and following a party leader to another server.
+- Which other games print "1st Killer". Whether `/ac` reaches everyone in team modes.
+- Generator times against the real ones, across a tier change and with four teams.
+
+**3. The numbers are right**
+- SkyWars levels, Duels titles and Bed Wars figures against Hypixel's own.
+- A duel's opponent shows up once names are no longer scrambled.
+- One real Watcher entry: which status means confirmed.
+- How fast hub chat uses the request limit.
+
+**4. The new tools work**
+- `/gs <name>` on each launcher: Enter closes the chat, the card appears, and Hypixel doesn't answer "Unknown command".
+- A real party invite of both kinds ("their party" and "Name's party").
+- Your notes in chat and in both tab lists.
+- Quests isn't on top of Hypixel's sidebar. HUDs can be read over dark maps.
+
+**5. It lasts**
+- A whole evening in one session, through a dropped connection, a re-inject and a fullscreen switch.
+
+**Done when** a week goes by without a crash or a wrong stat being reported.
+
+---
+
+# Finished milestones
 
 ## M5 — Finish Extras
 
@@ -35,13 +196,14 @@ What's left from M5, minus themes (now in M7) and clips and the backend (now M11
 
 Nothing new for players here. This makes M7 and everything after it faster and safer.
 
-- *(done, parts 1–2)* **Split `ui.cpp`** (1,000+ lines) into one file per screen (`menu/`, `hud/overlay`, `hud/session`, `hud/game`, `hud/notify`, `tablist`) plus a shared `ui/widgets` and `ui/theme`. Split `game.cpp` the same way (sidebar, tab list, generators, effects, screen).- *(done, part 2)* **Design tokens**: every colour, spacing, radius and font size the code repeats today (`{0.07f, 0.07f, 0.09f, 0.9f}` appears in several places) moves into one `Theme` struct. M7 changes values here, not at every call site.
+- *(done, parts 1–2)* **Split `ui.cpp`** (1,000+ lines) into one file per screen (`menu/`, `hud/overlay`, `hud/session`, `hud/game`, `hud/notify`, `tablist`) plus a shared `ui/widgets` and `ui/theme`. Split `game.cpp` the same way (sidebar, tab list, generators, effects, screen).
+- *(done, part 2)* **Design tokens**: every colour, spacing, radius and font size the code repeats today (`{0.07f, 0.07f, 0.09f, 0.9f}` appears in several places) moves into one `Theme` struct. M7 changes values here, not at every call site.
 - *(done, part 3)* **Config versioning**: a `version` field and migrations, so renaming or moving settings in M7 doesn't break existing configs. Also, settings are written atomically (temp file, then rename).
 - *(done, part 3)* **Stats disk cache**: stats are kept between injects with a time limit (e.g. 30 min), so a re-inject doesn't fetch the whole lobby again. Hypixel's rate-limit headers are respected, with backoff.
 - *(done, part 4)* **Tests**: a small `ctest` target for the pure functions: chat-line parsing, star level, sidebar → place, tag parsing per service. These parsers break when Hypixel changes its wording, so they're worth protecting.
 - *(done, part 4)* **CI**: a GitHub Actions Windows build that produces a zipped Release on each push. A version number (git describe) shows in the menu and the log.
 
-**Done when** `ui.cpp` is gone, no colour literals remain outside `theme`, and CI is green.
+**Done when** `ui.cpp` is gone, no colour literals remain outside `theme` (a few still do), and CI is green.
 
 ## M7 — UI refresh
 
@@ -131,16 +293,6 @@ Goal: Gooseify should look like a designed product, not a styled ImGui demo, on 
 
 **Done when** the bugs are fixed and checked in game, and a lobby fills in correctly through a dropped connection, a re-inject and a fullscreen switch.
 
-## Private beta
-
-A handful of players, before anything new is built.
-
-- M7's checks: Lunar, Forge and vanilla (and OptiFine), at 1080p and 1440p, at 100% and 150% Windows scaling.
-- F11 in the menu, in a lobby and in a game; unload and re-inject; a whole evening in one session.
-- Wording to check against Hypixel: traps, end of game, party joins, the sidebar titles (each is logged once), and what UUIDs nicks have in the tab list. Chat names are scrambled in pregame lobbies, so chat tags leave public chat there alone.
-
-**Done when** a week goes by without a crash or a wrong stat being reported.
-
 ## M8 — SkyWars and Duels
 
 Built before M9 (2026-12-21). Everything below is written and tested outside the game; it still needs checking on Hypixel.
@@ -152,34 +304,16 @@ Built before M9 (2026-12-21). Everything below is written and tested outside the
 - *(done)* Chat tags show the stat that matters for the current mode.
 - Hypixel's API covers both, so this needs no new services. Urchin, Xadia and Watcher tags work in every mode already.
 
-**To check in game:** the sidebar titles and lines in SkyWars and in each duel type (an unknown duel's sidebar is logged once per server), that SkyWars levels and Duels titles match Hypixel's, and that a duel's opponent shows up once names are no longer scrambled.
-
 ## M9 — Lobby tools
 
 Built on 2026-12-21. Everything marked done is written and tested outside the game; it still needs checking on Hypixel.
 
-- *(done)* **Auto party finder** (from the spec): incoming party invites show the player's stats and tags; filter by minimum FKDR or stars. You accept or reject each invite, and nothing is accepted for you.
+- *(done, as party invites only: it doesn't find parties)* **Auto party finder** (from the spec): incoming party invites show the player's stats and tags; filter by minimum FKDR or stars. You accept or reject each invite, and nothing is accepted for you.
 - *(done)* **Your own notes on players**: a local list (*avoid*, *good teammate*, a note) shown as your own tag in the overlay, tab list and chat. You can also add a note from the overlay by right-clicking a row.
 - *(done)* **Lookup command**: `/gs <name>` puts a stats card in chat without opening the menu.
 - *(done)* **Best-team indicator**: the strongest team in the lobby, from combined stats.
 - *(done)* **Lobby summary**: average stars and FKDR, how many tagged or nicked players, parties found.
 - *(left out)* **Map dodge**: a notification when the map is on your *avoid* list. It adds little, and helping players dodge queues may raise questions about Hypixel's rules.
-
-**To check in game:** `/gs <name>` on each launcher (Enter closes the chat, the card appears, and Hypixel doesn't answer "Unknown command"), a real party invite of both kinds ("their party" and "Name's party"), and your notes in chat and in both tab lists.
-
-## M10 — Public release
-
-**Parked (2026-12-21).** [Hypixel's API policy](https://developer.hypixel.net/policies) (updated 18 November 2026) tells players not to enter their API key into "any publicly available mod", and it doesn't allow session tracking by polling. That rules out the plan below as written. The choices are a small caching backend with an approved application, staying private, or a release without Hypixel's stats. Ask Hypixel before choosing. Until then, the plan below is unchanged.
-
-With no backend, everything runs on the player's PC, and each player brings their own keys.
-
-- **API keys**: Hypixel development keys expire, which public users will hit all the time. Options without a backend: a clear guide and an in-menu *Key expired* warning with a link to renew, or applying for a Hypixel production key (but a key built into the DLL can be extracted, so that needs a proxy, which is a backend). To decide before this milestone.
-- **Launcher app**: a small window instead of a console. It shows status, an *Inject* button, *Inject automatically when Minecraft starts* and a link to the logs.
-- **Update check** against GitHub Releases (no server of our own), with release notes in the menu.
-- **Signed builds** (an unsigned injector gets flagged by SmartScreen and antivirus) and a portable zip.
-- **Crash reports**: a *Copy report* button that gathers the `FATAL:` log and build ID for a GitHub issue, instead of uploading anything. Include Java's `hs_err_pid` file: Gooseify's own handler doesn't see access violations.
-- **Player docs**: a README and a short site for players, not just developers, with the anticheat warning up front.
-- **Issue templates** on GitHub for bugs and feature requests.
 
 ---
 
@@ -194,5 +328,5 @@ See SPEC.md: nothing that automates gameplay, reveals hidden information or find
 
 ## Open questions
 
-1. **Hypixel keys for public users**: parked, see M10.
-2. **Injection or a Forge mod** for a public version: injecting is what anticheats look for, and Hypixel's allowed-modifications page still needs reading, auto requeue especially.
+1. **Hypixel keys for public users**: parked, see M9.6 and M10.
+2. **Injection or a Forge mod** for a public version: injecting is what anticheats look for, and Hypixel's allowed-modifications page doesn't mention it.
