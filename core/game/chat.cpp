@@ -259,6 +259,14 @@ void SetPlayersFromTab(const std::vector<std::string>& names) {
     if (!key.empty()) encounters::Record(names, key, session::Self());
 }
 
+void KeepStatsFresh() {
+    static ULONGLONG last = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now - last < 1000) return;
+    last = now;
+    for (const auto& n : Players()) stats::Request(n);
+}
+
 void OnTitle(const std::string& title, const std::string& subtitle) {
     const std::string t = StripColors(title), sub = StripColors(subtitle);
     const std::string lower = Lower(t + " " + sub);

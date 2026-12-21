@@ -2,14 +2,18 @@
 
 Decided 2026-12-21: Gooseify is for a **public release** with **no backend**. The UI refresh goes **clean modern dark**. After Bed Wars come **SkyWars and Duels**. **Clips and the backend are cut.** M0–M4 are done (see [SPEC.md](SPEC.md)). This splits the old catch-all M5 into smaller milestones, puts a foundations pass in front of the UI refresh, and gives the refresh its own milestone.
 
+Reordered 2026-12-21 after a full project review: reliability and a private beta come before new modes, and lobby tools come before SkyWars and Duels. Milestones keep their numbers, so older notes still make sense.
+
 Order and why:
 
-1. **M5 — Finish Extras** — close out what's half-done so nothing lingers.
-2. **M6 — Foundations** — split the UI code and add the plumbing the refresh needs. Cheap now, expensive later.
-3. **M7 — UI refresh** — the big one. New look, new menu, HUD editor, themes.
-4. **M8 — SkyWars and Duels** — stats for the next two modes, built on the new UI.
-5. **M9 — Lobby tools** — party finder, player notes, map dodge, lookups.
-6. **M10 — Public release** — launcher app, updates, signing, docs for players.
+1. **M5 — Finish Extras** *(done)*
+2. **M6 — Foundations** *(done)*
+3. **M7 — UI refresh** *(built; its checks in the game are part of the private beta)*
+4. **M7.5 — Reliability** — fix what the review found, before more is built on top.
+5. **Private beta** — check it on real launchers, windows and scaling.
+6. **M9 — Lobby tools** — helps the Bed Wars players Gooseify already serves.
+7. **M8 — SkyWars and Duels** — needs a stats model per mode first.
+8. **M10 — Public release** — parked until the Hypixel key question is settled (see M10).
 
 Features added after M6 use the new design system, so they don't need restyling in M7.
 
@@ -80,8 +84,65 @@ Goal: Gooseify should look like a designed product, not a styled ImGui demo, on 
 
 **Done when** every screen uses the shared components and theme, the HUD editor works, and it has been checked on Lunar, Forge and vanilla at 1080p and 1440p, at 100% and 150% Windows scaling.
 
+## M7.5 — Reliability
+
+### Bugs from the review
+
+*Fixed in the code on 2026-12-21; the fullscreen, unload and launcher ones still need checking in the game.*
+
+- Fullscreen (F11) recreates the game window on LWJGL 2: Gooseify moves to the new one.
+- Failed lookups are tried again by themselves, waiting longer each time. A refused key isn't retried until it changes.
+- Stats of the players in your lobby are refreshed once they're 30 minutes old.
+- Players restored from the disk cache are checked with the tag services again, and a check that failed or hasn't finished no longer looks like "no tags".
+- *Clear stats cache* looks the current lobby up again.
+- Unloading doesn't wait for Hypixel's rate limit to reset.
+- Encounters are saved in the background, not on the game thread.
+- A damaged config.json is kept as a copy, and one bad setting no longer resets the ones after it.
+- The FKDR and star steps apply to chat tags and to the game's own tab list too.
+- Launcher: cleans up its old DLL copies and says where Unload is. MinHook is pinned to a release.
+
+### Core mechanics
+- **UUIDs from the tab list** instead of asking Mojang for each name: faster, and one less service to fail. Check in game whether a nick's UUID gives it away as a nick, including nicks that match a real account's name.
+- **Lookup priority**: the current game first, then `/who`, then chat senders; players from a lobby you've left are dropped from the queue.
+- **Bed Wars only when it's Bed Wars**: read the sidebar's title. Any pregame with *Players* and *Map* counts today. M8 needs this too.
+- **Party detector**: two joins in the same tick can be a coincidence, so say *possible party* for pairs.
+- **Session counts**: fall back to Hypixel's numbers once a game is saved, so a miscounted final or a private game doesn't stay in the session.
+- **Auto requeue**: default to the end of the game. Requeueing when you're eliminated can pull your party out of a game they're still playing.
+- **Expired or refused Hypixel key**: pause lookups and show one clear message, instead of an error on every row.
+- **Compressed replies** from Hypixel (gzip), since a player's data is large.
+- **Settings are saved when a slider is let go**, not on every frame of the drag.
+
+### Privacy
+- **Bordic** is on without asking, so players' UUIDs go to it by default. Make it opt-in, or say so at first run.
+- **API keys** encrypted with Windows' DPAPI instead of plain text.
+
+### UI
+- **Overlay key** (hold or toggle), and an option to hide the overlay a few seconds into a game.
+- **Nicks near the top** when sorting by FKDR, stars or tags; they're last today.
+- **Team summary**: average FKDR per team, with your own team marked.
+- **Numbers right-aligned** in the player tables.
+- The sample party notification names the players, which the real one can't do.
+
+### Tests
+- *(partly done: lookups, tag checks, encounters and config)* Tests for the logic with state, not only the parsers. Session counting and auto requeue are still to do.
+
+**Done when** the bugs are fixed and checked in game, and a lobby fills in correctly through a dropped connection, a re-inject and a fullscreen switch.
+
+## Private beta
+
+A handful of players, before anything new is built.
+
+- M7's checks: Lunar, Forge and vanilla (and OptiFine), at 1080p and 1440p, at 100% and 150% Windows scaling.
+- F11 in the menu, in a lobby and in a game; unload and re-inject; a whole evening in one session.
+- Wording to check against Hypixel: traps, end of game, party joins, and whether chat names are scrambled in pregame lobbies (chat tags would mark everyone there as a nick).
+
+**Done when** a week goes by without a crash or a wrong stat being reported.
+
 ## M8 — SkyWars and Duels
 
+After M9.
+
+- **First, a stats model per mode**: `BedwarsStats` is used everywhere today (cache, columns, session, tags).
 - The overlay detects the mode from the sidebar and switches its columns: **SkyWars** (stars, KDR, WLR, wins) and **Duels** (by duel type: wins, WLR, best winstreak, title).
 - Session Stats per mode.
 - Encounters records the mode.
@@ -90,14 +151,18 @@ Goal: Gooseify should look like a designed product, not a styled ImGui demo, on 
 
 ## M9 — Lobby tools
 
+Before M8. Player notes, `/gs` and the lobby and team summaries come first.
+
 - **Auto party finder** (from the spec): incoming party invites show the player's stats and tags; filter by minimum FKDR or stars. You accept or reject each invite, and nothing is accepted for you.
 - **Your own notes on players**: a local list (*avoid*, *good teammate*, a note) shown as your own tag in the overlay, tab list and chat. You can also add a note from the overlay by right-clicking a row.
-- **Map dodge**: a notification when the map is on your *avoid* list.
 - **Lookup command**: `/gs <name>` puts a stats card in chat without opening the menu.
 - **Best-team indicator**: the strongest team in the lobby, from combined stats.
 - **Lobby summary**: average stars and FKDR, how many tagged or nicked players, parties found.
+- **Map dodge** *(last, if at all)*: a notification when the map is on your *avoid* list. It adds little, and helping players dodge queues may raise questions about Hypixel's rules.
 
 ## M10 — Public release
+
+**Parked (2026-12-21).** [Hypixel's API policy](https://developer.hypixel.net/policies) (updated 18 November 2026) tells players not to enter their API key into "any publicly available mod", and it doesn't allow session tracking by polling. That rules out the plan below as written. The choices are a small caching backend with an approved application, staying private, or a release without Hypixel's stats. Ask Hypixel before choosing. Until then, the plan below is unchanged.
 
 With no backend, everything runs on the player's PC, and each player brings their own keys.
 
@@ -105,7 +170,7 @@ With no backend, everything runs on the player's PC, and each player brings thei
 - **Launcher app**: a small window instead of a console. It shows status, an *Inject* button, *Inject automatically when Minecraft starts* and a link to the logs.
 - **Update check** against GitHub Releases (no server of our own), with release notes in the menu.
 - **Signed builds** (an unsigned injector gets flagged by SmartScreen and antivirus) and a portable zip.
-- **Crash reports**: a *Copy report* button that gathers the `FATAL:` log and build ID for a GitHub issue, instead of uploading anything.
+- **Crash reports**: a *Copy report* button that gathers the `FATAL:` log and build ID for a GitHub issue, instead of uploading anything. Include Java's `hs_err_pid` file: Gooseify's own handler doesn't see access violations.
 - **Player docs**: a README and a short site for players, not just developers, with the anticheat warning up front.
 - **Issue templates** on GitHub for bugs and feature requests.
 
@@ -122,5 +187,5 @@ See SPEC.md: nothing that automates gameplay, reveals hidden information or find
 
 ## Open questions
 
-1. **Hypixel keys for public users** (see M10).
-2. **Public beta timing**: release a beta after M7, before SkyWars, Duels and lobby tools?
+1. **Hypixel keys for public users**: parked, see M10.
+2. **Injection or a Forge mod** for a public version: injecting is what anticheats look for, and Hypixel's allowed-modifications page still needs reading, auto requeue especially.

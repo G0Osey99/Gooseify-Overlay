@@ -1,21 +1,33 @@
 #include "stats/encounters.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <ctime>
 #include <fstream>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <thread>
 #include <unordered_map>
 
+#include "util/crash.h"
 #include "util/log.h"
 #include "util/paths.h"
+#include "util/threads.h"
 
 namespace goose::encounters {
 
 namespace {
 std::mutex g_mu;
 std::unordered_map<std::string, Entry> g_byKey;  // key: lower-case name (Minecraft names ignore case)
+
+// Saving a long history takes a while, and games start on the game thread, so another thread does it.
+std::condition_variable g_cv;
+std::atomic<bool> g_running{false};
+bool g_dirty = false;  // changed since the last save (guarded by g_mu)
+std::thread g_saver;
 
 std::string Lower(std::string s) {
     for (auto& c : s) c = (char)std::tolower((unsigned char)c);
@@ -24,13 +36,37 @@ std::string Lower(std::string s) {
 
 std::filesystem::path File() { return paths::DataDir() / L"encounters.json"; }
 
-void Save() {  // g_mu held
+void MarkDirty() {  // g_mu held
+    g_dirty = true;
+    g_cv.notify_all();
+}
+
+void SaveIfDirty() {
+    std::vector<Entry> entries;
+    {
+        std::lock_guard lock(g_mu);
+        if (!g_dirty) return;
+        g_dirty = false;
+        entries.reserve(g_byKey.size());
+        for (const auto& [key, e] : g_byKey) entries.push_back(e);
+    }
     nlohmann::json arr = nlohmann::json::array();
-    for (const auto& [key, e] : g_byKey)
+    for (const auto& e : entries)
         arr.push_back({{"name", e.name}, {"games", e.games}, {"first", e.first}, {"last", e.last}, {"server", e.lastServer}});
     if (!paths::WriteAtomic(File(), arr.dump())) GLOG("couldn't save encounters.json");
 }
-}  // namespace
+
+void SaveLoop() {
+    while (g_running) {
+        {
+            std::unique_lock lock(g_mu);
+            g_cv.wait(lock, [] { return g_dirty || !g_running; });
+            // The lobby fills in over a second or two: save it once.
+            g_cv.wait_for(lock, std::chrono::seconds(2), [] { return !g_running.load(); });
+        }
+        SaveIfDirty();
+    }
+}
 
 void Load() {
     std::ifstream in(File());
@@ -54,6 +90,27 @@ void Load() {
     }
     GLOG("encounters: %zu players", g_byKey.size());
 }
+}  // namespace
+
+void Start() {
+    if (g_running.exchange(true)) return;
+    crash::Guard("encounters", Load);
+    g_saver = std::thread([] {
+        crash::InstallTerminateHandler();
+        while (g_running && !crash::Guard("encounters", SaveLoop)) std::this_thread::sleep_for(std::chrono::seconds(1));
+    });
+    threads::Track(&g_saver);
+}
+
+void Stop() {
+    {
+        std::lock_guard lock(g_mu);  // so the waiting thread can't miss the wake-up
+        g_running = false;
+    }
+    g_cv.notify_all();
+    if (g_saver.joinable()) g_saver.join();
+    SaveIfDirty();
+}
 
 void Record(const std::vector<std::string>& names, const std::string& server, const std::string& self) {
     if (server.empty()) return;  // callers only record players from games
@@ -72,7 +129,7 @@ void Record(const std::vector<std::string>& names, const std::string& server, co
             ++added;
         }
     }
-    if (added) Save();
+    if (added) MarkDirty();
 }
 
 int TimesBefore(const std::string& name, const std::string& currentServer) {
@@ -104,7 +161,7 @@ size_t Count() {
 void Clear() {
     std::lock_guard lock(g_mu);
     g_byKey.clear();
-    Save();
+    MarkDirty();
 }
 
 }  // namespace goose::encounters

@@ -45,7 +45,7 @@ void Run(HMODULE self) {
     LoadConfig();
     stats::SetApiKey(Cfg().hypixelApiKey);
     stats::providers::ApplyConfig();
-    encounters::Load();
+    encounters::Start();
     logwatch::SetPathOverride(Cfg().logPathOverride);
 
     if (!jvm::Init()) GLOG("no JavaVM found; is this really Minecraft?");
@@ -62,6 +62,7 @@ void Run(HMODULE self) {
         render::Uninstall();
     } else {
         GLOG("render hook failed; unloading");
+        g_unload = true;  // so nothing below waits out a rate limit
     }
 
     GLOG("unload: stopping threads");
@@ -69,6 +70,7 @@ void Run(HMODULE self) {
     session::Stop();
     stats::providers::Stop();
     stats::Stop();
+    encounters::Stop();
     CloseHandle(instance);  // a fresh copy may load now
     if (!render::SafeToFree()) {
         // Something still points at our window hook; freeing our code would crash the game.

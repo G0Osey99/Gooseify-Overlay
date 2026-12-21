@@ -65,9 +65,10 @@ ImVec4 Rgb(unsigned c, float alpha) {
 }
 
 // Coloured badges, e.g. "S BC"; unverified reports are dimmed. Hover (with the menu open) for details.
-void DrawTags(const std::vector<stats::Tag>& tags) {
+// A service that couldn't be asked shows as "?", one still to answer as "...": neither means clean.
+void DrawTags(const stats::BedwarsStats& s) {
     bool first = true;
-    for (const auto& t : tags) {
+    for (const auto& t : s.tags) {
         if (!first) ImGui::SameLine(0, 4);
         first = false;
         ImGui::TextColored(Rgb(t.color, t.verified ? 1.f : 0.45f), "%s", t.shortText.c_str());
@@ -75,6 +76,12 @@ void DrawTags(const std::vector<stats::Tag>& tags) {
             ImGui::SetTooltip("%s: %s%s%s%s", t.source.c_str(), t.label.c_str(), t.verified ? "" : " (unverified)",
                               t.reason.empty() ? "" : "\n", t.reason.c_str());
     }
+    if (!s.tagsFailed && !s.tagsPending) return;
+    if (!first) ImGui::SameLine(0, 4);
+    ImGui::TextColored(T().textDim, "%s", s.tagsFailed ? "?" : "...");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(s.tagsFailed ? "Couldn't check %s" : "Checking %s",
+                          stats::providers::Names(s.tagsFailed ? s.tagsFailed : s.tagsPending).c_str());
 }
 
 void DrawWinstreak(const stats::BedwarsStats& r) {

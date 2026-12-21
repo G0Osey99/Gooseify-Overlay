@@ -134,7 +134,7 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, bool menuOp
             continue;
         }
         if (id == "tags") {
-            DrawTags(s.tags);
+            DrawTags(s);
             continue;
         }
         if (!ok) {

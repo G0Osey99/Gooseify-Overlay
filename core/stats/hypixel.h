@@ -36,6 +36,9 @@ struct BedwarsStats {
     int pingAvg = -1, pingMin = -1, pingMax = -1;     // Bordic's newest day of ping history; -1 unknown
     std::string pingDay;                              // that day, "YYYY-MM-DD"
     std::vector<Tag> tags;
+    // Tag services (a bit each, see providers::Names) still to answer, and ones that couldn't: with
+    // either set, "no tags" doesn't mean clean. Not saved to disk.
+    unsigned tagsPending = 0, tagsFailed = 0;
     long long fetchedAt = 0;  // unix seconds of the Hypixel lookup; 0 while pending
     double Fkdr() const { return finalDeaths ? (double)finals / finalDeaths : finals; }
     bool HasMonthly() const { return monthlyFinals >= 0 && monthlyFinalDeaths >= 0; }
@@ -47,7 +50,9 @@ struct BedwarsStats {
 void Start();
 void Stop();
 
-// Queues a lookup if the name isn't cached yet. Safe from any thread.
+// Queues a lookup if the name isn't cached yet, its stats are over 30 minutes old, or its last lookup
+// failed a while ago; also asks tag services that haven't answered for it. Cheap when there's nothing
+// to do, so it can be called again and again. Safe from any thread.
 void Request(const std::string& name);
 // Copy of the cached stats for these names, in the same order.
 std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names);

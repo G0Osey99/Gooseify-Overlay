@@ -53,6 +53,7 @@ using FetchFn = Result (*)(const Job&, const Keys&, std::string& err);
 using ClearFn = void (*)(BedwarsStats&);
 
 struct Provider {
+    unsigned bit;  // in BedwarsStats::tagsPending and tagsFailed
     const char* name;
     int intervalMs;
     ActiveFn active;
@@ -67,11 +68,13 @@ struct Provider {
     std::string lastError;
     bool badKey = false;  // stop asking until the key changes
 
-    Provider(const char* n, int ms, ActiveFn a, FetchFn f, ClearFn c)
-        : name(n), intervalMs(ms), active(a), fetch(f), clear(c) {}
+    Provider(unsigned b, const char* n, int ms, ActiveFn a, FetchFn f, ClearFn c)
+        : bit(b), name(n), intervalMs(ms), active(a), fetch(f), clear(c) {}
 };
 
 std::atomic<bool> g_running{false};
+
+constexpr unsigned kUrchin = 1, kXadia = 2, kWatcher = 4, kBordic = 8;
 
 // ---------- helpers ----------
 
@@ -92,11 +95,13 @@ Result FromStatus(const http::Response& r, std::string& err) {
     return Result::Fail;
 }
 
-void SetTags(const Job& job, const char* source, std::vector<Tag> tags) {
+void SetTags(const Job& job, const char* source, unsigned bit, std::vector<Tag> tags) {
     stats::Update(job.name, [&](BedwarsStats& s) {
         if (s.uuid != job.uuid) return;  // the cache moved on to someone else with this name
         std::erase_if(s.tags, [&](const Tag& t) { return t.source == source; });
         for (auto& t : tags) s.tags.push_back(std::move(t));
+        s.tagsPending &= ~bit;  // this service has answered
+        s.tagsFailed &= ~bit;
     });
 }
 
@@ -111,7 +116,7 @@ Result Urchin(const Job& job, const Keys& k, std::string& err) {
     } else if (r.status != 404) {
         return FromStatus(r, err);
     }
-    SetTags(job, "Urchin", std::move(tags));
+    SetTags(job, "Urchin", kUrchin, std::move(tags));
 
     if (!k.monthly) return Result::Ok;
     auto m = http::Get("https://api.urchin.gg/v3/player/sessions/monthly?player=" + job.uuid, h);
@@ -148,7 +153,7 @@ Result Xadia(const Job& job, const Keys& k, std::string& err) {
     } else if (r.status != 404) {
         return FromStatus(r, err);
     }
-    SetTags(job, "Xadia", std::move(tags));
+    SetTags(job, "Xadia", kXadia, std::move(tags));
     return Result::Ok;
 }
 
@@ -163,7 +168,7 @@ Result Watcher(const Job& job, const Keys& k, std::string& err) {
     } else if (r.status != 404) {
         return FromStatus(r, err);
     }
-    SetTags(job, "Watcher", std::move(tags));
+    SetTags(job, "Watcher", kWatcher, std::move(tags));
     return Result::Ok;
 }
 
@@ -250,13 +255,18 @@ Result Bordic(const Job& job, const Keys& k, std::string& err) {
     // With a key, Bordic's Cubelify endpoint adds tags (which ones depends on the key's settings in Vega).
     std::vector<Tag> tags;
     Result result = Result::Ok;
-    if (!k.bordic.empty() && !g_bordicKeyRefused) result = BordicTags(job, k, tags, err);
+    const bool askTags = !k.bordic.empty() && !g_bordicKeyRefused;
+    if (askTags) result = BordicTags(job, k, tags, err);
 
     stats::Update(job.name, [&](BedwarsStats& s) {
         if (s.uuid != job.uuid) return;
         if (result == Result::Ok) {
             std::erase_if(s.tags, [](const Tag& t) { return t.source == "Bordic"; });
             for (auto& t : tags) s.tags.push_back(std::move(t));
+            if (askTags) {
+                s.tagsPending &= ~kBordic;
+                s.tagsFailed &= ~kBordic;
+            }
         }
         s.pingAvg = avg;
         s.pingMin = lo;
@@ -271,15 +281,15 @@ Result Bordic(const Job& job, const Keys& k, std::string& err) {
     return result == Result::Retry ? Result::Fail : result;  // the profile part is done; don't redo it
 }
 
-Provider g_urchin{"Urchin", 600, [](const Keys& k) { return !k.urchin.empty(); }, Urchin, [](BedwarsStats& s) {
+Provider g_urchin{kUrchin, "Urchin", 600, [](const Keys& k) { return !k.urchin.empty(); }, Urchin, [](BedwarsStats& s) {
                       std::erase_if(s.tags, [](const Tag& t) { return t.source == "Urchin"; });
                       s.monthlyFinals = s.monthlyFinalDeaths = -1;
                   }};
-Provider g_xadia{"Xadia", 550, [](const Keys& k) { return !k.xadia.empty(); }, Xadia,
+Provider g_xadia{kXadia, "Xadia", 550, [](const Keys& k) { return !k.xadia.empty(); }, Xadia,
                  [](BedwarsStats& s) { std::erase_if(s.tags, [](const Tag& t) { return t.source == "Xadia"; }); }};
-Provider g_watcher{"Watcher", 1100, [](const Keys& k) { return !k.watcher.empty(); }, Watcher,
+Provider g_watcher{kWatcher, "Watcher", 1100, [](const Keys& k) { return !k.watcher.empty(); }, Watcher,
                    [](BedwarsStats& s) { std::erase_if(s.tags, [](const Tag& t) { return t.source == "Watcher"; }); }};
-Provider g_bordic{"Bordic", 400, [](const Keys& k) { return k.bordicOn; }, Bordic, [](BedwarsStats& s) {
+Provider g_bordic{kBordic, "Bordic", 400, [](const Keys& k) { return k.bordicOn; }, Bordic, [](BedwarsStats& s) {
                       std::erase_if(s.tags, [](const Tag& t) { return t.source == "Bordic"; });
                       s.pingAvg = s.pingMin = s.pingMax = -1;
                       s.pingDay.clear();
@@ -288,6 +298,18 @@ Provider g_bordic{"Bordic", 400, [](const Keys& k) { return k.bordicOn; }, Bordi
                       s.winstreakFromBordic = s.winstreakApprox = false;
                   }};
 Provider* const g_all[] = {&g_urchin, &g_xadia, &g_watcher, &g_bordic};
+
+// Whether this service gives tags with these keys. Bordic only does with a key.
+bool GivesTags(const Provider& p, const Keys& k) { return p.active(k) && (p.bit != kBordic || !k.bordic.empty()); }
+
+// A job is over (or will be retried): if the service never answered for its tags, say so.
+void CloseJob(const Provider& p, const Job& job, Result r) {
+    stats::Update(job.name, [&](BedwarsStats& s) {
+        if (s.uuid != job.uuid || !(s.tagsPending & p.bit)) return;
+        if (r != Result::Skip) s.tagsFailed |= p.bit;
+        if (r != Result::Retry) s.tagsPending &= ~p.bit;
+    });
+}
 
 // Sleeps, waking early on Stop.
 void Nap(Provider& p, int ms) {
@@ -306,9 +328,15 @@ void Loop(Provider& p) {
             p.queue.pop_front();
         }
         const Keys keys = CurrentKeys();
-        if (!p.active(keys)) continue;
+        if (!p.active(keys)) {
+            CloseJob(p, job, Result::Skip);
+            continue;
+        }
         std::string err;
-        const Result r = p.fetch(job, keys, err);
+        Result r = Result::Fail;
+        if (!crash::Guard(p.name, [&] { r = p.fetch(job, keys, err); })) err = "unexpected reply";
+        CloseJob(p, job, r);
+        std::deque<Job> dropped;
         {
             std::lock_guard lock(p.mu);
             switch (r) {
@@ -326,10 +354,11 @@ void Loop(Provider& p) {
                 p.failed++;
                 p.lastError = err;
                 p.badKey = true;
-                p.queue.clear();
+                dropped.swap(p.queue);
                 break;
             }
         }
+        for (const Job& j : dropped) CloseJob(p, j, Result::BadKey);
         if (r == Result::Fail) GLOG("%s %s: %s", p.name, job.name.c_str(), err.c_str());
         if (r == Result::BadKey) GLOG("%s: %s; paused until the key changes", p.name, err.c_str());
         if (r != Result::Skip) Nap(p, r == Result::Retry ? 10000 : p.intervalMs);
@@ -360,17 +389,35 @@ void Stop() {
         if (p->thread.joinable()) p->thread.join();
 }
 
-void Enqueue(const std::string& name, const std::string& uuid) {
+void Enqueue(const std::string& name, const std::string& uuid, unsigned services) {
     const Keys keys = CurrentKeys();
     for (Provider* p : g_all) {
-        if (!p->active(keys)) continue;
-        std::lock_guard lock(p->mu);
-        if (p->badKey) continue;
-        bool queued = false;
-        for (const Job& j : p->queue) queued |= j.uuid == uuid;
-        if (!queued) p->queue.push_back({name, uuid});
-        p->cv.notify_one();
+        if (!(services & p->bit) || !p->active(keys)) continue;
+        // Marked before it's queued, so the answer can't come first.
+        if (GivesTags(*p, keys))
+            stats::Update(name, [&](BedwarsStats& s) {
+                if (s.uuid != uuid) return;
+                s.tagsPending |= p->bit;
+                s.tagsFailed &= ~p->bit;
+            });
+        bool refused;
+        {
+            std::lock_guard lock(p->mu);
+            refused = p->badKey;
+            bool queued = false;
+            for (const Job& j : p->queue) queued |= j.uuid == uuid;
+            if (!queued && !refused) p->queue.push_back({name, uuid});
+            p->cv.notify_one();
+        }
+        if (refused) CloseJob(*p, {name, uuid}, Result::BadKey);
     }
+}
+
+std::string Names(unsigned services) {
+    std::string out;
+    for (const Provider* p : g_all)
+        if (services & p->bit) out += (out.empty() ? "" : ", ") + std::string(p->name);
+    return out;
 }
 
 void ApplyConfig() {
@@ -402,11 +449,15 @@ void ApplyConfig() {
             }
             if (!p.active(next)) p.queue.clear();
         }
-        if (!p.active(next) || (!next.monthly && i == 0))
+        if (!GivesTags(p, next) || (!next.monthly && i == 0))
             for (const auto& [name, uuid] : players)
                 stats::Update(name, [&](BedwarsStats& s) {
+                    if (!GivesTags(p, next)) {
+                        s.tagsPending &= ~p.bit;
+                        s.tagsFailed &= ~p.bit;
+                    }
                     if (!p.active(next)) p.clear(s);
-                    else s.monthlyFinals = s.monthlyFinalDeaths = -1;  // Urchin on, monthly off
+                    else if (!next.monthly && i == 0) s.monthlyFinals = s.monthlyFinalDeaths = -1;  // Urchin on, monthly off
                 });
     }
     for (const auto& [name, uuid] : players) Enqueue(name, uuid);

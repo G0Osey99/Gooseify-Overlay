@@ -137,5 +137,6 @@ std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
 
 namespace goose::stats::providers {
 void ApplyConfig() {}
+std::string Names(unsigned) { return "Urchin"; }
 std::vector<Status> Statuses() { return {{"Urchin", true, 31, 0, ""}, {"Watcher", true, 29, 2, "HTTP 502"}}; }
 }  // namespace goose::stats::providers
