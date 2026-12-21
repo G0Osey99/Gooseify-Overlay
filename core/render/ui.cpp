@@ -170,6 +170,7 @@ void DrawMenu() {
         if (ImGui::BeginTabItem("Overlay")) {
             if (ImGui::Checkbox("Show Bed Wars overlay", &Cfg().overlayVisible)) SaveConfig();
             if (ImGui::Checkbox("Stats in the tab list", &Cfg().tabStats)) SaveConfig();
+            if (ImGui::Checkbox("FKDR tags in chat", &Cfg().chatTags)) SaveConfig();
             if (ImGui::Checkbox("Session Stats", &Cfg().sessionHud)) SaveConfig();
 
             ImGui::SeparatorText("Hypixel API key");

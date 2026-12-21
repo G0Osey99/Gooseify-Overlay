@@ -3,6 +3,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
 #include <mutex>
 #include <share.h>
 
@@ -14,7 +15,12 @@ void Write(const char* fmt, ...) {
     static std::mutex mu;
     static FILE* file = [] {
         // _SH_DENYWR: other programs can still read the log while the game is running.
-        return _wfsopen((paths::DataDir() / L"gooseify.log").c_str(), L"a", _SH_DENYWR);
+        // Past 2 MB, keep one previous log and start a new one.
+        const auto path = paths::DataDir() / L"gooseify.log";
+        std::error_code ec;
+        if (std::filesystem::file_size(path, ec) > 2'000'000 && !ec)
+            std::filesystem::rename(path, paths::DataDir() / L"gooseify.old.log", ec);
+        return _wfsopen(path.c_str(), L"a", _SH_DENYWR);
     }();
     if (!file) return;
 

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <deque>
 #include <mutex>
+#include <regex>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -17,6 +18,7 @@
 #include "game/mappings.h"
 #include "stats/hypixel.h"
 #include "stats/session.h"
+#include "util/crash.h"
 #include "util/log.h"
 
 namespace goose::game {
@@ -146,6 +148,122 @@ bool SeenAtLast(JNIEnv* env, jobject line) {
 
 // New chat lines are inserted at index 0 of GuiNewChat.chatLines, each stamped with the HUD tick
 // it arrived on. We walk from the newest line until we reach ones we've already handled.
+const char* FkdrColor(double v);  // defined with the tab list code
+
+// ---- Chat tags ---------------------------------------------------------------------------
+// Player chat lines get a coloured [FKDR] (or [NICK]) in front. Lines from players we haven't
+// looked up yet wait here until their stats arrive.
+struct PendingTag {
+    jobject line;  // global ref to the ChatLine
+    std::string name;
+    ULONGLONG expires;
+};
+std::vector<PendingTag> g_pendingTags;
+ULONGLONG g_lastTagPass = 0;
+constexpr ULONGLONG kTagWaitMs = 20'000;
+constexpr size_t kMaxPendingTags = 100;
+
+bool TagsSupported() {
+    return g_fld[lineString] && g_fld[scrollPos] && Has(refreshChat) && Has(appendSibling) &&
+           Has(newChatComponentText) && Has(getChatComponent);
+}
+
+// The sender of a player chat line, or "" for anything else.
+// Covers "[150✫] [MVP+] Name: hi", "Party > [VIP] Name: hi", "Guild > Name [TAG]: hi", "From [MVP+] Name: hi".
+std::string ChatSender(const std::string& plain) {
+    static const std::regex re(
+        R"(^(?:(?:Party|Guild|Officer) > |From |To )?((?:\[[^\]]+\] )*)([A-Za-z0-9_]{1,16})(?: \[[^\]]+\])?: )");
+    std::smatch m;
+    if (!std::regex_search(plain, m, re)) return {};
+    if (m[1].str().find("[NPC]") != std::string::npos) return {};
+    // Server lines shaped like chat ("ONLINE: a, b" from /who, "Tip: ...").
+    static const std::unordered_set<std::string> kServerWords = {"ONLINE", "Tip", "TIP", "Note", "NOTE", "Warning",
+                                                                 "WARNING", "Hint", "Reminder", "Objective"};
+    if (m[1].length() == 0 && kServerWords.count(m[2].str())) return {};
+    return m[2].str();
+}
+
+void ConsiderForTag(JNIEnv* env, jobject line, const std::string& text) {
+    if (!Cfg().chatTags || !TagsSupported() || g_pendingTags.size() >= kMaxPendingTags) return;
+    const std::string name = ChatSender(chat::StripColors(text));
+    if (name.empty()) return;
+    stats::Request(name);
+    g_pendingTags.push_back({env->NewGlobalRef(line), name, GetTickCount64() + kTagWaitMs});
+}
+
+std::string ChatTag(const stats::BedwarsStats& s) {
+    const std::string dark = "\xC2\xA7" "8";
+    if (s.state == stats::State::Nicked) return dark + "[" + "\xC2\xA7" "c" "NICK" + dark + "] " + "\xC2\xA7" "r";
+    char fkdr[32];
+    snprintf(fkdr, sizeof fkdr, "%.2f", s.Fkdr());
+    return dark + "[" + FkdrColor(s.Fkdr()) + fkdr + dark + "] " + "\xC2\xA7" "r";
+}
+
+void DropTag(JNIEnv* env, PendingTag& p) {
+    env->DeleteGlobalRef(p.line);
+    p.line = nullptr;
+}
+
+void ApplyTags(JNIEnv* env) {
+    if (g_pendingTags.empty()) return;
+    const ULONGLONG now = GetTickCount64();
+    if (now - g_lastTagPass < 250) return;
+    g_lastTagPass = now;
+
+    jobject chatGui = ChatGui(env);
+    if (!chatGui) return;
+    // Re-wrapping chat jumps it back to the bottom, so wait while you're scrolled up.
+    const jint scroll = env->GetIntField(chatGui, g_fld[scrollPos]);
+    if (Failed(env)) return;
+    const bool canApply = scroll == 0;
+
+    std::vector<std::string> names;
+    for (const auto& p : g_pendingTags) names.push_back(p.name);
+    const auto snaps = stats::Snapshot(names);
+
+    int applied = 0;
+    for (size_t i = 0; i < g_pendingTags.size(); ++i) {
+        auto& p = g_pendingTags[i];
+        const auto& s = snaps[i];
+        const bool ready = s.state == stats::State::Ok || s.state == stats::State::Nicked;
+        if (!ready) {
+            if (s.state == stats::State::Error || s.state == stats::State::NoKey || now > p.expires) DropTag(env, p);
+            continue;
+        }
+        if (!canApply) {
+            if (now > p.expires + 60'000) DropTag(env, p);  // scrolled up for over a minute: give up
+            continue;
+        }
+        jobject original = env->GetObjectField(p.line, g_fld[lineString]);
+        if (!Failed(env) && original) {
+            jstring jtag = env->NewStringUTF(ChatTag(s).c_str());
+            jobject tagged = env->NewObject(g_cls[ChatComponentText], g_meth[newChatComponentText], jtag);
+            if (!Failed(env) && tagged) {
+                env->CallObjectMethod(tagged, g_meth[appendSibling], original);  // returns itself
+                if (!Failed(env)) {
+                    env->SetObjectField(p.line, g_fld[lineString], tagged);
+                    if (!Failed(env)) ++applied;
+                }
+                env->DeleteLocalRef(tagged);
+            }
+            env->DeleteLocalRef(jtag);
+        }
+        if (original) env->DeleteLocalRef(original);
+        DropTag(env, p);
+    }
+    std::erase_if(g_pendingTags, [](const PendingTag& p) { return !p.line; });
+
+    if (applied) {
+        env->CallVoidMethod(chatGui, g_meth[refreshChat]);  // re-wrap the lines we changed
+        Failed(env);
+    }
+}
+
+void ClearPendingTags(JNIEnv* env) {
+    for (auto& p : g_pendingTags) DropTag(env, p);
+    g_pendingTags.clear();
+}
+
 void PollChat(JNIEnv* env) {
     jobject chatGui = ChatGui(env);
     if (!chatGui) return;
@@ -170,7 +288,11 @@ void PollChat(JNIEnv* env) {
             jobject comp = env->CallObjectMethod(line, g_meth[getChatComponent]);
             if (!Failed(env) && comp) {
                 auto text = static_cast<jstring>(env->CallObjectMethod(comp, g_meth[getUnformattedText]));
-                if (!Failed(env)) fresh.push_back(JavaString(env, text));
+                if (!Failed(env)) {
+                    fresh.push_back(JavaString(env, text));
+                    // A tagging failure must never stop chat from being read (/who, kills, game end).
+                    crash::Guard("chat tags", [&] { ConsiderForTag(env, line, fresh.back()); });
+                }
                 if (text) env->DeleteLocalRef(text);
                 env->DeleteLocalRef(comp);
             }
@@ -416,7 +538,10 @@ void Tick() {
     }
     if (g_mc) {
         HandleScreenRequest(env);
-        if (g_chatReadable) PollChat(env);
+        if (g_chatReadable) {
+            PollChat(env);
+            ApplyTags(env);
+        }
         PrintQueued(env);
         ReadFramebuffer(env);
         UpdateTab(env);
@@ -435,6 +560,7 @@ void Shutdown() {
     }
     for (jobject r : g_seenAtLast) env->DeleteGlobalRef(r);
     g_seenAtLast.clear();
+    ClearPendingTags(env);
     env->PushLocalFrame(32);
     ClearTab(env);  // put everyone's tab name back
     env->PopLocalFrame(nullptr);

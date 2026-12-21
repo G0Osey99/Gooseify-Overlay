@@ -11,6 +11,9 @@
 #include <thread>
 
 #include "util/log.h"
+#include "util/crash.h"
+
+#include <windows.h>
 #include "util/paths.h"
 
 namespace goose::session {
@@ -130,7 +133,10 @@ void Loop() {
 
 void Start() {
     if (g_running.exchange(true)) return;
-    g_thread = std::thread(Loop);
+    g_thread = std::thread([] {
+        crash::InstallTerminateHandler();
+        while (g_running && !crash::Guard("session thread", Loop)) Sleep(1000);  // restart after a logged error
+    });
 }
 
 void Stop() {

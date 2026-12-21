@@ -32,7 +32,7 @@ Gooseify.exe (launcher)                     javaw.exe (Minecraft)
 2. **M1 — inject + menu.** Inject into the game, ImGui menu on Right Shift, config saves and loads, clean unload.
 3. **M2 — Bed Wars stats overlay.** Read the lobby from `latest.log` (`ONLINE:` from `/who`, "has joined", "has quit"), look up each player, and show a table (stars, FKDR, WLR, finals, wins, winstreak). Nicked players are flagged.
 4. **M3 — JNI game layer.** *(MCP and SRG done; Notch names still to do)* Launcher detection, finding classes through the game-thread class loader, a mapping table per launcher (notch names on vanilla/OptiFine, SRG on Forge, Lunar's own names). First uses: print to chat, read chat directly instead of from the log.
-5. **M4 — In-game integration.** *(tab stats and Session Stats done; chat tags, party detector, encounters next)* Tab-list stats and badges, chat tags, Session Stats HUD (session FKDR/WLR/BBLR vs overall), party detector, encounters history.
+5. **M4 — In-game integration.** *(tab stats, Session Stats and chat tags done; party detector and encounters next)* Tab-list stats and badges, chat tags, Session Stats HUD (session FKDR/WLR/BBLR vs overall), party detector, encounters history.
 6. **M5 — Extras.** Notifications, themes, game timers (generators, traps, potions), clips, then the backend-based features (cosmetics, friends, voice).
 
 ## Feature inventory (from Zeachify's settings groups)

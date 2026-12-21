@@ -8,6 +8,7 @@
 #include "render/hook.h"
 #include "stats/hypixel.h"
 #include "stats/session.h"
+#include "util/crash.h"
 #include "util/log.h"
 
 namespace goose {
@@ -20,6 +21,7 @@ void RequestUnload() { g_unload = true; }
 bool UnloadRequested() { return g_unload; }
 
 void Run(HMODULE self) {
+    crash::InstallTerminateHandler();
     GLOG("---- Gooseify loaded ----");
     LoadConfig();
     stats::SetApiKey(Cfg().hypixelApiKey);
@@ -34,11 +36,13 @@ void Run(HMODULE self) {
         while (!g_unload) Sleep(100);
         // ImGui and the WndProc subclass are torn down on the game thread during the next frame.
         while (!render::ShutdownDone()) Sleep(50);
+        GLOG("unload: removing render hook");
         render::Uninstall();
     } else {
         GLOG("render hook failed; unloading");
     }
 
+    GLOG("unload: stopping threads");
     logwatch::Stop();
     session::Stop();
     stats::Stop();

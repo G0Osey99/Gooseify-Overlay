@@ -74,6 +74,7 @@ add_library(gooseify_core SHARED
   core/dllmain.cpp
   core/core.cpp
   core/util/log.cpp
+  core/util/crash.cpp
   core/util/paths.cpp
   core/config.cpp
   core/net/http.cpp
@@ -89,6 +90,10 @@ set_target_properties(gooseify_core PROPERTIES OUTPUT_NAME gooseify)
 target_include_directories(gooseify_core PRIVATE core "${GOOSE_JDK}/include" "${GOOSE_JDK}/include/win32")
 target_compile_definitions(gooseify_core PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_link_libraries(gooseify_core PRIVATE imgui minhook nlohmann_json::nlohmann_json winhttp)
+# Symbols for Release too, so crash offsets in gooseify.log can be mapped to functions.
+# /OPT:REF and /OPT:ICF are set again because /DEBUG would otherwise turn them off.
+target_compile_options(gooseify_core PRIVATE $<$<CONFIG:Release>:/Zi>)
+target_link_options(gooseify_core PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
 
 # --- Gooseify.exe (finds the game and injects the DLL) ---
 add_executable(gooseify_launcher launcher/main.cpp)

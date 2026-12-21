@@ -10,6 +10,7 @@
 
 #include "game/chat.h"
 #include "util/log.h"
+#include "util/crash.h"
 #include "util/paths.h"
 
 namespace fs = std::filesystem;
@@ -124,7 +125,10 @@ void Loop() {
 
 void Start() {
     if (g_running.exchange(true)) return;
-    g_thread = std::thread(Loop);
+    g_thread = std::thread([] {
+        crash::InstallTerminateHandler();
+        while (g_running && !crash::Guard("log watcher", Loop)) Sleep(1000);  // restart after a logged error
+    });
 }
 
 void Stop() {

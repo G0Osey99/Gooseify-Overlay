@@ -12,6 +12,9 @@
 
 #include "net/http.h"
 #include "util/log.h"
+#include "util/crash.h"
+
+#include <windows.h>
 #include "util/paths.h"
 
 namespace goose::stats {
@@ -146,7 +149,10 @@ double BedwarsStar(long long xp) {
 
 void Start() {
     if (g_running.exchange(true)) return;
-    g_worker = std::thread(WorkerLoop);
+    g_worker = std::thread([] {
+        crash::InstallTerminateHandler();
+        while (g_running && !crash::Guard("stats worker", WorkerLoop)) Sleep(1000);  // restart after a logged error
+    });
 }
 
 void Stop() {

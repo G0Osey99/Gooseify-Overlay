@@ -11,6 +11,7 @@
 #include <string>
 
 #include "config.h"
+#include "util/crash.h"
 #include "core.h"
 #include "game/game.h"
 #include "game/jvm.h"
@@ -127,10 +128,18 @@ void ShutdownImGui() {
 }
 
 BOOL WINAPI HookedSwapBuffers(HDC dc) {
+    static bool handlerSet = false;
+    if (!handlerSet) {
+        crash::InstallTerminateHandler();
+        handlerSet = true;
+    }
     if (UnloadRequested()) {
         if (g_imgui) {
-            game::Shutdown();
+            GLOG("unload: game layer");
+            crash::Guard("unload: game layer", game::Shutdown);
+            GLOG("unload: window hook and ImGui");
             ShutdownImGui();
+            GLOG("unload: JVM");
             jvm::Shutdown();
         }
         g_shutdownDone = true;
@@ -140,13 +149,13 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
     if (!g_imgui) InitImGui(dc);
     if (g_imgui) {
         jvm::ProbeOnGameThread();  // runs once
-        game::Tick();
+        crash::Guard("game tick", game::Tick);
 
         ImGui::GetIO().MouseDrawCursor = g_menuOpen;  // the game may have hidden the OS cursor
         ImGui_ImplOpenGL2_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
-        ui::Draw(g_menuOpen);
+        crash::Guard("ui", [] { ui::Draw(g_menuOpen); });
         ImGui::Render();
         ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());  // saves and restores the GL state it touches
 

@@ -43,7 +43,7 @@ inline constexpr ClassName kClasses[ClsCount] = {
 enum Meth { getMinecraft, displayGuiScreen, getFramebuffer, getChatGUI, printChatMessage, getChatComponent,
             getUpdatedCounter, getUnformattedText, newChatComponentText, newGuiScreen,
             getSession, getUsername, getNetHandler, getPlayerInfoMap, getGameProfile, getPlayerTeam,
-            getDisplayName, setDisplayName, formatPlayerName, profileName, MethCount };
+            getDisplayName, setDisplayName, formatPlayerName, profileName, refreshChat, appendSibling, MethCount };
 
 inline constexpr MemberName kMethods[MethCount] = {
     {"Minecraft.getMinecraft", Minecraft, "getMinecraft", "func_71410_x", "()Lnet/minecraft/client/Minecraft;", true},
@@ -66,15 +66,19 @@ inline constexpr MemberName kMethods[MethCount] = {
     {"NetworkPlayerInfo.setDisplayName", NetworkPlayerInfo, "setDisplayName", "func_178859_a", "(Lnet/minecraft/util/IChatComponent;)V", false},
     {"ScorePlayerTeam.formatPlayerName", ScorePlayerTeam, "formatPlayerName", "func_96667_a", "(Lnet/minecraft/scoreboard/Team;Ljava/lang/String;)Ljava/lang/String;", true},
     {"GameProfile.getName", GameProfile, "getName", "getName", "()Ljava/lang/String;", false},
+    {"GuiNewChat.refreshChat", GuiNewChat, "refreshChat", "func_146245_b", "()V", false},
+    {"IChatComponent.appendSibling", IChatComponent, "appendSibling", "func_150257_a", "(Lnet/minecraft/util/IChatComponent;)Lnet/minecraft/util/IChatComponent;", false},
 };
 
-enum Fld { ingameGUI, currentScreen, chatLines, framebufferObject, FldCount };
+enum Fld { ingameGUI, currentScreen, chatLines, framebufferObject, lineString, scrollPos, FldCount };
 
 inline constexpr MemberName kFields[FldCount] = {
     {"Minecraft.ingameGUI", Minecraft, "ingameGUI", "field_71456_v", "Lnet/minecraft/client/gui/GuiIngame;", false},
     {"Minecraft.currentScreen", Minecraft, "currentScreen", "field_71462_r", "Lnet/minecraft/client/gui/GuiScreen;", false},
     {"GuiNewChat.chatLines", GuiNewChat, "chatLines", "field_146252_h", "Ljava/util/List;", false},
     {"Framebuffer.framebufferObject", Framebuffer, "framebufferObject", "field_147616_f", "I", false},
+    {"ChatLine.lineString", ChatLine, "lineString", "field_74541_b", "Lnet/minecraft/util/IChatComponent;", false},
+    {"GuiNewChat.scrollPos", GuiNewChat, "scrollPos", "field_146250_j", "I", false},
 };
 
 }  // namespace goose::game::map

@@ -9,6 +9,7 @@ struct Config {
     bool overlayVisible = true;
     bool tabStats = true;    // stars and FKDR next to names in the tab list
     bool sessionHud = true;  // Session Stats window
+    bool chatTags = true;    // [FKDR] in front of player chat lines
     std::string logPathOverride;  // empty = auto-detect latest.log
 };
 
