@@ -62,7 +62,10 @@ void DrawOverlay(bool menuOpen) {
         ImGui::End();
         return;
     }
-    if (rows.empty()) ImGui::TextDisabled("No players yet. Type /who in a lobby.");
+    if (rows.empty())
+        ImGui::TextDisabled(chat::CurrentPlace() == chat::Place::Pregame
+                                ? "Players fill in when the game starts (or /who now)."
+                                : "No players yet. They fill in when a Bed Wars game starts.");
 
     const auto parties = chat::Parties();
     if (!parties.empty()) {
@@ -71,7 +74,7 @@ void DrawOverlay(bool menuOpen) {
         ImGui::TextColored({1, 0.85f, 0.3f, 1}, "%s", line.c_str());
     }
 
-    const std::string server = chat::Server();
+    const std::string server = chat::CurrentGameKey();
     if (!rows.empty() &&
         ImGui::BeginTable("bw", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_PadOuterX)) {
         for (const char* h : {"Player", "Seen", "Stars", "FKDR", "WLR", "Finals", "Wins", "WS"}) ImGui::TableSetupColumn(h);
@@ -273,6 +276,7 @@ void DrawMenu() {
             ImGui::TextWrapped("Log:       %s", log.empty() ? "(none found)" : log.c_str());
             const std::string srv = chat::Server();
             ImGui::Text("Server:    %s", srv.empty() ? "(unknown)" : srv.c_str());
+            ImGui::Text("Place:     %s (game key %s)", chat::Name(chat::CurrentPlace()), chat::CurrentGameKey().c_str());
             ImGui::Text("Lobby:     %d players, %d parties", (int)chat::Players().size(), (int)chat::Parties().size());
             ImGui::Text("Chat from: %s", chat::Name(chat::CurrentSource()));
             ImGui::Text("Game FBO:  %d", game::GameFramebuffer());

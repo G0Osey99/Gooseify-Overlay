@@ -65,7 +65,7 @@ void Load() {
 }
 
 void Record(const std::vector<std::string>& names, const std::string& server, const std::string& self) {
-    if (server.rfind("mini", 0) != 0) return;  // lobbies and unknown servers aren't games
+    if (server.empty()) return;  // callers only record players from games
     const long long now = (long long)std::time(nullptr);
     std::lock_guard lock(g_mu);
     int added = 0;

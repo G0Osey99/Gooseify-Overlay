@@ -20,6 +20,14 @@ std::vector<std::string> g_players;
 std::string g_server;
 std::vector<PartyJoin> g_parties;
 std::atomic<Source> g_source{Source::Log};
+std::atomic<Place> g_place{Place::Unknown};
+std::string g_sidebarServer;  // guarded by g_mu
+
+// The key encounters count games by: the server from "Sending you to", else the sidebar's id.
+std::string GameKey() {  // g_mu held
+    if (g_server.rfind("mini", 0) == 0) return g_server;
+    return g_sidebarServer;
+}
 
 // Join lines seen so far in the current tick. Only touched on the thread that feeds chat.
 struct JoinGroup {
@@ -132,7 +140,13 @@ void OnMessage(const std::string& text, int tick) {
         }
         GLOG("/who: %d players (from %s)", (int)names.size(), Name(CurrentSource()));
         for (const auto& n : names) stats::Request(n);
-        encounters::Record(names, Server(), session::Self());
+        std::string key;
+        {
+            std::lock_guard lock(g_mu);
+            const bool inGame = g_place == Place::Game || g_place == Place::Pregame || g_server.rfind("mini", 0) == 0;
+            if (inGame) key = GameKey();
+        }
+        if (!key.empty()) encounters::Record(names, key, session::Self());
     } else if (std::regex_match(msg, m, quit)) {
         std::lock_guard lock(g_mu);
         g_players.erase(std::remove(g_players.begin(), g_players.end(), m[1].str()), g_players.end());
@@ -168,6 +182,48 @@ std::string Server() {
 std::vector<PartyJoin> Parties() {
     std::lock_guard lock(g_mu);
     return g_parties;
+}
+
+void SetPlace(Place p, const std::string& serverId) {
+    const Place old = g_place.exchange(p);
+    std::lock_guard lock(g_mu);
+    if (!serverId.empty()) g_sidebarServer = serverId;
+    if (old == p) return;
+    GLOG("place: %s%s%s", Name(p), serverId.empty() ? "" : " on ", serverId.c_str());
+    // Leaving a Bed Wars game or pregame for a hub: those players are gone. (Other games' sidebars
+    // also read as "hub", so a /who there is kept unless you came from Bed Wars.)
+    if (p == Place::Hub && (old == Place::Game || old == Place::Pregame)) {
+        g_players.clear();
+        g_parties.clear();
+    }
+}
+
+Place CurrentPlace() { return g_place; }
+
+std::string CurrentGameKey() {
+    std::lock_guard lock(g_mu);
+    return GameKey();
+}
+
+const char* Name(Place p) {
+    switch (p) {
+        case Place::Hub: return "hub";
+        case Place::Pregame: return "pregame lobby";
+        case Place::Game: return "game";
+        default: return "unknown";
+    }
+}
+
+void SetPlayersFromTab(const std::vector<std::string>& names) {
+    std::string key;
+    {
+        std::lock_guard lock(g_mu);
+        if (names == g_players) return;
+        g_players = names;
+        key = GameKey();
+    }
+    for (const auto& n : names) stats::Request(n);
+    if (!key.empty()) encounters::Record(names, key, session::Self());
 }
 
 void SetSource(Source s) {

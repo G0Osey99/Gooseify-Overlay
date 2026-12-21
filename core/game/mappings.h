@@ -8,7 +8,8 @@
 namespace goose::game::map {
 
 enum Cls { Minecraft, GuiIngame, GuiNewChat, ChatLine, IChatComponent, ChatComponentText, GuiScreen, Framebuffer,
-           Session, NetHandlerPlayClient, NetworkPlayerInfo, ScorePlayerTeam, GameProfile, ClsCount };
+           Session, NetHandlerPlayClient, NetworkPlayerInfo, ScorePlayerTeam, GameProfile,
+           World, Scoreboard, ScoreObjective, Score, ClsCount };
 
 struct ClassName {
     const char* label;
@@ -38,12 +39,17 @@ inline constexpr ClassName kClasses[ClsCount] = {
     {"NetworkPlayerInfo", "net.minecraft.client.network.NetworkPlayerInfo"},
     {"ScorePlayerTeam", "net.minecraft.scoreboard.ScorePlayerTeam"},
     {"GameProfile", "com.mojang.authlib.GameProfile"},  // authlib is never obfuscated
+    {"World", "net.minecraft.world.World"},
+    {"Scoreboard", "net.minecraft.scoreboard.Scoreboard"},
+    {"ScoreObjective", "net.minecraft.scoreboard.ScoreObjective"},
+    {"Score", "net.minecraft.scoreboard.Score"},
 };
 
 enum Meth { getMinecraft, displayGuiScreen, getFramebuffer, getChatGUI, printChatMessage, getChatComponent,
             getUpdatedCounter, getUnformattedText, newChatComponentText, newGuiScreen,
             getSession, getUsername, getNetHandler, getPlayerInfoMap, getGameProfile, getPlayerTeam,
-            getDisplayName, setDisplayName, formatPlayerName, profileName, refreshChat, appendSibling, MethCount };
+            getDisplayName, setDisplayName, formatPlayerName, profileName, refreshChat, appendSibling,
+            getScoreboard, getObjectiveInDisplaySlot, getSortedScores, getPlayersTeam, scorePlayerName, MethCount };
 
 inline constexpr MemberName kMethods[MethCount] = {
     {"Minecraft.getMinecraft", Minecraft, "getMinecraft", "func_71410_x", "()Lnet/minecraft/client/Minecraft;", true},
@@ -68,9 +74,14 @@ inline constexpr MemberName kMethods[MethCount] = {
     {"GameProfile.getName", GameProfile, "getName", "getName", "()Ljava/lang/String;", false},
     {"GuiNewChat.refreshChat", GuiNewChat, "refreshChat", "func_146245_b", "()V", false},
     {"IChatComponent.appendSibling", IChatComponent, "appendSibling", "func_150257_a", "(Lnet/minecraft/util/IChatComponent;)Lnet/minecraft/util/IChatComponent;", false},
+    {"World.getScoreboard", World, "getScoreboard", "func_96441_U", "()Lnet/minecraft/scoreboard/Scoreboard;", false},
+    {"Scoreboard.getObjectiveInDisplaySlot", Scoreboard, "getObjectiveInDisplaySlot", "func_96539_a", "(I)Lnet/minecraft/scoreboard/ScoreObjective;", false},
+    {"Scoreboard.getSortedScores", Scoreboard, "getSortedScores", "func_96534_i", "(Lnet/minecraft/scoreboard/ScoreObjective;)Ljava/util/Collection;", false},
+    {"Scoreboard.getPlayersTeam", Scoreboard, "getPlayersTeam", "func_96509_i", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/ScorePlayerTeam;", false},
+    {"Score.getPlayerName", Score, "getPlayerName", "func_96653_e", "()Ljava/lang/String;", false},
 };
 
-enum Fld { ingameGUI, currentScreen, chatLines, framebufferObject, lineString, scrollPos, FldCount };
+enum Fld { ingameGUI, currentScreen, chatLines, framebufferObject, lineString, scrollPos, theWorld, FldCount };
 
 inline constexpr MemberName kFields[FldCount] = {
     {"Minecraft.ingameGUI", Minecraft, "ingameGUI", "field_71456_v", "Lnet/minecraft/client/gui/GuiIngame;", false},
@@ -79,6 +90,7 @@ inline constexpr MemberName kFields[FldCount] = {
     {"Framebuffer.framebufferObject", Framebuffer, "framebufferObject", "field_147616_f", "I", false},
     {"ChatLine.lineString", ChatLine, "lineString", "field_74541_b", "Lnet/minecraft/util/IChatComponent;", false},
     {"GuiNewChat.scrollPos", GuiNewChat, "scrollPos", "field_146250_j", "I", false},
+    {"Minecraft.theWorld", Minecraft, "theWorld", "field_71441_e", "Lnet/minecraft/client/multiplayer/WorldClient;", false},
 };
 
 }  // namespace goose::game::map

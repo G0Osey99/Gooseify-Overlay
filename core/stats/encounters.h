@@ -14,7 +14,7 @@ struct Entry {
 };
 
 void Load();  // once at startup
-// One /who on `server`: counts each player once per server. Only game servers ("mini...") count.
+// Players in a game on `server` (a /who or the tab list). Counts each player once per server.
 void Record(const std::vector<std::string>& names, const std::string& server, const std::string& self);
 // Games together before the one on `currentServer`.
 int TimesBefore(const std::string& name, const std::string& currentServer);

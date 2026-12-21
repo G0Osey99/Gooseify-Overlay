@@ -24,6 +24,15 @@ struct PartyJoin {
 };
 std::vector<PartyJoin> Parties();  // this server's, oldest first
 
+// Where you are, read from the sidebar scoreboard. In a game the lobby fills from the tab list,
+// so /who isn't needed. Pregame tab names are scrambled by Hypixel, so those aren't used.
+enum class Place { Unknown, Hub, Pregame, Game };
+void SetPlace(Place p, const std::string& serverId);  // serverId: from the sidebar, e.g. "m181CJ"
+Place CurrentPlace();
+std::string CurrentGameKey();  // what encounters counts this game under ("" outside games)
+const char* Name(Place p);
+void SetPlayersFromTab(const std::vector<std::string>& names);  // game thread, only while in a game
+
 void SetSource(Source s);
 Source CurrentSource();
 const char* Name(Source s);
