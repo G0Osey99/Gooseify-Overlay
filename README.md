@@ -32,7 +32,7 @@ cmake --build build --config Release
 
 The first configure downloads ImGui, MinHook and nlohmann/json. The output goes to `build\Release\`: `Gooseify.exe` and `gooseify.dll`.
 
-Unit tests (chat and sidebar parsing, trap matching, star levels, quest resets, each blacklist service's reply format):
+Unit tests (chat and sidebar parsing, trap matching, star levels, quest resets, each blacklist service's reply format, and the stats cache, tag services, encounters and config against a made-up network):
 
 ```powershell
 ctest --test-dir build -C Release --output-on-failure
@@ -74,6 +74,7 @@ Players' stats are kept in `stats_cache.json` for 30 minutes, so re-injecting do
   - **Xadia:** blacklist tags. **Verified reports only** hides public reports nobody has verified yet; otherwise they're shown dimmed.
   - **Watcher:** blacklist tags. Entries without evidence are dimmed.
   - **Bordic:** no key needed. The tab list's PING column shows the player's average ping on the latest day Bordic recorded (Hypixel sends everyone's ping as 1, so the game's own value is useless there); `-` when Bordic has none. When a player hides their winstreak on Hypixel, Bordic's figure is shown instead (`~` when it's an estimate). With an optional key from Vega's Discord bot, Bordic's Cubelify tags are added to the TAGS column too (which tags depends on the key's settings in Vega). Bordic's nick lookup is deliberately not used.
+  - In the TAGS column, `...` means a service hasn't answered yet and `?` that one couldn't (hover to see which); an empty cell means none of them had a tag.
   - Tags show as coloured letters in the overlay and the tab list; hover with the menu open to see the service, tag and reason. The tab also shows how many lookups worked or failed, and the last error (for example a refused key).
 - **Session Stats:** your own Bed Wars numbers since the session started. It carries on if you re-inject within 2 hours (saved in `session.json`) (games, FKDR / WLR / BBLR against your overall, finals, wins, beds). It refreshes 5 s after you're eliminated, a game ends or you change servers, and every 90 s. Final kills, final deaths, beds broken and beds lost are also counted live from chat during a game, so they show up immediately. When Hypixel saves the game, its numbers take over without counting anything twice. Wins and losses come from the API only. **Reset session** (in the window, while the menu is open) starts over. Dreams and private games still count for now.
 - **Chat tags:** player chat lines (all chat, party, guild, DMs) get a colour-coded `[FKDR]` or `[NICK]` in front. Anyone not yet looked up is fetched first, and the tag appears when their stats arrive (up to 20 s). While you're scrolled up in chat, tags wait so your scroll position isn't reset.

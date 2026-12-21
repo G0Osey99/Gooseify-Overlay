@@ -1,17 +1,21 @@
 #pragma once
-// Just enough of <windows.h> for Gooseify's UI code to build on macOS and Linux, for the preview
-// renderer (tools/preview). Never used for the real DLL.
+// Just enough of <windows.h> for Gooseify's UI and stats code to build on macOS and Linux, for the
+// preview renderer (tools/preview) and tests/state_tests.cpp. Never used for the real DLL.
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <thread>
 
 typedef void* HMODULE;
 typedef unsigned long DWORD;
+typedef unsigned long long ULONGLONG;
+inline void Sleep(DWORD ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 #define INVALID_FILE_ATTRIBUTES ((DWORD)-1)
 #define _TRUNCATE ((size_t)-1)
 
-unsigned long long GetTickCount64();  // tools/preview/stubs.cpp: a fixed "now"
+unsigned long long GetTickCount64();  // defined by whoever uses this: a fixed "now" in tools/preview/stubs.cpp
 inline DWORD GetFileAttributesW(const wchar_t*) { return INVALID_FILE_ATTRIBUTES; }
 inline DWORD GetFileAttributesA(const char*) { return INVALID_FILE_ATTRIBUTES; }
 

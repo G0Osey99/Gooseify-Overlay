@@ -14,6 +14,7 @@
 #include "util/crash.h"
 #include "core.h"
 #include "game/autoplay.h"
+#include "game/chat.h"
 #include "game/game.h"
 #include "game/jvm.h"
 #include "imgui.h"
@@ -34,6 +35,7 @@ SwapBuffersFn g_origSwap = nullptr;
 bool g_subclassed = false;
 constexpr UINT_PTR kSubclassId = 0x600CE;  // ours among the window's subclasses
 HWND g_wnd = nullptr;
+std::atomic<bool> g_windowGone{false};  // the game destroyed g_wnd: LWJGL 2 makes a new window for F11
 bool g_imgui = false;
 std::atomic<bool> g_menuOpen{false};
 std::atomic<bool> g_shutdownDone{false};
@@ -106,6 +108,12 @@ bool IsInputMessage(UINT msg) {
 // A comctl32 subclass rather than swapping GWLP_WNDPROC: if another tool hooks the window after
 // us, comctl32 can still take ours out of the chain, so nothing calls into us once unloaded.
 LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_NCDESTROY) {  // the window's last message: let go of it; the next frame finds the new one
+        RemoveWindowSubclass(hwnd, HookedWndProc, kSubclassId);
+        g_subclassed = false;
+        g_windowGone = true;
+        return DefSubclassProc(hwnd, msg, w, l);
+    }
     // Put the tab key back before the game closes (LWJGL handles the X button and Alt+F4 as SC_CLOSE).
     if (msg == WM_CLOSE || (msg == WM_SYSCOMMAND && (w & 0xFFF0) == SC_CLOSE)) game::WindowClosing();
     // The menu's key binder waits for the next key: it gets it, and nothing else does.
@@ -136,9 +144,30 @@ LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR
     return DefSubclassProc(hwnd, msg, w, l);
 }
 
+// Takes ImGui's input and size from this window.
+void AttachWindow(HWND wnd) {
+    g_wnd = wnd;
+    g_windowGone = false;
+    ImGui_ImplWin32_Init(g_wnd);
+    g_subclassed = SetWindowSubclass(g_wnd, HookedWndProc, kSubclassId, 0) != FALSE;
+    if (!g_subclassed) GLOG("couldn't hook window input (error %lu); the menu key won't work", GetLastError());
+}
+
+// The game replaced its window (switching to or from fullscreen). The GL context, and with it
+// ImGui's font texture, carries over; only the window side starts again.
+void MoveToNewWindow(HDC dc) {
+    const HWND wnd = WindowFromDC(dc);
+    if (!wnd) return;
+    ImGui_ImplWin32_Shutdown();
+    ImGui::GetIO().ClearInputKeys();  // releases sent to the old window never arrived
+    ImGui::GetIO().ClearInputMouse();
+    AttachWindow(wnd);
+    GLOG("the game made a new window; moved to %p", (void*)g_wnd);
+}
+
 void InitImGui(HDC dc) {
-    g_wnd = WindowFromDC(dc);
-    if (!g_wnd) return;
+    const HWND wnd = WindowFromDC(dc);
+    if (!wnd) return;
 
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -147,17 +176,15 @@ void InitImGui(HDC dc) {
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;  // leave the OS cursor to the game
     ImGui::StyleColorsDark();
     RECT client{};
-    GetClientRect(g_wnd, &client);
+    GetClientRect(wnd, &client);
     ui::InitFonts(client.bottom - client.top);
 
-    ImGui_ImplWin32_Init(g_wnd);
     ImGui_ImplOpenGL2_Init();
     // comctl32 owns the subclass chain; keep it loaded for the life of the game so the chain
     // never points into an unloaded module after we go.
     HMODULE cc = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, L"comctl32.dll", &cc);
-    g_subclassed = SetWindowSubclass(g_wnd, HookedWndProc, kSubclassId, 0) != FALSE;
-    if (!g_subclassed) GLOG("couldn't hook window input (error %lu); the menu key won't work", GetLastError());
+    AttachWindow(wnd);
     g_imgui = true;
     GLOG("ImGui ready on window %p", (void*)g_wnd);
 }
@@ -193,9 +220,11 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
     }
 
     if (!g_imgui) InitImGui(dc);
-    if (g_imgui) {
+    else if (g_windowGone || !IsWindow(g_wnd)) MoveToNewWindow(dc);
+    if (g_imgui && !g_windowGone) {
         jvm::ProbeOnGameThread();  // runs once
         crash::Guard("game tick", game::Tick);
+        crash::Guard("lobby stats", chat::KeepStatsFresh);
 
         KeepCursorUsable();
         // A new window or HUD size: new fonts, rasterised for it (NewFrame recreates the texture).

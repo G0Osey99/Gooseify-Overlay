@@ -35,9 +35,10 @@ Gooseify.exe (launcher)                     javaw.exe (Minecraft)
 6. **M5 — Extras.** *(done; to be checked in game)* Game HUD (generators, potions), notifications, trap alerts, quests HUD, AutoGG / AutoGL, auto requeue, Notch mappings.
 7. **M6 — Foundations.** *(done)* Split the UI and game code, design tokens, config versioning, stats disk cache, tests, CI.
 8. **M7 — UI refresh.** Clean modern dark: Figma mocks, our own fonts and icons, sidebar menu, HUD editor, column chooser, themes.
-9. **M8 — SkyWars and Duels.**
-10. **M9 — Lobby tools.** Party finder, player notes, map dodge, `/gs` lookups.
-11. **M10 — Public release.** Launcher app, update check, signing, player docs.
+9. **M7.5 — Reliability**, then a **private beta**.
+10. **M9 — Lobby tools.** Player notes, `/gs` lookups, lobby and team summaries, party finder.
+11. **M8 — SkyWars and Duels.**
+12. **M10 — Public release.** *(parked)* Launcher app, update check, signing, player docs.
 
 Details for M5 onward: [ROADMAP.md](ROADMAP.md). Clips and backend features (cosmetics, friends, voice) are cut: Gooseify runs without a server.
 

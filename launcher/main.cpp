@@ -48,6 +48,18 @@ static BOOL CALLBACK CollectGameWindows(HWND hwnd, LPARAM lp) {
     return TRUE;
 }
 
+// Deletes the copies earlier runs left in %TEMP%. One that's still loaded in a game can't be deleted,
+// so it stays.
+static void DeleteOldCopies(const fs::path& dir) {
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::wstring name = it->path().filename().wstring();
+        if (name.rfind(L"gooseify_", 0) != 0 || it->path().extension() != L".dll") continue;
+        std::error_code ignored;
+        fs::remove(it->path(), ignored);
+    }
+}
+
 static bool Inject(DWORD pid, const std::wstring& dllPath) {
     HANDLE proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
                                   PROCESS_VM_WRITE | PROCESS_VM_READ,
@@ -114,20 +126,21 @@ int wmain() {
         --pick;
     }
 
+    // The DLL holds this name while it's loaded (see core.cpp).
+    const std::wstring instance = L"Local\\Gooseify." + std::to_wstring(games[pick].pid);
+    if (HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, instance.c_str())) {
+        CloseHandle(m);
+        std::wcerr << L"Gooseify is already loaded in this game. Unload it first (Right Shift > About >\n"
+                      L"Unload Gooseify), then run this again.\n";
+        return 1;
+    }
+
+    DeleteOldCopies(fs::temp_directory_path());
     fs::path temp = fs::temp_directory_path() / (L"gooseify_" + std::to_wstring(GetTickCount64()) + L".dll");
     std::error_code ec;
     fs::copy_file(dll, temp, fs::copy_options::overwrite_existing, ec);
     if (ec) {
         std::wcerr << L"Couldn't copy the DLL to " << temp.wstring() << L"\n";
-        return 1;
-    }
-
-    // The DLL holds this name while it's loaded (see core.cpp).
-    const std::wstring instance = L"Local\\Gooseify." + std::to_wstring(games[pick].pid);
-    if (HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, instance.c_str())) {
-        CloseHandle(m);
-        std::wcerr << L"Gooseify is already loaded in this game. Unload it first (Right Shift > Overlay >\n"
-                      L"Unload Gooseify), then run this again.\n";
         return 1;
     }
 

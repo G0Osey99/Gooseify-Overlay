@@ -28,12 +28,15 @@ ULONGLONG g_lastTabUpdate = 0;
 
 }  // namespace
 
+// The colour changes at the steps set on the menu's Overlay page, as in Gooseify's own tables.
 const char* FkdrColor(double v) {
-    return v < 1 ? "\xC2\xA7" "7" : v < 3 ? "\xC2\xA7" "f" : v < 5 ? "\xC2\xA7" "e" : v < 10 ? "\xC2\xA7" "6" : "\xC2\xA7" "c";
+    const auto& s = Cfg().fkdrSteps;
+    return v < s[0] ? "\xC2\xA7" "7" : v < s[1] ? "\xC2\xA7" "f" : v < s[2] ? "\xC2\xA7" "e" : v < s[3] ? "\xC2\xA7" "6" : "\xC2\xA7" "c";
 }
 
-const char* StarColor(double s) {
-    return s < 100 ? "\xC2\xA7" "7" : s < 300 ? "\xC2\xA7" "f" : s < 500 ? "\xC2\xA7" "6" : s < 1000 ? "\xC2\xA7" "b" : "\xC2\xA7" "d";
+const char* StarColor(double stars) {
+    const auto& s = Cfg().starSteps;
+    return stars < s[0] ? "\xC2\xA7" "7" : stars < s[1] ? "\xC2\xA7" "f" : stars < s[2] ? "\xC2\xA7" "6" : stars < s[3] ? "\xC2\xA7" "b" : "\xC2\xA7" "d";
 }
 
 namespace {

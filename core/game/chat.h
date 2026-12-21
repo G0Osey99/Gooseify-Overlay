@@ -32,6 +32,9 @@ Place CurrentPlace();
 std::string CurrentGameKey();  // what encounters counts this game under ("" outside games)
 const char* Name(Place p);
 void SetPlayersFromTab(const std::vector<std::string>& names);  // game thread, only while in a game
+// Once a second, every frame's call: asks for the lobby's stats again, so failed, old or cleared ones
+// are looked up. Costs nothing for players whose stats are fine.
+void KeepStatsFresh();
 
 // A title shown on screen (the big centred text), colour codes included. Game thread.
 void OnTitle(const std::string& title, const std::string& subtitle);

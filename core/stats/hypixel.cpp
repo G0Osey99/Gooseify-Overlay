@@ -13,7 +13,9 @@
 #include <nlohmann/json.hpp>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
+#include "core.h"
 #include "net/http.h"
 #include "stats/providers.h"
 #include "util/log.h"
@@ -30,6 +32,16 @@ std::mutex g_mu;
 std::condition_variable g_cv;
 std::deque<std::string> g_queue;
 std::unordered_map<std::string, BedwarsStats> g_cache;  // key: lowercase name
+// All keyed by lowercase name and guarded by g_mu.
+std::unordered_set<std::string> g_inFlight;  // in the queue or being looked up
+struct RetryState {
+    int tries = 0;
+    ULONGLONG at = 0;  // GetTickCount64 of the next try; kNever: not until the key changes
+};
+std::unordered_map<std::string, RetryState> g_retry;     // players whose last lookup failed
+std::unordered_map<std::string, ULONGLONG> g_tagsAsked;  // when the tag services were last asked
+constexpr ULONGLONG kNever = ~0ULL;
+constexpr ULONGLONG kTagsAgainMs = 60'000;
 std::atomic<bool> g_running{false};
 std::thread g_worker;
 std::string g_apiKey;  // guarded by g_mu
@@ -37,7 +49,7 @@ bool g_dirty = false;  // the cache changed since it was last saved (guarded by 
 std::string Lower(std::string s);  // below
 ULONGLONG g_lastDiskSave = 0;
 
-// Stats are kept on disk for a while, so re-injecting doesn't look the whole lobby up again.
+// How long stats are good for: in memory, and on disk so re-injecting doesn't look the whole lobby up again.
 constexpr long long kDiskCacheSec = 30 * 60;
 constexpr ULONGLONG kDiskSaveEveryMs = 30'000;
 std::filesystem::path CacheFile() { return paths::DataDir() / L"stats_cache.json"; }
@@ -55,7 +67,8 @@ int HeaderInt(const http::Response& r, const char* name) {
     return v.empty() ? -1 : std::atoi(v.c_str());
 }
 
-void WaitForRateLimit() {
+// False if Gooseify is unloading, so the request shouldn't be made.
+bool WaitForRateLimit() {
     ULONGLONG wait = 0;
     {
         std::lock_guard lock(g_rateMu);
@@ -64,8 +77,10 @@ void WaitForRateLimit() {
     }
     if (wait) {
         GLOG("hypixel: rate limit reached, waiting %llus", wait / 1000);
-        std::this_thread::sleep_for(std::chrono::milliseconds(wait));
+        const ULONGLONG until = GetTickCount64() + wait;
+        while (GetTickCount64() < until && !UnloadRequested()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
+    return !UnloadRequested();
 }
 
 void NoteRateLimit(const http::Response& r) {
@@ -178,12 +193,31 @@ std::string Lower(std::string s) {
     return s;
 }
 
+constexpr const char* kBadKey = "invalid API key";
+
 void Store(BedwarsStats s) {
     std::lock_guard lock(g_mu);
-    auto it = g_cache.find(Lower(s.name));
+    const std::string key = Lower(s.name);
+    auto it = g_cache.find(key);
+    if (s.state == State::Error || s.state == State::NoKey) {
+        RetryState& r = g_retry[key];
+        // 5 s, 15 s, 45 s... up to 5 minutes. A missing or refused key stays so until it changes.
+        ULONGLONG wait = 5000;
+        for (int i = 0; i < r.tries && wait < 300'000; ++i) wait *= 3;
+        ++r.tries;
+        r.at = s.state == State::NoKey || s.error == kBadKey ? kNever : GetTickCount64() + (std::min)(wait, (ULONGLONG)300'000);
+    } else {
+        g_retry.erase(key);
+    }
+    // A refresh that didn't work out: stats that are a bit old beat none.
+    if ((s.state == State::Error || s.state == State::NoKey) && it != g_cache.end() &&
+        (it->second.state == State::Ok || it->second.state == State::Nicked))
+        return;
     if (it != g_cache.end() && it->second.uuid == s.uuid && !s.uuid.empty()) {
         // A fresh Hypixel lookup of the same player keeps what the other providers found.
         s.tags = it->second.tags;
+        s.tagsPending = it->second.tagsPending;
+        s.tagsFailed = it->second.tagsFailed;
         s.monthlyFinals = it->second.monthlyFinals;
         s.monthlyFinalDeaths = it->second.monthlyFinalDeaths;
         s.pingAvg = it->second.pingAvg;
@@ -196,8 +230,22 @@ void Store(BedwarsStats s) {
             s.winstreakApprox = it->second.winstreakApprox;
         }
     }
-    g_cache[Lower(s.name)] = std::move(s);
+    g_cache[key] = std::move(s);
     g_dirty = true;
+}
+
+// Queues a lookup unless one is already on its way. g_mu held.
+void EnqueueLocked(const std::string& name) {
+    if (g_inFlight.insert(Lower(name)).second) g_queue.push_back(name);
+}
+
+// Whether a cached player should be looked up again. g_mu held.
+bool DueLocked(const std::string& key, const BedwarsStats& s) {
+    const bool have = s.state == State::Ok || s.state == State::Nicked;
+    if (!have && s.state != State::Error) return false;  // on its way, or waiting for a key
+    if (have && (long long)std::time(nullptr) - s.fetchedAt <= kDiskCacheSec) return false;
+    const auto r = g_retry.find(key);
+    return r == g_retry.end() || (r->second.at != kNever && GetTickCount64() >= r->second.at);
 }
 
 BedwarsStats Lookup(const std::string& name, const std::string& apiKey, std::string* questsJson = nullptr) {
@@ -228,12 +276,16 @@ BedwarsStats Lookup(const std::string& name, const std::string& apiKey, std::str
     }
     s.uuid = uuid;
 
-    WaitForRateLimit();
+    if (!WaitForRateLimit()) {
+        s.state = State::Error;
+        s.error = "unloading";
+        return s;
+    }
     auto hyp = http::Get("https://api.hypixel.net/v2/player?uuid=" + uuid, {{L"API-Key", paths::Widen(apiKey)}});
     NoteRateLimit(hyp);
     if (hyp.status != 200) {
         s.state = State::Error;
-        s.error = hyp.status == 403 ? "invalid API key" : hyp.status == 429 ? "rate limited" : "hypixel " + std::to_string(hyp.status);
+        s.error = hyp.status == 403 ? kBadKey : hyp.status == 429 ? "rate limited" : "hypixel " + std::to_string(hyp.status);
         return s;
     }
     auto j = nlohmann::json::parse(hyp.body, nullptr, false);
@@ -266,7 +318,7 @@ BedwarsStats Lookup(const std::string& name, const std::string& apiKey, std::str
 }
 
 void WorkerLoop() {
-    while (g_running) {
+    while (g_running && !UnloadRequested()) {
         std::string name, apiKey;
         {
             std::unique_lock lock(g_mu);
@@ -281,12 +333,25 @@ void WorkerLoop() {
             g_queue.pop_front();
             apiKey = g_apiKey;
         }
-        BedwarsStats s = Lookup(name, apiKey);
+        BedwarsStats s;
+        if (!crash::Guard("player lookup", [&] { s = Lookup(name, apiKey); })) {
+            s = {};
+            s.name = name;
+            s.state = State::Error;
+            s.error = "unexpected reply";
+        }
         if (s.error == "rate limited") {  // the next lookup waits for the window to reset
             std::this_thread::sleep_for(std::chrono::seconds(1));
             std::lock_guard lock(g_mu);
             g_queue.push_back(name);  // try again later
             continue;
+        }
+        if (s.state == State::Error || s.state == State::NoKey) {
+            std::lock_guard lock(g_mu);
+            if (g_apiKey != apiKey) {  // the key changed meanwhile: that answer was the old one's
+                g_queue.push_back(name);
+                continue;
+            }
         }
         GLOG("stats %s: %s%s%s", name.c_str(),
              s.state == State::Ok ? "ok" : s.state == State::Nicked ? "nick" : s.state == State::NoKey ? "no key" : "error",
@@ -294,6 +359,11 @@ void WorkerLoop() {
         const bool resolved = s.state == State::Ok && !s.uuid.empty();
         const std::string uuid = s.uuid;
         Store(std::move(s));
+        {
+            std::lock_guard lock(g_mu);
+            g_inFlight.erase(Lower(name));
+            if (resolved) g_tagsAsked[Lower(name)] = GetTickCount64();
+        }
         if (resolved) providers::Enqueue(name, uuid);  // tags, monthly stats, winstreak estimate
         std::this_thread::sleep_for(std::chrono::milliseconds(120));  // stay well under Hypixel's rate limit
     }
@@ -311,7 +381,7 @@ BedwarsStats LookupNow(const std::string& name, std::string* questsJson) {
 
 void Start() {
     if (g_running.exchange(true)) return;
-    LoadDiskCache();
+    crash::Guard("stats cache", LoadDiskCache);
     g_worker = std::thread([] {
         crash::InstallTerminateHandler();
         while (g_running && !crash::Guard("stats worker", WorkerLoop)) Sleep(1000);  // restart after a logged error
@@ -330,16 +400,33 @@ void Stop() {
 }
 
 void Request(const std::string& name) {
+    std::string uuid;
+    unsigned services = 0;  // tag services to ask
     {
         std::lock_guard lock(g_mu);
-        auto key = Lower(name);
-        if (g_cache.count(key)) return;
-        BedwarsStats pending;
-        pending.name = name;
-        g_cache[key] = pending;
-        g_queue.push_back(name);
+        const auto key = Lower(name);
+        const auto it = g_cache.find(key);
+        if (it == g_cache.end()) {
+            BedwarsStats pending;
+            pending.name = name;
+            g_cache[key] = pending;
+            EnqueueLocked(name);
+        } else if (DueLocked(key, it->second)) {
+            EnqueueLocked(name);
+        } else if (it->second.state == State::Ok && !it->second.uuid.empty()) {
+            // From the disk cache, the tag services haven't been asked yet; or one couldn't answer.
+            const BedwarsStats& s = it->second;
+            const auto asked = g_tagsAsked.find(key);
+            if (asked == g_tagsAsked.end()) services = ~0u;
+            else if (s.tagsFailed && !s.tagsPending && GetTickCount64() - asked->second >= kTagsAgainMs) services = s.tagsFailed;
+            if (services) {
+                g_tagsAsked[key] = GetTickCount64();
+                uuid = s.uuid;
+            }
+        }
     }
     g_cv.notify_one();
+    if (services) providers::Enqueue(name, uuid, services);
 }
 
 std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
@@ -380,6 +467,7 @@ void Retry(const std::string& name) {
     {
         std::lock_guard lock(g_mu);
         g_cache.erase(Lower(name));
+        g_retry.erase(Lower(name));
     }
     Request(name);
 }
@@ -388,6 +476,9 @@ void ClearCache() {
     std::lock_guard lock(g_mu);
     g_cache.clear();
     g_queue.clear();
+    g_inFlight.clear();
+    g_retry.clear();
+    g_tagsAsked.clear();
     g_dirty = false;
     std::error_code ec;
     std::filesystem::remove(CacheFile(), ec);
@@ -397,10 +488,11 @@ void SetApiKey(const std::string& key) {
     {
         std::lock_guard lock(g_mu);
         g_apiKey = key;
+        g_retry.clear();
         for (auto& [k, s] : g_cache) {
             if (s.state == State::NoKey || s.state == State::Error) {
                 s.state = State::Pending;
-                g_queue.push_back(s.name);
+                EnqueueLocked(s.name);
             }
         }
     }

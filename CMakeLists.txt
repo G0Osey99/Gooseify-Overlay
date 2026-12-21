@@ -36,7 +36,7 @@ target_link_libraries(imgui PUBLIC opengl32 dwmapi)
 # --- MinHook (SOURCE_SUBDIR trick: fetch only, build our own static target) ---
 FetchContent_Declare(minhook
   GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
-  GIT_TAG master
+  GIT_TAG v1.3.4
   GIT_SHALLOW TRUE
   SOURCE_SUBDIR _no_cmake)
 FetchContent_MakeAvailable(minhook)
@@ -155,4 +155,18 @@ if(GOOSE_TESTS)
   target_include_directories(gooseify_tests PRIVATE core)
   target_link_libraries(gooseify_tests PRIVATE nlohmann_json::nlohmann_json)
   add_test(NAME unit COMMAND gooseify_tests)
+
+  # The stats cache, tag services, encounters and config, against a made-up network.
+  add_executable(gooseify_state_tests
+    tests/state_tests.cpp
+    core/config.cpp
+    core/stats/hypixel.cpp
+    core/stats/providers.cpp
+    core/stats/encounters.cpp
+    core/stats/calc.cpp
+    core/stats/tag_parse.cpp)
+  target_include_directories(gooseify_state_tests PRIVATE core)
+  target_compile_definitions(gooseify_state_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+  target_link_libraries(gooseify_state_tests PRIVATE nlohmann_json::nlohmann_json)
+  add_test(NAME state COMMAND gooseify_state_tests)
 endif()

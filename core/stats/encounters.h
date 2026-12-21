@@ -13,7 +13,8 @@ struct Entry {
     std::string lastServer;
 };
 
-void Load();  // once at startup
+void Start();  // loads the history and starts the thread that saves it
+void Stop();   // saves what's left
 // Players in a game on `server` (a /who or the tab list). Counts each player once per server.
 void Record(const std::vector<std::string>& names, const std::string& server, const std::string& self);
 // Games together before the one on `currentServer`.
