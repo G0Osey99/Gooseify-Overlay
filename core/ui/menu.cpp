@@ -108,6 +108,9 @@ void DrawOverlayPage() {
     changed |= c::Switch("Lobby summary", "The lobby's averages, and how many players are tagged or nicked. You aren't counted", &Cfg().lobbySummary);
     changed |= c::Switch("Compact rows", "Tighter rows here and in the tab list", &Cfg().compactRows);
     changed |= c::Switch("Stats in chat", "A coloured [FKDR] before each player's chat line, and your own note on them. KDR in SkyWars, WLR in Duels", &Cfg().chatTags);
+    ImGui::BeginDisabled(!Cfg().chatTags);
+    changed |= c::Switch("Hub chat too", "Looks up everyone who talks in a hub. That uses up your Hypixel requests, so your next lobby can load slower. Off: only players already looked up", &Cfg().chatTagsInHubs);
+    ImGui::EndDisabled();
 
     c::Note("Type /gs and a name in chat for anyone's stats. Only you see them");
 

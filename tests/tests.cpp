@@ -450,7 +450,19 @@ void QuestResetTests() {
 }
 
 void UrchinTests() {
-    const auto tags = stats::parse::UrchinTags(json::parse(R"j({"tags":[{"tag_type":"blatant_cheater","reason":"fly"},{"tag_type":""}]})j"));
+    auto reply = stats::parse::UrchinTags(json::parse(R"j({"displaynames":{},"players":{"AB-CD":[{"tag_type":"blatant_cheater","reason":"fly"},{"tag_type":""}],
+        "ef":[{"tag_type":"confirmed_cheater"},{"tag_type":"closet_cheater"},{"tag_type":"replays_needed"}]}})j"));
+    CHECK(reply.has_value());
+    if (!reply) return;
+    const auto tags = (*reply)["abcd"];
+    const auto more = (*reply)["ef"];
+    CHECK_EQ(more.size(), (size_t)3);
+    if (more.size() == 3) {
+        CHECK(more[0].shortText != more[1].shortText);  // confirmed and closet can be told apart
+        CHECK(!more[0].info && more[2].info);           // asking for replays isn't a warning
+    }
+    CHECK(!stats::parse::UrchinTags(json::parse(R"j({"error":"x"})j")));  // not "no tags"
+    CHECK(!stats::parse::UrchinTags(json::parse("<html>", nullptr, false)));
     CHECK_EQ(tags.size(), (size_t)1);
     if (tags.size() == 1) {
         CHECK_EQ(tags[0].shortText, std::string("BC"));
@@ -468,8 +480,13 @@ void UrchinTests() {
 }
 
 void XadiaTests() {
-    const auto tags = stats::parse::XadiaTags(json::parse(
-        R"j({"tags":[{"type":"legit_sniper","color":"#00FF00","verified":false},{"type":"closet_cheater","label":"Closet"}]})j"));
+    auto reply = stats::parse::XadiaTags(json::parse(
+        R"j({"results":[{"query":"AB-CD","found":true,"uuid":"abcd","tags":[{"type":"legit_sniper","color":"#00FF00","verified":false},{"type":"closet_cheater","label":"Closet"}]},{"query":"ef","found":false}]})j"));
+    CHECK(reply.has_value());
+    if (!reply) return;
+    CHECK(!stats::parse::XadiaTags(json::parse("{}")));
+    CHECK((*reply)["ef"].empty());
+    const auto tags = (*reply)["abcd"];
     CHECK_EQ(tags.size(), (size_t)2);
     if (tags.size() == 2) {
         CHECK_EQ(tags[0].shortText, std::string("LS"));
@@ -483,25 +500,43 @@ void XadiaTests() {
 
 void WatcherTests() {
     const auto reply = json::parse(R"j({"blacklisted":true,"entry":{"uuid":"0123-4567-89ab","type":["blatant"],"status":["evidenced"],"detail":"killaura"}})j");
-    const auto tags = stats::parse::WatcherTags(reply, "0123456789AB");
+    const auto tags = stats::parse::WatcherTags(reply, "0123456789AB").value();
     CHECK_EQ(tags.size(), (size_t)1);
     if (tags.size() == 1) {
         CHECK_EQ(tags[0].shortText, std::string("BC"));
         CHECK(tags[0].verified);
         CHECK_EQ(tags[0].reason, std::string("killaura"));
     }
-    CHECK(stats::parse::WatcherTags(reply, "ffffffffffff").empty());  // someone else with that name
-    CHECK(stats::parse::WatcherTags(json::parse(R"j({"blacklisted":false})j"), "0123456789ab").empty());
+    CHECK(stats::parse::WatcherTags(reply, "ffffffffffff")->empty());  // someone else
+    CHECK(stats::parse::WatcherTags(json::parse(R"j({"blacklisted":false})j"), "0123456789ab")->empty());
+    CHECK(!stats::parse::WatcherTags(json::parse(R"j({"error":true})j"), "0123456789ab"));
+    // Every type they're listed for, and the other word Watcher uses for a checked report.
+    const auto both = stats::parse::WatcherTags(
+        json::parse(R"j({"blacklisted":true,"entry":{"uuid":"0123456789ab","type":["blatant","sniper"],"status":["confirmed"]}})j"), "0123456789ab");
+    CHECK(both && both->size() == 2 && (*both)[0].verified && (*both)[1].shortText == "S");
+    const auto reported = stats::parse::WatcherTags(
+        json::parse(R"j({"blacklisted":true,"entry":{"uuid":"0123456789ab","type":["blatant"],"status":["reported"]}})j"), "0123456789ab");
+    CHECK(reported && reported->size() == 1 && !(*reported)[0].verified);
+    // The documented example: no type or status, the cheats and "[BC]".
+    const auto documented = stats::parse::WatcherTags(
+        json::parse(R"j({"blacklisted":true,"entry":{"ign":"PlayerA","uuid":"0123456789ab","cheats":["reach","killaura"],"tag_display":"[BC]"}})j"), "0123456789ab");
+    CHECK(documented && documented->size() == 1);
+    if (documented && documented->size() == 1) {
+        CHECK_EQ((*documented)[0].shortText, std::string("BC"));
+        CHECK_EQ((*documented)[0].reason, std::string("reach, killaura"));
+        CHECK((*documented)[0].verified);
+    }
 }
 
 void BordicTests() {
-    const auto tags = stats::parse::BordicTags(json::parse(R"j([
+    const auto tags = stats::parse::BordicTags(json::parse(R"j({"tags":[
         {"text":"59ms","tooltip":"Average ping"},
         {"text":"EN","tooltip":"Alternative language: ENGLISH"},
         {"text":"SL","tooltip":"Safelisted by System (8mo1w ago)","color":16711680},
         {"text":"19d","tooltip":"Playtime gap (ended 1mo8h ago)"},
         {"icon":"mdi-alpha-s-circle","tooltip":"Sniper","color":16733525}
-    ])j"));
+    ]})j")).value();
+    CHECK(!stats::parse::BordicTags(json::parse("{}")));
     CHECK_EQ(tags.size(), (size_t)3);
     if (tags.size() == 3) {
         CHECK_EQ(tags[0].shortText, std::string("SL"));

@@ -160,6 +160,7 @@ void LoadConfig() {
         g_cfg.tabScale = std::clamp(Value(j, "tabScale", g_cfg.tabScale), 0.6f, 2.0f);
         g_cfg.sessionHud = Value(j, "sessionHud", g_cfg.sessionHud);
         g_cfg.chatTags = Value(j, "chatTags", g_cfg.chatTags);
+        g_cfg.chatTagsInHubs = Value(j, "chatTagsInHubs", g_cfg.chatTagsInHubs);
         g_cfg.hudScale = std::clamp(Value(j, "hudScale", g_cfg.hudScale), 0.5f, 1.6f);
         g_cfg.gameHud = Value(j, "gameHud", g_cfg.gameHud);
         g_cfg.questsHud = Value(j, "questsHud", g_cfg.questsHud);
@@ -285,6 +286,7 @@ static nlohmann::json ToJson() {
         {"tabScale", g_cfg.tabScale},
         {"sessionHud", g_cfg.sessionHud},
         {"chatTags", g_cfg.chatTags},
+        {"chatTagsInHubs", g_cfg.chatTagsInHubs},
         {"hudScale", g_cfg.hudScale},
         {"gameHud", g_cfg.gameHud},
         {"questsHud", g_cfg.questsHud},

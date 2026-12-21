@@ -59,6 +59,10 @@ std::map<std::string, int> g_asked;    // host/player -> requests
 std::map<std::string, int> g_failing;  // host/player -> status to answer with
 std::string g_goodKey = "good";
 bool g_noRequestsLeft = false;
+int g_requestsLeft = -1;  // of 300, if not -1
+bool g_garbled = false;   // the tag service answers with nonsense
+int g_batches = 0;
+#define CHECK_URL(u) if ((u).find("api.urchin.gg/v3/players") == std::string::npos) std::printf("unexpected POST to %s\n", (u).c_str())
 std::vector<std::string> g_order;              // every request, in order
 std::map<std::string, std::string> g_owners;   // account UUID -> the name Hypixel has for it
 std::map<std::string, std::string> g_mojang;   // name -> UUID, for names whose UUID isn't "id-<name>"
@@ -169,10 +173,32 @@ Response Get(const std::string& url, const Headers& headers) {
     } else if (host == "hypixel") {
         if (headers.empty() || paths::Narrow(headers[0].second) != g_goodKey) r.status = 403;
         else r.body = json{{"player", {{"displayname", g_owners.count(who) ? g_owners[who] : who}, {"stats", {{"Bedwars", {{"final_kills_bedwars", 10}}}, {"SkyWars", {{"wins", 4}}}, {"Duels", {{"wins", 8}}}}}}}}.dump();
+        if (g_requestsLeft >= 0) r.headers = {{"RateLimit-Limit", "300"}, {"RateLimit-Remaining", std::to_string(g_requestsLeft)}, {"RateLimit-Reset", "2"}};
         if (g_noRequestsLeft) r.headers = {{"RateLimit-Remaining", "0"}, {"RateLimit-Reset", "100"}};
     } else {
         r.body = R"({"tags":[{"tag_type":"sniper"}]})";
     }
+    return r;
+}
+// Urchin's batch lookup, the only one asked by POST here. Counted for each player in it.
+Response Post(const std::string& url, const std::string& body, const Headers& headers) {
+    (void)headers;
+    CHECK_URL(url);
+    std::lock_guard lock(g_netMu);
+    Response r;
+    r.status = 200;
+    json players = json::object();
+    const auto uuids = json::parse(body)["uuids"];
+    ++g_batches;
+    for (const std::string uuid : uuids) {
+        const std::string who = uuid.substr(uuid.find_last_of('-') + 1), what = "urchin/" + who;
+        ++g_asked[what];
+        g_order.push_back(what);
+        players[uuid] = json::array({{{"tag_type", "sniper"}}});
+        if (const auto f = g_failing.find(what); f != g_failing.end() && (f->second != 400 || uuids.size() > 1)) r.status = f->second;
+    }
+    r.body = g_garbled ? "<html>" : json{{"players", players}}.dump();
+    if (r.status == 429) r.headers = {{"Retry-After", "1"}};
     return r;
 }
 }  // namespace goose::http
@@ -587,6 +613,73 @@ void LobbyTests() {
     CHECK(Until("Gone", Ok));  // and can be asked for again
 }
 
+bool Tagged(const stats::PlayerStats& s) { return s.tags.size() == 1 && !s.tagsPending && !s.tagsFailed; }
+
+void SetNet(const std::function<void()>& f) {
+    std::lock_guard lock(g_netMu);
+    f();
+}
+
+void TagQueueTests() {
+    // Many people from chat are waiting for their tags when your lobby comes: the lobby is asked about first,
+    // several at once.
+    Fail("urchin/Limited", 429);
+    CHECK(Until("Limited", [](auto& s) { return s.tagsFailed != 0; }));  // told to wait a second
+    for (const char* n : {"C1", "C2", "C3"}) CHECK(Until(n, Ok));
+    std::vector<stats::LobbyPlayer> lobby;
+    for (const char* n : {"L1", "L2", "L3", "L4"}) lobby.push_back({n, ""});
+    int before;
+    SetNet([&] { before = g_batches; });
+    Fail("urchin/Limited", 0);
+    stats::SetLobby(lobby);
+    for (const auto& p : lobby) CHECK(Until(p.name, Tagged));
+    CHECK(Until("Limited", Tagged));
+    SetNet([&] {
+        auto at = [](const char* what) { return std::find(g_order.begin(), g_order.end(), what); };
+        CHECK(at("urchin/L1") != g_order.end());
+        CHECK(g_batches - before <= 5);
+    });
+
+    // One player the service won't take in a batch doesn't cost the others their tags.
+    Fail("urchin/Refused", 400);
+    stats::Request("Refused");
+    stats::Request("Beside");
+    CHECK(Until("Beside", Tagged, 6000));
+    CHECK(Until("Refused", Tagged, 6000));
+
+    // A reply that makes no sense isn't "no tags".
+    SetNet([] { g_garbled = true; });
+    CHECK(Until("Garbled", [](auto& s) { return s.tagsFailed && !s.tagsPending; }));
+    SetNet([] { g_garbled = false; });
+
+    // A refused key: nothing is asked until keys are saved, the same one included.
+    Fail("urchin/Locked", 403);
+    CHECK(Until("Locked", [](auto& s) { return s.tagsFailed && !s.tagsPending; }));
+    Fail("urchin/Locked", 0);
+    CHECK(!stats::providers::Statuses()[0].active);
+    CHECK(!Until("Locked", Tagged, 500));
+    const int asked = Asked("urchin/L1");
+    stats::providers::ApplyConfig();
+    CHECK(Until("Locked", Tagged));
+    CHECK(Until("Garbled", Tagged));
+    CHECK(Asked("urchin/L1") == asked);  // no longer around: not asked for nothing
+    stats::providers::ApplyConfig();     // nothing changed: nobody is asked again
+    const int locked = Asked("urchin/Locked");
+    Until("Locked", [](auto&) { return false; }, 500);
+    CHECK(Asked("urchin/Locked") == locked);
+
+    // With few requests left, only the lobby is looked up, until there are more.
+    SetNet([] { g_requestsLeft = 50; });
+    CHECK(Until("Spender", Ok));
+    stats::Request("Hubber");
+    stats::Request("Mine", stats::Priority::Lobby);
+    Sleep(900);
+    CHECK(Ok(Of("Mine")) && Asked("hypixel/Hubber") == 0);
+    SetNet([] { g_requestsLeft = 290; });
+    CHECK(Until("Hubber", Ok, 5000));
+    SetNet([] { g_requestsLeft = -1; });
+}
+
 void EncounterTests() {
     constexpr auto Bed = stats::GameMode::Bedwars;
     std::ofstream(Folder() / "encounters.json") << R"([{"name": "Old", "games": 3, "first": 1, "last": 2, "server": "mini0"}])";  // before M8
@@ -734,6 +827,7 @@ void StatsTests() {
 
     LobbyTests();
     LookupTests();
+    TagQueueTests();
 
     // A refused key stops all lookups until there's a new one. Stats already loaded stay.
     auto noKey = [](const stats::PlayerStats& s) { return s.state == State::NoKey; };
@@ -758,8 +852,10 @@ void StatsTests() {
         g_noRequestsLeft = true;
     }
     CHECK(Until("Last", Ok));
-    stats::Request("Waiting");
+    stats::Request("Waiting", stats::Priority::Lobby);
+    stats::Request("Talker");
     Sleep(500);
+    CHECK(Asked("mojang/Talker") == 0);  // someone in chat doesn't get as far as asking
     CHECK(Asked("mojang/Waiting") == 1);
     CHECK(Asked("hypixel/Waiting") == 0);
     const auto start = GetTickCount64();

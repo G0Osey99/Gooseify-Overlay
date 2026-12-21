@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <mutex>
 
 #include "util/paths.h"
 #include "version.h"
@@ -17,11 +18,36 @@ struct Handle {
     ~Handle() { if (h) WinHttpCloseHandle(h); }
 };
 
+std::mutex g_mu;
+std::vector<HINTERNET> g_active;  // requests in progress (guarded by g_mu, like the rest)
+bool g_cancelled = false;
+HINTERNET g_session = nullptr;
+
+// A request Cancel can close from another thread, which makes the call it's waiting in fail.
+struct Request {
+    HINTERNET h = nullptr;
+    explicit Request(HINTERNET request) : h(request) {
+        std::lock_guard lock(g_mu);
+        if (h && g_cancelled) {
+            WinHttpCloseHandle(h);
+            h = nullptr;
+        }
+        if (h) g_active.push_back(h);
+    }
+    ~Request() {
+        std::lock_guard lock(g_mu);
+        if (std::erase(g_active, h)) WinHttpCloseHandle(h);  // else Cancel has closed it
+    }
+};
+
 HINTERNET Session() {
-    static HINTERNET session = WinHttpOpen(paths::Widen("Gooseify/" GOOSE_VERSION " (Hypixel Bed Wars overlay)").c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    std::lock_guard lock(g_mu);
+    if (!g_session && !g_cancelled) g_session = WinHttpOpen(paths::Widen("Gooseify/" GOOSE_VERSION " (Hypixel Bed Wars overlay)").c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    return session;
+    return g_session;
 }
+
+Response Send(const wchar_t* method, const std::string& url, const std::string& body, const Headers& headers);
 }  // namespace
 
 std::string Response::Header(const std::string& name) const {
@@ -35,7 +61,29 @@ std::string Response::Header(const std::string& name) const {
     return {};
 }
 
-Response Get(const std::string& url, const Headers& headers) {
+Response Get(const std::string& url, const Headers& headers) { return Send(L"GET", url, "", headers); }
+
+Response Post(const std::string& url, const std::string& json, const Headers& headers) {
+    Headers all = headers;
+    all.emplace_back(L"Content-Type", L"application/json");
+    return Send(L"POST", url, json, all);
+}
+
+void Cancel() {
+    std::lock_guard lock(g_mu);
+    g_cancelled = true;
+    for (HINTERNET h : g_active) WinHttpCloseHandle(h);
+    g_active.clear();
+}
+
+void Close() {
+    std::lock_guard lock(g_mu);
+    if (g_session) WinHttpCloseHandle(g_session);
+    g_session = nullptr;
+}
+
+namespace {
+Response Send(const wchar_t* method, const std::string& url, const std::string& body, const Headers& headers) {
     Response res;
     std::wstring wurl = paths::Widen(url);
 
@@ -56,7 +104,7 @@ Response Get(const std::string& url, const Headers& headers) {
     std::wstring target = std::wstring(path) + extra;
 
     Handle conn{WinHttpConnect(Session(), host, parts.nPort, 0)};
-    Handle req{conn.h ? WinHttpOpenRequest(conn.h, L"GET", target.c_str(), nullptr, WINHTTP_NO_REFERER,
+    Request req{conn.h ? WinHttpOpenRequest(conn.h, method, target.c_str(), nullptr, WINHTTP_NO_REFERER,
                                            WINHTTP_DEFAULT_ACCEPT_TYPES,
                                            parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
                          : nullptr};
@@ -74,7 +122,8 @@ Response Get(const std::string& url, const Headers& headers) {
     for (const auto& [k, v] : headers) headerBlock += k + L": " + v + L"\r\n";
 
     if (!WinHttpSendRequest(req.h, headerBlock.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headerBlock.c_str(),
-                            headerBlock.empty() ? 0 : (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+                            headerBlock.empty() ? 0 : (DWORD)-1L,
+                            body.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)body.data(), (DWORD)body.size(), (DWORD)body.size(), 0) ||
         !WinHttpReceiveResponse(req.h, nullptr)) {
         res.error = "request failed (" + std::to_string(GetLastError()) + ")";
         return res;
@@ -110,13 +159,22 @@ Response Get(const std::string& url, const Headers& headers) {
 
     for (;;) {
         DWORD avail = 0;
-        if (!WinHttpQueryDataAvailable(req.h, &avail) || avail == 0) break;
+        // The connection dropped: half a reply isn't one.
+        auto cut = [&] {
+            Response failed;
+            failed.error = "connection lost (" + std::to_string(GetLastError()) + ")";
+            return failed;
+        };
+        if (!WinHttpQueryDataAvailable(req.h, &avail)) return cut();
+        if (avail == 0) break;
         std::string chunk(avail, '\0');
         DWORD read = 0;
-        if (!WinHttpReadData(req.h, chunk.data(), avail, &read) || read == 0) break;
+        if (!WinHttpReadData(req.h, chunk.data(), avail, &read)) return cut();
+        if (read == 0) break;
         res.body.append(chunk.data(), read);
     }
     return res;
 }
+}  // namespace
 
 }  // namespace goose::http

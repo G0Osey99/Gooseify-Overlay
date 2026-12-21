@@ -182,14 +182,6 @@ void Resolve(JNIEnv* env) {
         if (!Failed(env) && mc) g_mc = env->NewGlobalRef(mc);
     }
 
-    if (g_mc && Has(getSession) && Has(getUsername)) {
-        jobject session = env->CallObjectMethod(g_mc, g_meth[getSession]);
-        if (!Failed(env) && session) {
-            auto name = static_cast<jstring>(env->CallObjectMethod(session, g_meth[getUsername]));
-            if (!Failed(env) && name) session::SetSelf(JavaString(env, name));
-        }
-    }
-
     g_chatReadable = g_mc && Has(ingameGUI) && Has(getChatGUI) && Has(chatLines) && Has(getChatComponent) &&
                      Has(getUpdatedCounter) && Has(getUnformattedText);
     if (g_chatReadable) chat::SetSource(chat::Source::Game);
@@ -215,6 +207,18 @@ void PrintQueued(JNIEnv* env) {
         }
         env->DeleteLocalRef(js);
     }
+}
+
+// Who is playing. Read again now and then: some clients can switch accounts without a restart.
+void ReadSelf(JNIEnv* env) {
+    static ULONGLONG last = 0;
+    const ULONGLONG now = GetTickCount64();
+    if ((last && now - last < 5000) || !Has(getSession) || !Has(getUsername)) return;
+    last = now;
+    jobject session = env->CallObjectMethod(g_mc, g_meth[getSession]);
+    if (Failed(env) || !session) return;
+    auto name = static_cast<jstring>(env->CallObjectMethod(session, g_meth[getUsername]));
+    if (!Failed(env) && name) session::SetSelf(JavaString(env, name));
 }
 
 // Lines Gooseify sends as you (AutoGG, /play, /locraw), one a second at most.
@@ -325,6 +329,7 @@ void Tick() {
     }
     if (g_mc) {
         HandleScreenRequest(env);
+        ReadSelf(env);
         if (Has(currentScreen)) {
             jobject screen = env->GetObjectField(g_mc, g_fld[currentScreen]);
             g_screenOpen = !Failed(env) && screen;

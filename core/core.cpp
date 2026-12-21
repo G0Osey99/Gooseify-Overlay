@@ -7,6 +7,7 @@
 #include "config.h"
 #include "game/jvm.h"
 #include "game/log_watcher.h"
+#include "net/http.h"
 #include "render/hook.h"
 #include "stats/hypixel.h"
 #include "stats/providers.h"
@@ -69,12 +70,14 @@ void Run(HMODULE self) {
 
     GLOG("unload: stopping threads");
     // Each on its own: one that fails to save mustn't stop the rest, or end the game.
+    http::Cancel();
     crash::Guard("unload: log", logwatch::Stop);
     crash::Guard("unload: session", session::Stop);
     crash::Guard("unload: tag services", stats::providers::Stop);
     crash::Guard("unload: stats", stats::Stop);
     crash::Guard("unload: encounters", encounters::Stop);
     crash::Guard("unload: notes", notes::Flush);
+    http::Close();
     CloseHandle(instance);  // a fresh copy may load now
     if (!render::SafeToFree()) {
         // Something still points at our window hook; freeing our code would crash the game.

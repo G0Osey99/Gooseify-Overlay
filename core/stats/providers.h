@@ -19,11 +19,13 @@ void Start();
 void Stop();
 
 // Called after Hypixel resolves a player. services: which to ask, a bit each (see Names).
-void Enqueue(const std::string& name, const std::string& uuid, unsigned services = ~0u);
+// lobby: they're in your lobby, so they go first, and aren't asked about any more once you've left it.
+void Enqueue(const std::string& name, const std::string& uuid, unsigned services = ~0u, bool lobby = false);
 // The services whose bits are set (PlayerStats::tagsPending, tagsFailed), e.g. "Urchin, Xadia".
 std::string Names(unsigned services);
 
-// Copies keys and options from the config (render thread). Looks every known player up again.
+// Copies keys and options from the config (render thread). Services whose key or options
+// changed, or that refused their key, are asked again.
 void ApplyConfig();
 
 std::vector<Status> Statuses();
