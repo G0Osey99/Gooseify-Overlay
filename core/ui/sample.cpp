@@ -135,7 +135,7 @@ game::TabList Tab() {
 std::vector<notify::Item> Notifications(unsigned long long now) {
     return {
         {notify::Kind::Tagged, "Mossbank is tagged", "Watcher: Blatant cheater", 0xFF5555, now - 1200, 1},
-        {notify::Kind::Party, "Party of 2 joined", "tidewater and Larkspur_", 0x55FFFF, now - 600, 2},
+        {notify::Kind::Party, "Party of 3 joined", "Lobby now 9/16", 0xFFFF55, now - 600, 2},
     };
 }
 

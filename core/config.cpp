@@ -1,6 +1,7 @@
 #include "config.h"
 
 #include <algorithm>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -11,6 +12,7 @@
 
 #include "util/log.h"
 #include "util/paths.h"
+#include "util/secret.h"
 
 namespace goose {
 
@@ -18,7 +20,7 @@ namespace {
 Config g_cfg;
 
 // Bump when a setting is renamed, moved or changes meaning, and add a step to Migrate.
-constexpr int kConfigVersion = 1;
+constexpr int kConfigVersion = 2;
 
 bool g_damaged = false;  // something in config.json couldn't be read, this load
 
@@ -38,6 +40,29 @@ std::string Value(const nlohmann::json& j, const char* key, const char* fallback
     return Value(j, key, std::string(fallback));
 }
 
+// API keys are saved as this and the encrypted key. Without it, it's a plain one from before.
+constexpr const char* kSecretPrefix = "dpapi:";
+bool g_plainKeys = false;  // a key in config.json wasn't encrypted, this load
+
+std::string ReadKey(const nlohmann::json& j, const char* key) {
+    const std::string saved = Value(j, key, "");
+    if (saved.rfind(kSecretPrefix, 0) != 0) {
+        g_plainKeys |= !saved.empty();
+        return saved;
+    }
+    if (auto plain = secret::Unprotect(saved.substr(std::strlen(kSecretPrefix)))) return *plain;
+    GLOG("config.json: \"%s\" was saved on another PC or Windows account; enter it again", key);
+    g_damaged = true;
+    return {};
+}
+
+std::string SavedKey(const std::string& plain) {
+    if (plain.empty()) return {};
+    if (auto s = secret::Protect(plain)) return kSecretPrefix + *s;
+    GLOG("couldn't encrypt an API key; saving it as it is");
+    return plain;
+}
+
 // Brings a config written by an older Gooseify up to kConfigVersion, one step at a time.
 void Migrate(nlohmann::json& j) {
     const int from = Value(j, "version", 0);
@@ -50,18 +75,23 @@ void Migrate(nlohmann::json& j) {
         if (!j.contains("tabMode") && j.contains("tabStats")) j["tabMode"] = Value(j, "tabStats", true) ? 2 : 0;
         j.erase("tabStats");
     }
+    if (from < 2) {
+        // Requeue on elimination was on by default; only keep it for someone who uses requeue.
+        if (!Value(j, "autoRequeue", false)) j.erase("requeueOnElimination");
+    }
     if (from != kConfigVersion) GLOG("config.json migrated from version %d to %d", from, kConfigVersion);
     j["version"] = kConfigVersion;
 }
 std::filesystem::path ConfigPath() { return paths::DataDir() / L"config.json"; }
 
 // Keeps the file as it was, keys and all, before a save writes over it.
-void KeepDamagedCopy() {
+bool KeepDamagedCopy() {
     const auto copy = paths::DataDir() / ("config.damaged-" + std::to_string((long long)std::time(nullptr)) + ".json");
     std::error_code ec;
     std::filesystem::copy_file(ConfigPath(), copy, std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) GLOG("couldn't keep a copy of the damaged config.json: %s", ec.message().c_str());
     else GLOG("kept the damaged config.json as %s", copy.filename().string().c_str());
+    return !ec;
 }
 }  // namespace
 
@@ -70,14 +100,18 @@ Config& Cfg() { return g_cfg; }
 void LoadConfig() {
     std::ifstream in(ConfigPath());
     if (!in) return;
-    g_damaged = false;
+    g_damaged = g_plainKeys = false;
     try {
         auto j = nlohmann::json::parse(in);
         if (!j.is_object()) throw std::runtime_error("not an object");
         Migrate(j);
-        g_cfg.hypixelApiKey = Value(j, "hypixelApiKey", "");
+        g_cfg.hypixelApiKey = ReadKey(j, "hypixelApiKey");
         g_cfg.menuKey = Value(j, "menuKey", g_cfg.menuKey);
         g_cfg.overlayVisible = Value(j, "overlayVisible", g_cfg.overlayVisible);
+        g_cfg.overlayKey = std::clamp(Value(j, "overlayKey", g_cfg.overlayKey), 0, 0xFE);
+        g_cfg.overlayHold = Value(j, "overlayHold", g_cfg.overlayHold);
+        g_cfg.overlayAutoHide = Value(j, "overlayAutoHide", g_cfg.overlayAutoHide);
+        g_cfg.overlayHideAfter = std::clamp(Value(j, "overlayHideAfter", g_cfg.overlayHideAfter), 5.0f, 120.0f);
         g_cfg.tabMode = std::clamp(Value(j, "tabMode", g_cfg.tabMode), 0, 2);
         g_cfg.tabScale = std::clamp(Value(j, "tabScale", g_cfg.tabScale), 0.6f, 2.0f);
         g_cfg.sessionHud = Value(j, "sessionHud", g_cfg.sessionHud);
@@ -103,10 +137,10 @@ void LoadConfig() {
             for (size_t i = 0; i < k->size() && i < std::size(g_cfg.notifyKinds); ++i)
                 if ((*k)[i].is_boolean()) g_cfg.notifyKinds[i] = (*k)[i].get<bool>();
         g_cfg.logPathOverride = Value(j, "logPathOverride", "");
-        g_cfg.urchinKey = Value(j, "urchinKey", "");
-        g_cfg.xadiaKey = Value(j, "xadiaKey", "");
-        g_cfg.watcherKey = Value(j, "watcherKey", "");
-        g_cfg.bordicKey = Value(j, "bordicKey", "");
+        g_cfg.urchinKey = ReadKey(j, "urchinKey");
+        g_cfg.xadiaKey = ReadKey(j, "xadiaKey");
+        g_cfg.watcherKey = ReadKey(j, "watcherKey");
+        g_cfg.bordicKey = ReadKey(j, "bordicKey");
         g_cfg.urchinMonthly = Value(j, "urchinMonthly", g_cfg.urchinMonthly);
         g_cfg.xadiaVerifiedOnly = Value(j, "xadiaVerifiedOnly", g_cfg.xadiaVerifiedOnly);
         g_cfg.bordicWinstreak = Value(j, "bordicWinstreak", g_cfg.bordicWinstreak);
@@ -175,15 +209,20 @@ void LoadConfig() {
         g_damaged = true;
     }
     in.close();
-    if (g_damaged) KeepDamagedCopy();  // the next save replaces the file
+    // Saved at once, so there's one copy rather than one per start, and plain keys get encrypted.
+    if (g_damaged ? KeepDamagedCopy() : g_plainKeys) SaveConfig();
 }
 
 void SaveConfig() {
     nlohmann::json j = {
         {"version", kConfigVersion},
-        {"hypixelApiKey", g_cfg.hypixelApiKey},
+        {"hypixelApiKey", SavedKey(g_cfg.hypixelApiKey)},
         {"menuKey", g_cfg.menuKey},
         {"overlayVisible", g_cfg.overlayVisible},
+        {"overlayKey", g_cfg.overlayKey},
+        {"overlayHold", g_cfg.overlayHold},
+        {"overlayAutoHide", g_cfg.overlayAutoHide},
+        {"overlayHideAfter", g_cfg.overlayHideAfter},
         {"tabMode", g_cfg.tabMode},
         {"tabScale", g_cfg.tabScale},
         {"sessionHud", g_cfg.sessionHud},
@@ -206,10 +245,10 @@ void SaveConfig() {
         {"notifyY", g_cfg.notifyY},
         {"notifyKinds", std::vector<bool>(std::begin(g_cfg.notifyKinds), std::end(g_cfg.notifyKinds))},
         {"logPathOverride", g_cfg.logPathOverride},
-        {"urchinKey", g_cfg.urchinKey},
-        {"xadiaKey", g_cfg.xadiaKey},
-        {"watcherKey", g_cfg.watcherKey},
-        {"bordicKey", g_cfg.bordicKey},
+        {"urchinKey", SavedKey(g_cfg.urchinKey)},
+        {"xadiaKey", SavedKey(g_cfg.xadiaKey)},
+        {"watcherKey", SavedKey(g_cfg.watcherKey)},
+        {"bordicKey", SavedKey(g_cfg.bordicKey)},
         {"urchinMonthly", g_cfg.urchinMonthly},
         {"xadiaVerifiedOnly", g_cfg.xadiaVerifiedOnly},
         {"bordicWinstreak", g_cfg.bordicWinstreak},

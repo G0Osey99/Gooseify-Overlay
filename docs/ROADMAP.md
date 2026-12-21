@@ -102,29 +102,29 @@ Goal: Gooseify should look like a designed product, not a styled ImGui demo, on 
 - Launcher: cleans up its old DLL copies and says where Unload is. MinHook is pinned to a release.
 
 ### Core mechanics
-- **UUIDs from the tab list** instead of asking Mojang for each name: faster, and one less service to fail. Check in game whether a nick's UUID gives it away as a nick, including nicks that match a real account's name.
-- **Lookup priority**: the current game first, then `/who`, then chat senders; players from a lobby you've left are dropped from the queue.
-- **Bed Wars only when it's Bed Wars**: read the sidebar's title. Any pregame with *Players* and *Map* counts today. M8 needs this too.
-- **Party detector**: two joins in the same tick can be a coincidence, so say *possible party* for pairs.
-- **Session counts**: fall back to Hypixel's numbers once a game is saved, so a miscounted final or a private game doesn't stay in the session.
-- **Auto requeue**: default to the end of the game. Requeueing when you're eliminated can pull your party out of a game they're still playing.
-- **Expired or refused Hypixel key**: pause lookups and show one clear message, instead of an error on every row.
-- **Compressed replies** from Hypixel (gzip), since a player's data is large.
-- **Settings are saved when a slider is let go**, not on every frame of the drag.
+- *(done)* **UUIDs from the tab list** instead of asking Mojang for each name: faster, and one less service to fail. A UUID that isn't an account's, or belongs to another name, shows as a nick. Still to check in game: what UUIDs Hypixel gives nicks (the log has a line for each nick and for each lobby).
+- *(done)* **Lookup priority**: your lobby first (from the tab list or `/who`), then chat senders; players from a lobby you've left are dropped from the queue.
+- *(done)* **Bed Wars only when it's Bed Wars**: read the sidebar's title. M8 needs this too.
+- *(done)* **Party detector**: two joins in the same tick can be a coincidence, so say *possible party* for pairs.
+- *(done)* **Session counts**: fall back to Hypixel's numbers once a game is saved, so a miscounted final or a private game doesn't stay in the session.
+- *(done)* **Auto requeue**: default to the end of the game. Requeueing when you're eliminated can pull your party out of a game they're still playing.
+- *(done)* **Expired or refused Hypixel key**: pause lookups and show one clear message, instead of an error on every row.
+- *(done)* **Compressed replies** from Hypixel (gzip), since a player's data is large.
+- *(done)* **Settings are saved when a slider is let go**, not on every frame of the drag.
 
 ### Privacy
-- **Bordic** is on without asking, so players' UUIDs go to it by default. Make it opt-in, or say so at first run.
-- **API keys** encrypted with Windows' DPAPI instead of plain text.
+- *(done)* **Bordic** is opt-in for new installs, and its switch says what it sends. Configs from before keep their setting.
+- *(done)* **API keys** encrypted with Windows' DPAPI instead of plain text.
 
 ### UI
-- **Overlay key** (hold or toggle), and an option to hide the overlay a few seconds into a game.
-- **Nicks near the top** when sorting by FKDR, stars or tags; they're last today.
-- **Team summary**: average FKDR per team, with your own team marked.
-- **Numbers right-aligned** in the player tables.
-- The sample party notification names the players, which the real one can't do.
+- *(done)* **Overlay key** (hold or toggle), and an option to hide the overlay a few seconds into a game.
+- *(done)* **Nicks near the top** when sorting by FKDR, stars or tags.
+- *(done)* **Team summary**: average FKDR per team, with your own team marked.
+- *(done)* **Numbers right-aligned** in the player tables.
+- *(done)* The sample party notification no longer names players, which the real one can't do.
 
 ### Tests
-- *(partly done: lookups, tag checks, encounters and config)* Tests for the logic with state, not only the parsers. Session counting and auto requeue are still to do.
+- *(done)* Tests for the logic with state, not only the parsers: lookups, tag checks, encounters, config, session counts and auto requeue.
 
 **Done when** the bugs are fixed and checked in game, and a lobby fills in correctly through a dropped connection, a re-inject and a fullscreen switch.
 
@@ -134,7 +134,7 @@ A handful of players, before anything new is built.
 
 - M7's checks: Lunar, Forge and vanilla (and OptiFine), at 1080p and 1440p, at 100% and 150% Windows scaling.
 - F11 in the menu, in a lobby and in a game; unload and re-inject; a whole evening in one session.
-- Wording to check against Hypixel: traps, end of game, party joins, and whether chat names are scrambled in pregame lobbies (chat tags would mark everyone there as a nick).
+- Wording to check against Hypixel: traps, end of game, party joins, the sidebar titles (each is logged once), and what UUIDs nicks have in the tab list. Chat names are scrambled in pregame lobbies, so chat tags leave public chat there alone.
 
 **Done when** a week goes by without a crash or a wrong stat being reported.
 

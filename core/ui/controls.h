@@ -33,13 +33,15 @@ void BlockEnd();
 
 bool Switch(const char* label, const char* desc, bool* v);
 bool Segmented(const char* label, const char* desc, int* v, std::initializer_list<const char*> options);
+// Moves *v as it's dragged; returns true once it's let go, which is when to save.
 bool Slider(const char* label, const char* desc, float* v, float min, float max, const char* format);
 // A text field. With a button label, edits only count when it's pressed (for keys, paths).
 bool Input(const char* label, const char* desc, char* buf, size_t size, const char* hint = nullptr,
            bool secret = false, const char* button = nullptr);
 bool Button(const char* label, const char* desc, const char* button, bool danger = false);
-// A key: click, then press the new key (Esc cancels). The window procedure feeds keys in.
-bool KeyBind(const char* label, const char* desc, int* vk);
+// A key: click, then press the new key (Esc cancels). The window procedure feeds keys in. optional:
+// Backspace leaves it with no key (0).
+bool KeyBind(const char* label, const char* desc, int* vk, bool optional = false);
 // Colour swatches plus a custom picker. rgb is 0xRRGGBB; 0 means the theme's own (the first swatch).
 bool Swatches(const char* label, const char* desc, unsigned* rgb, std::initializer_list<unsigned> colors,
               unsigned themeDefault);

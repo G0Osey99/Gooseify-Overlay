@@ -11,7 +11,10 @@
 #include "game/parse.h"
 #include "stats/hypixel.h"
 #include "stats/quests.h"
+#include "stats/session_counts.h"
 #include "stats/tag_parse.h"
+#include "ui/overlay_gate.h"
+#include "ui/rows.h"
 
 namespace {
 int g_checks = 0, g_failures = 0;
@@ -67,6 +70,124 @@ void SidebarTests() {
     CHECK(chat::ClassifySidebar({"12/21/26 m181CJ", "R Red: 12", "B Blue: 9", "Kills: 0"}, id) == chat::Place::Game);
     CHECK(chat::ClassifySidebar({"Rank: VIP", "Level: 120", "Lobby: 3"}, id) == chat::Place::Hub);
     CHECK_EQ(id, std::string());
+}
+
+void SidebarTitleTests() {
+    std::string id;
+    const std::vector<std::string> pregame = {"12/21/26 m181CJ", "Map: Lighthouse", "Players: 3/8"}, game = {"R Red: 12", "B Blue: 9"};
+    CHECK(chat::ClassifySidebar(pregame, id, "BED WARS") == chat::Place::Pregame);
+    CHECK(chat::ClassifySidebar(game, id, "BED WARS") == chat::Place::Game);
+    CHECK(chat::ClassifySidebar(pregame, id, "SKYWARS") == chat::Place::Hub);
+    CHECK_EQ(id, std::string("m181CJ"));
+    CHECK(chat::ClassifySidebar(game, id, "DUELS") == chat::Place::Hub);
+    CHECK(chat::PrivateChat("Party > [VIP] Some_Guy: hi"));
+    CHECK(!chat::PrivateChat("[MVP+] Notch: From here"));
+}
+
+// Played through as the session sees it. Times are in seconds.
+void SessionCountTests() {
+    using session::Counts;
+    session::LiveCounts c;
+    c.Fetched({100, 50, 10, 5}, 0);
+    c.Count(&Counts::finals);  // not in a game
+    CHECK_EQ(c.Now().finals, 100);
+
+    c.GameStarted(10);
+    c.Count(&Counts::finals);
+    c.Count(&Counts::finals);
+    CHECK_EQ(c.Now().finals, 102);
+    c.Fetched({100, 50, 10, 5}, 60);  // Hypixel hasn't saved it yet
+    CHECK_EQ(c.Now().finals, 102);
+    c.LeftServer(100);
+    c.Fetched({100, 50, 10, 5}, 105);
+    CHECK_EQ(c.Now().finals, 102);
+    c.Fetched({102, 50, 10, 5}, 110);  // saved: not added twice
+    CHECK_EQ(c.Now().finals, 102);
+
+    // One too many counted: Hypixel's number wins once it surely has the game.
+    c.GameStarted(200);
+    c.Count(&Counts::finals);
+    c.Count(&Counts::finals);
+    c.LeftServer(300);
+    c.Fetched({103, 50, 10, 5}, 305);
+    CHECK_EQ(c.Now().finals, 104);
+    c.Fetched({103, 50, 10, 5}, 390);
+    CHECK_EQ(c.Now().finals, 103);
+
+    // The same with the next game already on: its own finals stay.
+    c.GameStarted(400);
+    c.Count(&Counts::finals);
+    c.LeftServer(500);
+    c.GameStarted(520);
+    c.Count(&Counts::finals);
+    c.Count(&Counts::beds);
+    c.Fetched({103, 50, 10, 5}, 600);  // a private game: never saved
+    CHECK_EQ(c.Now().finals, 104);
+    CHECK_EQ(c.Now().beds, 11);
+}
+
+void OverlayGateTests() {
+    ui::OverlayGate g;
+    ui::OverlayRules toggle{true, false, false, 0};
+    CHECK(g.Update(toggle, false, true, 0));
+    CHECK(!g.Update(toggle, true, true, 10));   // pressed: hidden
+    CHECK(!g.Update(toggle, true, true, 20));   // still down
+    CHECK(!g.Update(toggle, false, true, 30));
+    CHECK(!g.Update(toggle, false, false, 40));
+    CHECK(!g.Update(toggle, false, true, 50));  // hidden stays hidden in the next game
+    CHECK(g.Update(toggle, true, true, 60));
+
+    ui::OverlayGate h;
+    const ui::OverlayRules autoHide{true, false, true, 1000};
+    CHECK(h.Update(autoHide, false, false, 0));
+    CHECK(h.Update(autoHide, false, true, 5000));
+    CHECK(!h.Update(autoHide, false, true, 6000));
+    CHECK(h.Update(autoHide, true, true, 7000));  // brought back
+    CHECK(h.Update(autoHide, false, true, 9000));
+    CHECK(h.Update(autoHide, false, false, 10000));
+    CHECK(h.Update(autoHide, false, true, 11000));
+    CHECK(!h.Update(autoHide, false, true, 12000));  // a new game hides it again
+
+    ui::OverlayGate k;
+    const ui::OverlayRules hold{true, true, false, 0};
+    CHECK(!k.Update(hold, false, true, 0));
+    CHECK(k.Update(hold, true, true, 10));
+    CHECK(!k.Update(hold, false, true, 20));
+}
+
+void RowTests() {
+    using namespace ui::columns;
+    auto player = [](stats::State state, int finals, double stars, bool tag = false) {
+        stats::BedwarsStats s;
+        s.state = state;
+        s.finals = finals;
+        s.finalDeaths = 1;
+        s.stars = stars;
+        if (tag) s.tags.push_back({});
+        return s;
+    };
+    using enum stats::State;
+    const auto weak = player(Ok, 1, 900, true), strong = player(Ok, 9, 100), nick = player(Nicked, 0, 0), waiting = player(Pending, 0, 0);
+    auto order = [&](int mode) {
+        std::vector<Row> rows = {{&waiting}, {&weak}, {&nick}, {&strong}};
+        Sort(rows, mode);
+        std::string out;
+        for (const auto& r : rows) out += r.s == &weak ? 'w' : r.s == &strong ? 's' : r.s == &nick ? 'n' : '-';
+        return out;
+    };
+    CHECK_EQ(order(1), std::string("nsw-"));
+    CHECK_EQ(order(2), std::string("nws-"));
+    CHECK_EQ(order(3), std::string("wns-"));
+
+    const std::vector<Row> duos = {{&weak, nullptr, 'c', 'R', true}, {&strong, nullptr, 'c', 'R'}, {&strong, nullptr, '9', 'B'}, {&nick, nullptr, '9', 'B'}};
+    const auto teams = Teams(duos);
+    CHECK_EQ(teams.size(), (size_t)2);
+    CHECK_EQ(teams[0].letter, 'B');
+    CHECK_EQ(teams[0].fkdr, 9.0);  // the nick isn't in the average
+    CHECK_EQ(teams[0].known, 1);
+    CHECK_EQ(teams[1].fkdr, 5.0);
+    CHECK(teams[1].self && !teams[0].self);
+    CHECK(Teams({{&weak, nullptr, 'c', 'R'}, {&strong, nullptr, '9', 'B'}}).empty());  // solos
 }
 
 void TrapTests() {
@@ -186,6 +307,10 @@ int main() {
     StripColorsTests();
     ChatSenderTests();
     SidebarTests();
+    SidebarTitleTests();
+    SessionCountTests();
+    OverlayGateTests();
+    RowTests();
     TrapTests();
     TeamColorTests();
     StarTests();

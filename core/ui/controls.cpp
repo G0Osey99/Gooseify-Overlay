@@ -316,7 +316,8 @@ bool Slider(const char* label, const char* desc, float* v, float min, float max,
     RowStart(label, desc, w);
     ImGui::PushID(label);
     ImGui::SetNextItemWidth(w);
-    const bool changed = ImGui::SliderFloat("##v", v, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("##v", v, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+    const bool changed = ImGui::IsItemDeactivatedAfterEdit();
     ImGui::PopID();
     RowEnd();
     return changed;
@@ -358,6 +359,7 @@ std::string KeyName(int vk) {
     if (vk >= 0x70 && vk <= 0x87) return "F" + std::to_string(vk - 0x6F);
     if (vk >= 0x60 && vk <= 0x69) return "Numpad " + std::to_string(vk - 0x60);
     switch (vk) {
+        case 0: return "None";
         case 0xA0: return "Left Shift";
         case 0xA1: return "Right Shift";
         case 0xA2: return "Left Ctrl";
@@ -416,7 +418,7 @@ void KeyCaptured(int vk) {
     g_captured = vk == 0x1B ? 0 : vk;  // Esc cancels
 }
 
-bool KeyBind(const char* label, const char* desc, int* vk) {
+bool KeyBind(const char* label, const char* desc, int* vk, bool optional) {
     if (!Visible(label, desc)) return false;
     const float w = Px(160);
     const bool refused = !g_bindError.empty() && g_capture == nullptr;
@@ -426,7 +428,14 @@ bool KeyBind(const char* label, const char* desc, int* vk) {
     const bool waiting = g_capture == vk;
     if (waiting && g_captured >= 0) {
         g_bindError.clear();
-        if (g_captured > 0 && IsGameKey(g_captured)) {
+        const bool taken = g_captured > 0 && ((vk != &Cfg().menuKey && g_captured == Cfg().menuKey) ||
+                                              (vk != &Cfg().overlayKey && g_captured == Cfg().overlayKey));
+        if (optional && g_captured == 0x08) {  // Backspace
+            changed = *vk != 0;
+            *vk = 0;
+        } else if (taken) {
+            g_bindError = KeyName(g_captured) + " is already one of Gooseify's keys. Pick another";
+        } else if (g_captured > 0 && IsGameKey(g_captured)) {
             g_bindError = KeyName(g_captured) + " is one of the game's keys. Pick another";
         } else if (g_captured > 0 && g_captured != *vk) {
             *vk = g_captured;
@@ -491,10 +500,16 @@ bool Swatches(const char* label, const char* desc, unsigned* rgb, std::initializ
     for (unsigned c : colors)
         if (!near(c, themeDefault) && i < 7) swatch(c, i++);
     // Any other colour: a picker.
+    static bool picking = false;  // changed, not saved yet
     ImVec4 col{((current >> 16) & 0xFF) / 255.f, ((current >> 8) & 0xFF) / 255.f, (current & 0xFF) / 255.f, 1};
     ImGui::SetCursorScreenPos({ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + (ImGui::GetFrameHeight() - d) * 0.5f});
     if (ImGui::ColorEdit3("##custom", &col.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoTooltip)) {
         *rgb = (unsigned)std::lround(col.x * 255) << 16 | (unsigned)std::lround(col.y * 255) << 8 | (unsigned)std::lround(col.z * 255);
+        ReloadTheme();  // shows at once; saved when the picker is let go
+        picking = true;
+    }
+    if (picking && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsAnyItemActive()) {
+        picking = false;
         changed = true;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Any colour");

@@ -127,6 +127,7 @@ void DrawTabList() {
     if (ImGui::Begin("##gooseify_tab", nullptr, flags)) {
         ImGui::SetWindowFontScale(Cfg().tabScale / Font().tabRaster);
         if (!tab.header.empty()) McCentered(tab.header);
+        columns::DrawKeyProblem();
 
         // Centre the table when the window is wider than it (last frame's width).
         static float tableWidth = 0;
@@ -135,12 +136,17 @@ void DrawTabList() {
         if (ImGui::BeginTable("tab", 2 + (int)cols.size(), ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
             ImGui::TableSetupColumn("");
             ImGui::TableSetupColumn("Player");
-            for (const auto* c : cols) ImGui::TableSetupColumn(c->header);
-            HeadersRow();  // real headers, so their width counts when sizing columns
+            unsigned right = 0;
+            for (size_t i = 0; i < cols.size(); ++i) {
+                ImGui::TableSetupColumn(cols[i]->header);
+                if (columns::RightAligned(*cols[i])) right |= 4u << i;
+            }
+            HeadersRow(right);  // real headers, so their width counts when sizing columns
             const float head = ImGui::GetTextLineHeight();
             for (size_t i = 0; i < tab.players.size(); ++i) {
                 const auto& p = tab.players[i];
-                columns::Row r{&stats[i], &p, chat::TeamColorCode(p.formatted), !self.empty() && p.name == self};
+                const columns::Row r{&stats[i], &p, chat::TeamColorCode(p.formatted), chat::TeamLetter(p.formatted),
+                                     !self.empty() && p.name == self};
                 ImGui::TableNextRow();
 
                 ImGui::TableNextColumn();  // face, then the hat layer on top (64x64 skin layout)

@@ -23,9 +23,13 @@ struct LayoutProfile {
 };
 
 struct Config {
-    std::string hypixelApiKey;  // stored in plain text, same as Zeachify's key file
+    std::string hypixelApiKey;  // like every key here, encrypted in config.json (util/secret.h)
     int menuKey = 0xA1;         // VK_RSHIFT
     bool overlayVisible = true;
+    int overlayKey = 0;             // shows and hides the overlay in game; 0: none
+    bool overlayHold = false;       // the overlay shows only while that key is held, instead of toggling
+    bool overlayAutoHide = false;   // hide it overlayHideAfter seconds into a game
+    float overlayHideAfter = 20;
     int tabMode = 2;         // 0: the game's own tab list, 1: the game's with stars and FKDR, 2: Gooseify's
     float tabScale = 1.0f;   // size of Gooseify's tab list
     bool sessionHud = true;  // Session Stats window
@@ -41,7 +45,7 @@ struct Config {
     bool autoGL = false;             // say glText when a game starts
     std::string glText = "glhf";
     bool autoRequeue = false;        // /play the same mode again
-    bool requeueOnElimination = true;  // as soon as you're eliminated, not only when the game ends
+    bool requeueOnElimination = false;  // as soon as you're eliminated, not only when the game ends
     float requeueDelay = 3.0f;       // seconds, so you can cancel (opening the menu cancels)
 
     // Corner notifications. Kinds: see notify::Kind.
@@ -84,7 +88,8 @@ struct Config {
     std::string bordicKey;   // Bordic (from Vega): its Cubelify tags. Ping and winstreak need no key.
     bool urchinMonthly = true;       // MFKDR from Urchin's monthly session
     bool xadiaVerifiedOnly = false;  // hide Xadia reports nobody has verified yet
-    bool bordicWinstreak = true;     // Bordic: ping history, and its estimate when a player hides their winstreak (no key)
+    bool bordicWinstreak = false;    // Bordic: ping history, and its estimate when a player hides their winstreak (no key).
+                                     // Off until chosen: it sends Bordic every player's UUID
 };
 
 // Global config. Read and written on the render thread; workers copy what they need.

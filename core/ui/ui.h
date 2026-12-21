@@ -2,7 +2,8 @@
 
 namespace goose::ui {
 // Called every frame on the game thread between ImGui::NewFrame and ImGui::Render.
-void Draw(bool menuOpen);
+// overlayKeyDown: the overlay's own key (Config::overlayKey) is held, with nothing else using the keyboard.
+void Draw(bool menuOpen, bool overlayKeyDown = false);
 // Loads the fonts for this window height and the configured HUD sizes, and applies the theme. Call
 // after ImGui::CreateContext, and again (between frames) whenever FontsNeedRebuild (theme.h) says so.
 void InitFonts(int screenHeight);

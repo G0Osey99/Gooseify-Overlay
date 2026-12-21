@@ -59,24 +59,31 @@ void DrawOverlay(bool menuOpen) {
         r.seen = sampled ? (s.name == "Larkspur_" ? 4 : 0) : encounters::TimesBefore(s.name, server);
         rows.push_back(r);
     }
-    columns::Sort(rows);
+    columns::Sort(rows, Cfg().overlaySort);
 
     hud::Header(players.empty() ? std::string() : std::to_string(players.size()) + " players");
+    columns::DrawKeyProblem();
     if (rows.empty())
         hud::Empty(chat::CurrentPlace() == chat::Place::Pregame ? "Players fill in when the game starts, or type /who"
                                                                 : "Players fill in when a Bed Wars game starts");
     if (!parties.empty()) {
         std::string line = "Parties:";
-        for (const auto& p : parties) line += " " + std::to_string(p.size) + (p.includesYou ? " (you)" : "");
+        for (const auto& p : parties) line += " " + std::to_string(p.size) + (p.size == 2 ? "?" : "") + (p.includesYou ? " (you)" : "");
         ImGui::TextColored(T().party, "%s", line.c_str());
     }
+
+    columns::DrawTeams(columns::Teams(rows));
 
     const auto cols = columns::Visible(Cfg().overlayColumns, false);
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {T().hudCellPadding.x, columns::RowPaddingY()});
     if (!rows.empty() && ImGui::BeginTable("bw", 1 + (int)cols.size(), ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn("Player");
-        for (const auto* c : cols) ImGui::TableSetupColumn(c->header);
-        HeadersRow();
+        unsigned right = 0;
+        for (size_t i = 0; i < cols.size(); ++i) {
+            ImGui::TableSetupColumn(cols[i]->header);
+            if (columns::RightAligned(*cols[i])) right |= 2u << i;
+        }
+        HeadersRow(right);
         for (const auto& r : rows) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();

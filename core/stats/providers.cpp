@@ -32,7 +32,7 @@ using json = nlohmann::json;
 
 struct Keys {
     std::string urchin, xadia, watcher, bordic;
-    bool monthly = true, verifiedOnly = false, bordicOn = true;
+    bool monthly = true, verifiedOnly = false, bordicOn = false;
 };
 std::mutex g_keyMu;
 Keys g_keys;
@@ -200,7 +200,7 @@ Result BordicTags(const Job& job, const Keys& k, std::vector<Tag>& out, std::str
     auto r = http::Get("https://bordic.xyz/api/cubelify?id=" + Dashed(job.uuid) + "&key=" + k.bordic);
     if (r.status == 401 || r.status == 403) {
         g_bordicKeyRefused = true;
-        err = "key refused (" + std::to_string(r.status) + "); ping and winstreak still work";
+        err = "key refused (" + std::to_string(r.status) + ")";
         return Result::Fail;
     }
     if (r.status == 404) return Result::Ok;
@@ -225,31 +225,33 @@ Result BordicTags(const Job& job, const Keys& k, std::vector<Tag>& out, std::str
 }
 
 Result Bordic(const Job& job, const Keys& k, std::string& err) {
-    auto r = http::Get("https://api.bordic.xyz/v3/player/profile?uuid=" + job.uuid);
-    if (r.status == 404) return Result::Skip;  // Bordic has never seen this player
-    if (r.status != 200) return FromStatus(r, err);
-    auto j = json::parse(r.body, nullptr, false);
-    const json* data = Field(j, "data");
-    if (!data) {
-        err = "profile reply has no data";
-        return Result::Fail;
-    }
-
-    int avg = -1, lo = -1, hi = -1;
+    int avg = -1, lo = -1, hi = -1, ws = -1;
+    bool approx = true, known = false;
     std::string day;
-    if (const json* days = Section(*data, "ping"); days && days->is_array() && !days->empty()) {
-        const json& newest = (*days)[0];  // newest day first
-        avg = Int(newest, "avg");
-        lo = Int(newest, "min");
-        hi = Int(newest, "max");
-        day = Str(newest, "day");
-    }
-    int ws = -1;
-    bool approx = true;
-    if (const json* w = Section(*data, "winstreak")) {
-        ws = Int(*w, "winstreak");
-        const json* est = Field(*w, "estimated");
-        approx = !(est && est->is_boolean() && !est->get<bool>());
+    if (k.bordicOn) {
+        auto r = http::Get("https://api.bordic.xyz/v3/player/profile?uuid=" + job.uuid);
+        if (r.status != 200 && r.status != 404) return FromStatus(r, err);
+        if (r.status == 200) {  // 404: Bordic has never seen this player
+            auto j = json::parse(r.body, nullptr, false);
+            const json* data = Field(j, "data");
+            if (!data) {
+                err = "profile reply has no data";
+                return Result::Fail;
+            }
+            known = true;
+            if (const json* days = Section(*data, "ping"); days && days->is_array() && !days->empty()) {
+                const json& newest = (*days)[0];  // newest day first
+                avg = Int(newest, "avg");
+                lo = Int(newest, "min");
+                hi = Int(newest, "max");
+                day = Str(newest, "day");
+            }
+            if (const json* w = Section(*data, "winstreak")) {
+                ws = Int(*w, "winstreak");
+                const json* est = Field(*w, "estimated");
+                approx = !(est && est->is_boolean() && !est->get<bool>());
+            }
+        }
     }
 
     // With a key, Bordic's Cubelify endpoint adds tags (which ones depends on the key's settings in Vega).
@@ -257,17 +259,17 @@ Result Bordic(const Job& job, const Keys& k, std::string& err) {
     Result result = Result::Ok;
     const bool askTags = !k.bordic.empty() && !g_bordicKeyRefused;
     if (askTags) result = BordicTags(job, k, tags, err);
+    else if (!known) return Result::Skip;
 
     stats::Update(job.name, [&](BedwarsStats& s) {
         if (s.uuid != job.uuid) return;
-        if (result == Result::Ok) {
+        if (askTags && result == Result::Ok) {
             std::erase_if(s.tags, [](const Tag& t) { return t.source == "Bordic"; });
             for (auto& t : tags) s.tags.push_back(std::move(t));
-            if (askTags) {
-                s.tagsPending &= ~kBordic;
-                s.tagsFailed &= ~kBordic;
-            }
+            s.tagsPending &= ~kBordic;
+            s.tagsFailed &= ~kBordic;
         }
+        if (!known) return;
         s.pingAvg = avg;
         s.pingMin = lo;
         s.pingMax = hi;
@@ -281,6 +283,15 @@ Result Bordic(const Job& job, const Keys& k, std::string& err) {
     return result == Result::Retry ? Result::Fail : result;  // the profile part is done; don't redo it
 }
 
+// What Bordic's profile added, for when that's turned off.
+void ClearBordicProfile(BedwarsStats& s) {
+    s.pingAvg = s.pingMin = s.pingMax = -1;
+    s.pingDay.clear();
+    if (!s.winstreakFromBordic) return;
+    s.winstreak = -1;
+    s.winstreakFromBordic = s.winstreakApprox = false;
+}
+
 Provider g_urchin{kUrchin, "Urchin", 600, [](const Keys& k) { return !k.urchin.empty(); }, Urchin, [](BedwarsStats& s) {
                       std::erase_if(s.tags, [](const Tag& t) { return t.source == "Urchin"; });
                       s.monthlyFinals = s.monthlyFinalDeaths = -1;
@@ -289,13 +300,9 @@ Provider g_xadia{kXadia, "Xadia", 550, [](const Keys& k) { return !k.xadia.empty
                  [](BedwarsStats& s) { std::erase_if(s.tags, [](const Tag& t) { return t.source == "Xadia"; }); }};
 Provider g_watcher{kWatcher, "Watcher", 1100, [](const Keys& k) { return !k.watcher.empty(); }, Watcher,
                    [](BedwarsStats& s) { std::erase_if(s.tags, [](const Tag& t) { return t.source == "Watcher"; }); }};
-Provider g_bordic{kBordic, "Bordic", 400, [](const Keys& k) { return k.bordicOn; }, Bordic, [](BedwarsStats& s) {
+Provider g_bordic{kBordic, "Bordic", 400, [](const Keys& k) { return k.bordicOn || !k.bordic.empty(); }, Bordic, [](BedwarsStats& s) {
                       std::erase_if(s.tags, [](const Tag& t) { return t.source == "Bordic"; });
-                      s.pingAvg = s.pingMin = s.pingMax = -1;
-                      s.pingDay.clear();
-                      if (!s.winstreakFromBordic) return;
-                      s.winstreak = -1;
-                      s.winstreakFromBordic = s.winstreakApprox = false;
+                      ClearBordicProfile(s);
                   }};
 Provider* const g_all[] = {&g_urchin, &g_xadia, &g_watcher, &g_bordic};
 
@@ -460,6 +467,8 @@ void ApplyConfig() {
                     else if (!next.monthly && i == 0) s.monthlyFinals = s.monthlyFinalDeaths = -1;  // Urchin on, monthly off
                 });
     }
+    if (!next.bordicOn)
+        for (const auto& [name, uuid] : players) stats::Update(name, ClearBordicProfile);
     for (const auto& [name, uuid] : players) Enqueue(name, uuid);
 }
 

@@ -2,6 +2,8 @@
 #include <string>
 #include <vector>
 
+#include "stats/hypixel.h"
+
 // Reacts to Hypixel chat lines and keeps the current lobby. Fed by one source at a time:
 // the game's own chat list (JNI) when it resolves, otherwise latest.log.
 namespace goose::chat {
@@ -31,7 +33,7 @@ void SetPlace(Place p, const std::string& serverId);  // serverId: from the side
 Place CurrentPlace();
 std::string CurrentGameKey();  // what encounters counts this game under ("" outside games)
 const char* Name(Place p);
-void SetPlayersFromTab(const std::vector<std::string>& names);  // game thread, only while in a game
+void SetPlayersFromTab(const std::vector<stats::LobbyPlayer>& players);  // game thread, only while in a game
 // Once a second, every frame's call: asks for the lobby's stats again, so failed, old or cleared ones
 // are looked up. Costs nothing for players whose stats are fine.
 void KeepStatsFresh();

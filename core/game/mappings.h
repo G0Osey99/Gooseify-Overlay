@@ -114,6 +114,8 @@ inline constexpr ClassName kClasses[ClsCount] = {
     X(getTabList, "GuiIngame.getTabList", GuiIngame, "getTabList", "func_175181_h", "h", "()Lnet/minecraft/client/gui/GuiPlayerTabOverlay;", false) \
     X(getStringWidth, "FontRenderer.getStringWidth", FontRenderer, "getStringWidth", "func_78256_a", "a", "(Ljava/lang/String;)I", false) \
     X(profileId, "GameProfile.getId", GameProfile, "getId", "getId", "getId", "()Ljava/util/UUID;", false) \
+    X(uuidToString, "UUID.toString", UUID, "toString", "toString", "toString", "()Ljava/lang/String;", false) \
+    X(objectiveTitle, "ScoreObjective.getDisplayName", ScoreObjective, "getDisplayName", "func_96678_d", "d", "()Ljava/lang/String;", false) \
     X(uuidVersion, "UUID.version", UUID, "version", "version", "version", "()I", false) \
     X(getCustomNameTag, "Entity.getCustomNameTag", Entity, "getCustomNameTag", "func_95999_t", "aM", "()Ljava/lang/String;", false) \
     X(getActivePotionEffects, "EntityLivingBase.getActivePotionEffects", EntityLivingBase, "getActivePotionEffects", "func_70651_bq", "bl", "()Ljava/util/Collection;", false) \

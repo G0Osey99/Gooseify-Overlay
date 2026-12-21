@@ -52,6 +52,8 @@ void ConsiderForTag(JNIEnv* env, jobject line, const std::string& text) {
     if (!Cfg().chatTags || !TagsSupported() || g_pendingTags.size() >= kMaxPendingTags) return;
     const std::string name = chat::ChatSender(chat::StripColors(text));
     if (name.empty()) return;
+    // Hypixel scrambles names in pregame lobbies, so its public chat has nobody to look up there.
+    if (chat::CurrentPlace() == chat::Place::Pregame && !chat::PrivateChat(chat::StripColors(text))) return;
     stats::Request(name);
     g_pendingTags.push_back({env->NewGlobalRef(line), name, GetTickCount64() + kTagWaitMs});
 }

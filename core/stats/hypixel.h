@@ -25,6 +25,7 @@ struct Tag {
 struct BedwarsStats {
     std::string name;  // as typed in chat
     std::string uuid;  // undashed, once known
+    std::string tabUuid;  // the tab list's UUID for them when they were looked up, if it was known. Not saved
     State state = State::Pending;
     std::string error;
     double stars = 0;
@@ -50,10 +51,26 @@ struct BedwarsStats {
 void Start();
 void Stop();
 
+// What to look up first: the lobby you're in, then people who only spoke in chat.
+enum class Priority { Lobby, Chat };
+
 // Queues a lookup if the name isn't cached yet, its stats are over 30 minutes old, or its last lookup
 // failed a while ago; also asks tag services that haven't answered for it. Cheap when there's nothing
 // to do, so it can be called again and again. Safe from any thread.
-void Request(const std::string& name);
+void Request(const std::string& name, Priority priority = Priority::Chat);
+
+// A player in the current game, as the tab list has them. The UUID (undashed, or "") saves asking
+// Mojang for it, and shows nicks: a nicked player's isn't that name's account.
+struct LobbyPlayer {
+    std::string name, uuid;
+    bool operator==(const LobbyPlayer&) const = default;
+};
+void SetLobby(const std::vector<LobbyPlayer>& players);  // remembers the UUIDs and requests everyone
+void LeaveLobby();  // drops lookups that were still waiting for that lobby
+
+// Whether lookups can work at all. While they can't, nothing is asked and players' state is NoKey.
+enum class KeyState { Ok, Missing, Refused };
+KeyState Key();
 // Copy of the cached stats for these names, in the same order.
 std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names);
 void ClearCache();

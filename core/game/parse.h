@@ -10,10 +10,13 @@ namespace goose::chat {
 
 // The sender of a player chat line ("[150✫] [MVP+] Name: hi" -> "Name"), or "" for server lines.
 std::string ChatSender(const std::string& plain);
+// Party, guild and direct messages. Hypixel shows real names in these even in pregame lobbies.
+bool PrivateChat(const std::string& plain);
 
 // Hub, pregame or game from the sidebar's lines (colour codes and non-ASCII removed). serverId
-// gets the id from the date line ("12/21/26 m181CJ" -> "m181CJ") when there is one.
-Place ClassifySidebar(const std::vector<std::string>& lines, std::string& serverId);
+// gets the id from the date line ("12/21/26 m181CJ" -> "m181CJ") when there is one. Pregame and game
+// mean Bed Wars: with another game's title it's a hub. An empty title (unreadable) isn't held against it.
+Place ClassifySidebar(const std::vector<std::string>& lines, std::string& serverId, const std::string& title = {});
 
 // The colour code of a team-formatted name ("§c§lR §cName" -> 'c'): its first colour code, or 0.
 char TeamColorCode(const std::string& formatted);

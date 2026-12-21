@@ -30,21 +30,28 @@ namespace goose::stats {
 namespace {
 std::mutex g_mu;
 std::condition_variable g_cv;
-std::deque<std::string> g_queue;
+struct Job {
+    std::string name;
+    Priority priority;
+};
+std::deque<Job> g_queue;
 std::unordered_map<std::string, BedwarsStats> g_cache;  // key: lowercase name
 // All keyed by lowercase name and guarded by g_mu.
 std::unordered_set<std::string> g_inFlight;  // in the queue or being looked up
 struct RetryState {
     int tries = 0;
-    ULONGLONG at = 0;  // GetTickCount64 of the next try; kNever: not until the key changes
+    ULONGLONG at = 0;  // GetTickCount64 of the next try
 };
 std::unordered_map<std::string, RetryState> g_retry;     // players whose last lookup failed
 std::unordered_map<std::string, ULONGLONG> g_tagsAsked;  // when the tag services were last asked
-constexpr ULONGLONG kNever = ~0ULL;
+std::unordered_map<std::string, std::string> g_lobbyUuids;  // the current game's players, from the tab list
 constexpr ULONGLONG kTagsAgainMs = 60'000;
 std::atomic<bool> g_running{false};
 std::thread g_worker;
 std::string g_apiKey;  // guarded by g_mu
+// Hypixel refused the key: ask nothing until it changes, or for 10 minutes in case Hypixel was wrong.
+ULONGLONG g_refusedUntil = 0;  // guarded by g_mu
+constexpr ULONGLONG kRefusedMs = 10 * 60'000;
 bool g_dirty = false;  // the cache changed since it was last saved (guarded by g_mu)
 std::string Lower(std::string s);  // below
 ULONGLONG g_lastDiskSave = 0;
@@ -193,27 +200,27 @@ std::string Lower(std::string s) {
     return s;
 }
 
-constexpr const char* kBadKey = "invalid API key";
+bool KeyUsableLocked() { return !g_apiKey.empty() && GetTickCount64() >= g_refusedUntil; }
 
 // Publishes a finished lookup made with apiKey. One lock for all of it, so a key change comes either
 // before (false: that answer was the old key's; the player is queued again) or after, never between.
-bool Store(BedwarsStats s, const std::string& apiKey) {
+bool Store(BedwarsStats s, const std::string& apiKey, Priority priority) {
     std::lock_guard lock(g_mu);
     if ((s.state == State::Error || s.state == State::NoKey) && g_apiKey != apiKey) {
-        g_queue.push_back(s.name);
+        g_queue.push_back({s.name, priority});
         return false;
     }
     const std::string key = Lower(s.name);
     g_inFlight.erase(key);
     if (s.state == State::Ok && !s.uuid.empty()) g_tagsAsked[key] = GetTickCount64();  // the worker asks them next
     auto it = g_cache.find(key);
-    if (s.state == State::Error || s.state == State::NoKey) {
+    if (s.state == State::Error) {
         RetryState& r = g_retry[key];
-        // 5 s, 15 s, 45 s... up to 5 minutes. A missing or refused key stays so until it changes.
+        // 5 s, 15 s, 45 s... up to 5 minutes.
         ULONGLONG wait = 5000;
         for (int i = 0; i < r.tries && wait < 300'000; ++i) wait *= 3;
         ++r.tries;
-        r.at = s.state == State::NoKey || s.error == kBadKey ? kNever : GetTickCount64() + (std::min)(wait, (ULONGLONG)300'000);
+        r.at = GetTickCount64() + (std::min)(wait, (ULONGLONG)300'000);
     } else {
         g_retry.erase(key);
     }
@@ -244,44 +251,76 @@ bool Store(BedwarsStats s, const std::string& apiKey) {
 }
 
 // Queues a lookup unless one is already on its way. g_mu held.
-void EnqueueLocked(const std::string& name) {
-    if (g_inFlight.insert(Lower(name)).second) g_queue.push_back(name);
+void EnqueueLocked(const std::string& name, Priority priority) {
+    if (g_inFlight.insert(Lower(name)).second) g_queue.push_back({name, priority});
+}
+
+// A player who only spoke in chat turned up in your lobby: move their lookup up. g_mu held.
+void PromoteLocked(const std::string& key) {
+    if (!g_inFlight.count(key)) return;
+    for (Job& j : g_queue)
+        if (j.priority != Priority::Lobby && Lower(j.name) == key) j.priority = Priority::Lobby;
 }
 
 // Whether a cached player should be looked up again. g_mu held.
 bool DueLocked(const std::string& key, const BedwarsStats& s) {
+    if (!KeyUsableLocked()) return false;
+    if (s.state == State::NoKey) return true;  // there's a key now
     const bool have = s.state == State::Ok || s.state == State::Nicked;
-    if (!have && s.state != State::Error) return false;  // on its way, or waiting for a key
+    if (!have && s.state != State::Error) return false;  // on its way
     if (have && (long long)std::time(nullptr) - s.fetchedAt <= kDiskCacheSec) return false;
     const auto r = g_retry.find(key);
-    return r == g_retry.end() || (r->second.at != kNever && GetTickCount64() >= r->second.at);
+    return r == g_retry.end() || GetTickCount64() >= r->second.at;
 }
 
-BedwarsStats Lookup(const std::string& name, const std::string& apiKey, std::string* questsJson = nullptr) {
-    BedwarsStats s;
-    s.name = name;
-    if (apiKey.empty()) {
-        s.state = State::NoKey;
-        return s;
-    }
-
+// Mojang's UUID for a name. "" with an empty error: no account has it.
+std::string MojangUuid(const std::string& name, std::string& error) {
     auto mojang = http::Get("https://api.mojang.com/users/profiles/minecraft/" + name);
-    if (mojang.status == 204 || mojang.status == 404) {
-        s.state = State::Nicked;  // no Mojang account with this name: almost always a Hypixel nick
-        s.fetchedAt = (long long)std::time(nullptr);
-        return s;
-    }
+    if (mojang.status == 204 || mojang.status == 404) return {};
     if (mojang.status != 200) {
-        s.state = State::Error;
-        s.error = "mojang " + std::to_string(mojang.status);
-        return s;
+        error = "mojang " + std::to_string(mojang.status);
+        return {};
     }
     auto profile = nlohmann::json::parse(mojang.body, nullptr, false);
-    std::string uuid = profile.is_object() ? profile.value("id", "") : "";
-    if (uuid.empty()) {
-        s.state = State::Error;
-        s.error = "bad mojang reply";
+    const std::string uuid = profile.is_object() ? profile.value("id", "") : "";
+    if (uuid.empty()) error = "bad mojang reply";
+    return uuid;
+}
+
+// Real accounts have version 4 UUIDs.
+bool AccountUuid(const std::string& uuid) { return uuid.size() == 32 && uuid[12] == '4'; }
+
+// tabUuid: the tab list's UUID for this player, or "" if it isn't known.
+BedwarsStats Lookup(const std::string& name, const std::string& tabUuid, const std::string& apiKey, std::string* questsJson = nullptr) {
+    BedwarsStats s;
+    s.name = name;
+    s.tabUuid = tabUuid;
+    {
+        std::lock_guard lock(g_mu);
+        const bool refused = apiKey == g_apiKey && GetTickCount64() < g_refusedUntil;
+        if (apiKey.empty() || refused) {
+            s.state = State::NoKey;
+            if (refused) s.error = "Hypixel refused your API key";
+            return s;
+        }
+    }
+    auto nick = [&](const char* why) {
+        GLOG("nick %s: %s", name.c_str(), why);
+        s.uuid.clear();  // whoever is behind it stays unknown, here and to the tag services
+        s.state = State::Nicked;
+        s.error.clear();
+        s.fetchedAt = (long long)std::time(nullptr);
         return s;
+    };
+    if (!tabUuid.empty() && !AccountUuid(tabUuid)) return nick("the tab list's UUID isn't an account's");
+    std::string uuid = tabUuid;
+    if (uuid.empty()) {
+        uuid = MojangUuid(name, s.error);
+        if (!s.error.empty()) {
+            s.state = State::Error;
+            return s;
+        }
+        if (uuid.empty()) return nick("no account has this name");
     }
     s.uuid = uuid;
 
@@ -292,9 +331,17 @@ BedwarsStats Lookup(const std::string& name, const std::string& apiKey, std::str
     }
     auto hyp = http::Get("https://api.hypixel.net/v2/player?uuid=" + uuid, {{L"API-Key", paths::Widen(apiKey)}});
     NoteRateLimit(hyp);
+    if (hyp.status == 403) {
+        std::lock_guard lock(g_mu);
+        if (g_apiKey == apiKey) g_refusedUntil = GetTickCount64() + kRefusedMs;
+        GLOG("hypixel: key refused; lookups paused");
+        s.state = State::NoKey;
+        s.error = "Hypixel refused your API key";
+        return s;
+    }
     if (hyp.status != 200) {
         s.state = State::Error;
-        s.error = hyp.status == 403 ? kBadKey : hyp.status == 429 ? "rate limited" : "hypixel " + std::to_string(hyp.status);
+        s.error = hyp.status == 429 ? "rate limited" : "hypixel " + std::to_string(hyp.status);
         return s;
     }
     auto j = nlohmann::json::parse(hyp.body, nullptr, false);
@@ -305,6 +352,21 @@ BedwarsStats Lookup(const std::string& name, const std::string& apiKey, std::str
     }
     const nlohmann::json player = j.contains("player") ? j["player"] : nlohmann::json();
     s.fetchedAt = (long long)std::time(nullptr);
+    if (!tabUuid.empty()) {
+        // Everyone in a game has played on Hypixel, under the name they're shown with. If this account
+        // hasn't, it's a nick, unless Mojang says the name really is theirs (they've just changed it).
+        std::string shown;
+        if (player.is_object() && player.contains("displayname") && player["displayname"].is_string()) shown = player["displayname"].get<std::string>();
+        if (Lower(shown) != Lower(name)) {
+            const std::string owner = MojangUuid(name, s.error);
+            if (!s.error.empty()) {
+                s.uuid.clear();  // may not be theirs
+                s.state = State::Error;
+                return s;
+            }
+            if (owner != tabUuid) return nick("the tab list's UUID belongs to another name");
+        }
+    }
     if (!player.is_object()) {  // real account that has never joined Hypixel
         s.state = State::Ok;
         return s;
@@ -328,7 +390,8 @@ BedwarsStats Lookup(const std::string& name, const std::string& apiKey, std::str
 
 void WorkerLoop() {
     while (g_running && !UnloadRequested()) {
-        std::string name, apiKey;
+        std::string name, apiKey, tabUuid;
+        Priority priority;
         {
             std::unique_lock lock(g_mu);
             g_cv.wait_for(lock, std::chrono::seconds(5), [] { return !g_queue.empty() || !g_running; });
@@ -338,12 +401,17 @@ void WorkerLoop() {
                 if (GetTickCount64() - g_lastDiskSave >= kDiskSaveEveryMs) SaveDiskCache();
                 continue;
             }
-            name = g_queue.front();
-            g_queue.pop_front();
+            // Your lobby first; within that, in the order asked for.
+            const auto next = std::min_element(g_queue.begin(), g_queue.end(),
+                                               [](const Job& a, const Job& b) { return a.priority < b.priority; });
+            name = next->name;
+            priority = next->priority;
+            g_queue.erase(next);
             apiKey = g_apiKey;
+            if (const auto u = g_lobbyUuids.find(Lower(name)); u != g_lobbyUuids.end()) tabUuid = u->second;
         }
         BedwarsStats s;
-        if (!crash::Guard("player lookup", [&] { s = Lookup(name, apiKey); })) {
+        if (!crash::Guard("player lookup", [&] { s = Lookup(name, tabUuid, apiKey); })) {
             s = {};
             s.name = name;
             s.state = State::Error;
@@ -352,28 +420,42 @@ void WorkerLoop() {
         if (s.error == "rate limited") {  // the next lookup waits for the window to reset
             std::this_thread::sleep_for(std::chrono::seconds(1));
             std::lock_guard lock(g_mu);
-            g_queue.push_back(name);  // try again later
+            g_queue.push_back({name, priority});  // try again later
             continue;
         }
         GLOG("stats %s: %s%s%s", name.c_str(),
              s.state == State::Ok ? "ok" : s.state == State::Nicked ? "nick" : s.state == State::NoKey ? "no key" : "error",
              s.error.empty() ? "" : " - ", s.error.c_str());
         const bool resolved = s.state == State::Ok && !s.uuid.empty();
+        const bool asked = s.state != State::NoKey;
         const std::string uuid = s.uuid;
-        if (!Store(std::move(s), apiKey)) continue;
+        if (!Store(std::move(s), apiKey, priority)) continue;
         if (resolved) providers::Enqueue(name, uuid);  // tags, monthly stats, winstreak estimate
-        std::this_thread::sleep_for(std::chrono::milliseconds(120));  // stay well under Hypixel's rate limit
+        if (asked) std::this_thread::sleep_for(std::chrono::milliseconds(120));  // stay well under Hypixel's rate limit
     }
 }
 }  // namespace
 
 BedwarsStats LookupNow(const std::string& name, std::string* questsJson) {
-    std::string key;
+    // Your own UUID, once known, so the session's refreshes don't ask Mojang every time.
+    static std::mutex mu;
+    static std::string knownName, knownUuid;
+    std::string key, uuid;
     {
         std::lock_guard lock(g_mu);
         key = g_apiKey;
     }
-    return Lookup(name, key, questsJson);
+    {
+        std::lock_guard lock(mu);
+        if (knownName == name) uuid = knownUuid;
+    }
+    BedwarsStats s = Lookup(name, uuid, key, questsJson);
+    if (s.state == State::Ok || s.state == State::Nicked) {
+        std::lock_guard lock(mu);
+        knownName = name;
+        knownUuid = s.uuid;
+    }
+    return s;
 }
 
 void Start() {
@@ -396,20 +478,71 @@ void Stop() {
     SaveDiskCache();
 }
 
-void Request(const std::string& name) {
+void SetLobby(const std::vector<LobbyPlayer>& players) {
+    // Nicks are a few players at most. If most UUIDs look made up, it's the list that is odd, not the
+    // players: go by their names instead.
+    size_t given = 0, accounts = 0;
+    for (const auto& p : players) {
+        given += !p.uuid.empty();
+        accounts += AccountUuid(p.uuid);
+    }
+    const bool trusted = accounts * 2 >= given;
+    {
+        std::lock_guard lock(g_mu);
+        g_lobbyUuids.clear();
+        if (trusted)
+            for (const auto& p : players)
+                if (!p.uuid.empty()) g_lobbyUuids[Lower(p.name)] = p.uuid;
+    }
+    GLOG("lobby: %d players, %d with an account's UUID%s", (int)players.size(), (int)accounts, trusted ? "" : "; going by names");
+    for (const auto& p : players) Request(p.name, Priority::Lobby);
+}
+
+void LeaveLobby() {
+    std::lock_guard lock(g_mu);
+    g_lobbyUuids.clear();
+    std::erase_if(g_queue, [](const Job& j) {
+        if (j.priority != Priority::Lobby) return false;
+        const std::string key = Lower(j.name);
+        g_inFlight.erase(key);
+        // Never answered: forget them, so they're asked for if they turn up again.
+        if (const auto it = g_cache.find(key); it != g_cache.end() && it->second.state == State::Pending) g_cache.erase(it);
+        return true;
+    });
+}
+
+KeyState Key() {
+    std::lock_guard lock(g_mu);
+    return g_apiKey.empty() ? KeyState::Missing : KeyUsableLocked() ? KeyState::Ok : KeyState::Refused;
+}
+
+void Request(const std::string& name, Priority priority) {
     std::string uuid;
     unsigned services = 0;  // tag services to ask
     {
         std::lock_guard lock(g_mu);
         const auto key = Lower(name);
-        const auto it = g_cache.find(key);
+        auto it = g_cache.find(key);
+        if (priority == Priority::Lobby) PromoteLocked(key);
+        // Looked up by name before, and the tab list says it's someone else: that was the account the
+        // nick matches, or the other way round.
+        if (const auto u = g_lobbyUuids.find(key); it != g_cache.end() && u != g_lobbyUuids.end() &&
+            (it->second.state == State::Ok || it->second.state == State::Nicked) &&
+            it->second.uuid != u->second && it->second.tabUuid != u->second && KeyUsableLocked()) {
+            g_cache.erase(it);
+            g_retry.erase(key);
+            g_tagsAsked.erase(key);
+            it = g_cache.end();
+        }
         if (it == g_cache.end()) {
-            BedwarsStats pending;
-            pending.name = name;
-            g_cache[key] = pending;
-            EnqueueLocked(name);
+            BedwarsStats fresh;
+            fresh.name = name;
+            if (KeyUsableLocked()) EnqueueLocked(name, priority);
+            else fresh.state = State::NoKey;
+            g_cache[key] = fresh;
         } else if (DueLocked(key, it->second)) {
-            EnqueueLocked(name);
+            if (it->second.state == State::NoKey) it->second.state = State::Pending;
+            EnqueueLocked(name, priority);
         } else if (it->second.state == State::Ok && !it->second.uuid.empty()) {
             // From the disk cache, the tag services haven't been asked yet; or one couldn't answer.
             const BedwarsStats& s = it->second;
@@ -466,7 +599,7 @@ void Retry(const std::string& name) {
         g_cache.erase(Lower(name));
         g_retry.erase(Lower(name));
     }
-    Request(name);
+    Request(name, Priority::Lobby);
 }
 
 void ClearCache() {
@@ -485,13 +618,8 @@ void SetApiKey(const std::string& key) {
     {
         std::lock_guard lock(g_mu);
         g_apiKey = key;
-        g_retry.clear();
-        for (auto& [k, s] : g_cache) {
-            if (s.state == State::NoKey || s.state == State::Error) {
-                s.state = State::Pending;
-                EnqueueLocked(s.name);
-            }
-        }
+        g_refusedUntil = 0;
+        g_retry.clear();  // whoever is still on screen is asked for again within a second
     }
     g_cv.notify_one();
 }

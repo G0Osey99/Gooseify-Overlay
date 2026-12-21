@@ -66,6 +66,10 @@ Response Get(const std::string& url, const Headers& headers) {
     }
     WinHttpSetTimeouts(req.h, 5000, 5000, 10000, 10000);
 
+    // Replies come compressed and WinHTTP unpacks them (Windows 8.1 on; plain replies before that).
+    DWORD decompress = WINHTTP_DECOMPRESSION_FLAG_ALL;
+    WinHttpSetOption(req.h, WINHTTP_OPTION_DECOMPRESSION, &decompress, sizeof decompress);
+
     std::wstring headerBlock;
     for (const auto& [k, v] : headers) headerBlock += k + L": " + v + L"\r\n";
 

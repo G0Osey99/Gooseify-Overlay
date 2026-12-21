@@ -95,6 +95,11 @@ void DrawOverlayPage() {
     bool changed = false;
     c::Section("Bed Wars overlay");
     changed |= c::Switch("Show the overlay", "Fills in when a game starts, or when you type /who", &Cfg().overlayVisible);
+    changed |= c::KeyBind("Overlay key", "Shows and hides the overlay in game. Backspace for no key", &Cfg().overlayKey, true);
+    if (Cfg().overlayKey) changed |= c::Switch("Only while held", "Otherwise each press shows or hides it", &Cfg().overlayHold);
+    changed |= c::Switch("Hide during games", "It shows when the game starts, then gets out of the way", &Cfg().overlayAutoHide);
+    if (Cfg().overlayAutoHide)
+        changed |= c::Slider("Hide after", "The overlay key brings it back", &Cfg().overlayHideAfter, 5.f, 120.f, "%.0f s");
     changed |= c::Segmented("Order", "Teams together with their colour, or the biggest threat first", &Cfg().overlaySort,
                             {"Team", "FKDR", "Stars", "Tagged"});
     changed |= c::Switch("Compact rows", "Tighter rows here and in the tab list", &Cfg().compactRows);
@@ -117,11 +122,13 @@ void DrawOverlayPage() {
     c::Section("Colours");
     if (c::Block("FKDR steps", "Where FKDR changes colour, from grey to red")) {
         ImGui::SetNextItemWidth(c::Px(320));
-        changed |= ImGui::DragFloat4("##fkdr", Cfg().fkdrSteps, 0.05f, 0, 100, "%.1f");
+        ImGui::DragFloat4("##fkdr", Cfg().fkdrSteps, 0.05f, 0, 100, "%.1f");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();  // saved once it's let go
     }
     if (c::Block("Star steps", "The same for stars")) {
         ImGui::SetNextItemWidth(c::Px(320));
-        changed |= ImGui::DragFloat4("##stars", Cfg().starSteps, 5, 0, 5000, "%.0f");
+        ImGui::DragFloat4("##stars", Cfg().starSteps, 5, 0, 5000, "%.0f");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
     }
     if (changed) SaveConfig();
     c::EndPage();
@@ -219,7 +226,8 @@ void DrawAutomationPage() {
                                                        : "Mode: " + autoplay::ModeName(mode);
     changed |= c::Switch("Requeue into the same mode", modeText.c_str(), &Cfg().autoRequeue);
     if (Cfg().autoRequeue) {
-        changed |= c::Switch("As soon as I'm eliminated", "Otherwise when the game ends", &Cfg().requeueOnElimination);
+        changed |= c::Switch("As soon as I'm eliminated", "Otherwise when the game ends. In a party, this can pull the others out of a game they're still playing",
+                             &Cfg().requeueOnElimination);
         changed |= c::Slider("Delay", "Opening this menu cancels a pending requeue", &Cfg().requeueDelay, 1.f, 15.f, "%.0f s");
     }
     if (changed) SaveConfig();
@@ -240,7 +248,7 @@ void DrawServicesPage() {
         {"Watcher", &Cfg().watcherKey, "Tags. Key from Watcher's Discord bot: /apikey"},
         {"Bordic", &Cfg().bordicKey, "Cubelify tags. Key from Vega's Discord bot (optional)"},
     };
-    c::BeginPage(ICON_PLUG, "Services", "Where stats and blacklist tags come from. Keys stay on this computer");
+    c::BeginPage(ICON_PLUG, "Services", "Where stats and blacklist tags come from. Keys stay on this computer, encrypted");
     c::Section("Hypixel");
     if (c::Input("Hypixel API key", "Needed for stats. Sign in at developer.hypixel.net and create a key",
                  g_hypixelKey.Get(Cfg().hypixelApiKey), sizeof g_hypixelKey.buf, "Paste your key", true, "Save"))
@@ -250,7 +258,11 @@ void DrawServicesPage() {
     if (!Cfg().hypixelApiKey.empty() && !self.empty()) {
         stats::Request(self);  // a no-op once cached
         const auto s = stats::Snapshot({self})[0];
-        if (s.state == stats::State::Ok) {
+        if (stats::Key() == stats::KeyState::Refused) {
+            ImGui::PushStyleColor(ImGuiCol_Text, T().bad);
+            c::Note(ICON_CIRCLE_X "  Hypixel refused this key, so lookups are paused. Get a new one and save it here");
+            ImGui::PopStyleColor();
+        } else if (s.state == stats::State::Ok) {
             ImGui::PushStyleColor(ImGuiCol_Text, T().good);
             c::Note((ICON_CIRCLE_CHECK "  Working: your stats loaded"));
             ImGui::PopStyleColor();
@@ -275,7 +287,7 @@ void DrawServicesPage() {
         if (f.value == &Cfg().urchinKey) changed |= c::Switch("Monthly FKDR", "The MFKDR column", &Cfg().urchinMonthly);
         if (f.value == &Cfg().xadiaKey) changed |= c::Switch("Verified reports only", nullptr, &Cfg().xadiaVerifiedOnly);
         if (f.value == &Cfg().bordicKey)
-            changed |= c::Switch("Ping and hidden winstreaks", "No key needed", &Cfg().bordicWinstreak);
+            changed |= c::Switch("Ping and hidden winstreaks", "No key needed. Sends Bordic the UUID of every player Gooseify looks up", &Cfg().bordicWinstreak);
         for (const auto& s : statuses) {
             if (strcmp(s.name, f.name) != 0) continue;
             if (!s.active && !s.lastError.empty()) {
