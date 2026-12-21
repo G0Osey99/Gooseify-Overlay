@@ -143,18 +143,20 @@ A handful of players, before anything new is built.
 
 ## M8 — SkyWars and Duels
 
-After M9.
+Built before M9 (2026-12-21). Everything below is written and tested outside the game; it still needs checking on Hypixel.
 
-- **First, a stats model per mode**: `BedwarsStats` is used everywhere today (cache, columns, session, tags).
-- The overlay detects the mode from the sidebar and switches its columns: **SkyWars** (stars, KDR, WLR, wins) and **Duels** (by duel type: wins, WLR, best winstreak, title).
-- Session Stats per mode.
-- Encounters records the mode.
-- Chat tags show the stat that matters for the current mode.
+- *(done)* **First, a stats model per mode**: Bed Wars, SkyWars and Duels figures are read from the one lookup and cached together.
+- *(done)* The overlay detects the mode from the sidebar and switches its columns: **SkyWars** (stars, KDR, WLR, wins) and **Duels** (by duel type: wins, WLR, best winstreak, title). Each mode has its own columns and colour steps.
+- *(done)* Session Stats per mode.
+- *(done)* Encounters records the mode.
+- *(done)* Chat tags show the stat that matters for the current mode.
 - Hypixel's API covers both, so this needs no new services. Urchin, Xadia and Watcher tags work in every mode already.
+
+**To check in game:** the sidebar titles and lines in SkyWars and in each duel type (an unknown duel's sidebar is logged once per server), that SkyWars levels and Duels titles match Hypixel's, and that a duel's opponent shows up once names are no longer scrambled.
 
 ## M9 — Lobby tools
 
-Before M8. Player notes, `/gs` and the lobby and team summaries come first.
+Player notes, `/gs` and the lobby and team summaries come first.
 
 - **Auto party finder** (from the spec): incoming party invites show the player's stats and tags; filter by minimum FKDR or stars. You accept or reject each invite, and nothing is accepted for you.
 - **Your own notes on players**: a local list (*avoid*, *good teammate*, a note) shown as your own tag in the overlay, tab list and chat. You can also add a note from the overlay by right-clicking a row.

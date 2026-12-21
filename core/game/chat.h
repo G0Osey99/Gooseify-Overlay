@@ -29,8 +29,13 @@ std::vector<PartyJoin> Parties();  // this server's, oldest first
 // Where you are, read from the sidebar scoreboard. In a game the lobby fills from the tab list,
 // so /who isn't needed. Pregame tab names are scrambled by Hypixel, so those aren't used.
 enum class Place { Unknown, Hub, Pregame, Game };
-void SetPlace(Place p, const std::string& serverId);  // serverId: from the sidebar, e.g. "m181CJ"
+// serverId: from the sidebar, e.g. "m181CJ". duel: the duel type (stats::DuelName), 0 if not known.
+void SetPlace(Place p, const std::string& serverId, stats::GameMode mode = stats::GameMode::Bedwars, int duel = 0);
 Place CurrentPlace();
+// The mode of the game or lobby you're in; Bed Wars where there's no telling.
+stats::GameMode CurrentMode();
+int CurrentDuel();  // 0 outside Duels too
+inline stats::Playing NowPlaying() { return {CurrentMode(), CurrentDuel()}; }
 std::string CurrentGameKey();  // what encounters counts this game under ("" outside games)
 const char* Name(Place p);
 void SetPlayersFromTab(const std::vector<stats::LobbyPlayer>& players);  // game thread, only while in a game

@@ -1,5 +1,6 @@
 #include "game/parse.h"
 
+#include <algorithm>
 #include <cctype>
 #include <regex>
 #include <unordered_set>
@@ -40,23 +41,49 @@ bool PrivateChat(const std::string& plain) {
     return false;
 }
 
-Place ClassifySidebar(const std::vector<std::string>& lines, std::string& serverId, const std::string& title) {
+Sidebar ReadSidebar(const std::vector<std::string>& lines, const std::string& title) {
+    using stats::GameMode;
     static const std::regex team(R"(^[A-Z] (Red|Blue|Green|Yellow|Aqua|White|Pink|Gray): )");
     static const std::regex idLine(R"(^\d\d/\d\d/\d\d\s+([A-Za-z0-9]+))");
-    bool teams = false, players = false, map = false;
-    serverId.clear();
+    Sidebar out;
+    if (lines.empty()) return out;
+    bool teams = false, players = false, map = false;  // Bed Wars' teams; "Players: 3/8"; "Map: Lighthouse"
+    bool left = false, opponent = false, clock = false, streaks = false;
+    std::string modeLine;
     for (const auto& l : lines) {
         std::smatch m;
         if (std::regex_search(l, team)) teams = true;
-        if (l.rfind("Players: ", 0) == 0) players = true;
-        if (l.rfind("Map: ", 0) == 0) map = true;
-        if (serverId.empty() && std::regex_search(l, m, idLine)) serverId = m[1].str();
+        if (out.serverId.empty() && std::regex_search(l, m, idLine)) out.serverId = m[1].str();
+        std::string s = l;
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        s.erase(0, s.find_first_not_of(' '));
+        auto starts = [&](const char* with) { return s.rfind(with, 0) == 0; };
+        players |= starts("players: ");
+        map |= starts("map: ");
+        left |= starts("players left") || starts("teams left") || starts("next event");
+        opponent |= starts("opponent");
+        clock |= starts("time left");
+        streaks |= starts("overall winstreak") || starts("mode winstreak");
+        if (starts("mode: ")) modeLine = s.substr(6);
     }
-    if (!title.empty() && title.find("BED WARS") == std::string::npos) teams = players = false;
-    return lines.empty()    ? Place::Unknown
-           : teams          ? Place::Game
-           : players && map ? Place::Pregame
-                            : Place::Hub;
+    auto titled = [&](const char* with) { return title.find(with) != std::string::npos; };
+    const int duel = stats::DuelTypeFrom(modeLine);
+    const bool bedwars = titled("BED WARS"), skywars = titled("SKYWARS") || titled("SKY WARS");
+    // A duel's title is DUELS or its type's ("SUMO"); its lines then say "Mode: Sumo Duel".
+    if (titled("DUEL") || streaks || modeLine.find("duel") != std::string::npos || (duel && !bedwars && !skywars)) {
+        out.mode = GameMode::Duels;
+        out.duel = duel ? duel : stats::DuelTypeFrom(title);
+        out.place = players && map                                        ? Place::Pregame
+                    : opponent || clock || teams || !modeLine.empty()     ? Place::Game
+                                                                          : Place::Hub;
+    } else if (skywars) {
+        out.mode = GameMode::SkyWars;
+        out.place = left ? Place::Game : players && map ? Place::Pregame : Place::Hub;
+    } else {
+        const bool ours = bedwars || title.empty();
+        out.place = ours && teams ? Place::Game : ours && players && map ? Place::Pregame : Place::Hub;
+    }
+    return out;
 }
 
 char TeamColorCode(const std::string& formatted) {

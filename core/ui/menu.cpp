@@ -90,45 +90,63 @@ void DrawSetup() {
 }
 
 void DrawOverlayPage() {
-    c::BeginPage(ICON_TABLE_2, "Overlay", "Everyone in your Bed Wars lobby with their stats, and the tab list");
+    c::BeginPage(ICON_TABLE_2, "Overlay", "Everyone in your lobby with their stats, and the tab list");
     DrawSetup();
     bool changed = false;
-    c::Section("Bed Wars overlay");
+    using stats::GameMode;
+    c::Section("Player overlay");
     changed |= c::Switch("Show the overlay", "Fills in when a game starts, or when you type /who", &Cfg().overlayVisible);
     changed |= c::KeyBind("Overlay key", "Shows and hides the overlay in game. Backspace for no key", &Cfg().overlayKey, true);
     if (Cfg().overlayKey) changed |= c::Switch("Only while held", "Otherwise each press shows or hides it", &Cfg().overlayHold);
     changed |= c::Switch("Hide during games", "It shows when the game starts, then gets out of the way", &Cfg().overlayAutoHide);
     if (Cfg().overlayAutoHide)
         changed |= c::Slider("Hide after", "The overlay key brings it back", &Cfg().overlayHideAfter, 5.f, 120.f, "%.0f s");
+    const GameMode shown = columns::Shown().mode;
     changed |= c::Segmented("Order", "Teams together with their colour, or the biggest threat first", &Cfg().overlaySort,
-                            {"Team", "FKDR", "Stars", "Tagged"});
+                            {"Team", stats::RatioName(shown), shown == GameMode::Duels ? "Wins" : "Stars", "Tagged"});
     changed |= c::Switch("Compact rows", "Tighter rows here and in the tab list", &Cfg().compactRows);
-    if (c::Block("Columns", "Click to show or hide, drag to reorder. Windows under 720p leave out Finals, Wins, Beds and BBLR"))
-        changed |= columns::Chooser("overlay", Cfg().overlayColumns, false);
-    changed |= c::Switch("FKDR in chat", "A coloured [FKDR] before each player's chat line", &Cfg().chatTags);
+    changed |= c::Switch("Stats in chat", "A coloured [FKDR] before each player's chat line. KDR in SkyWars, WLR in Duels", &Cfg().chatTags);
 
     c::Section("Tab list");
     int mode = 2 - Cfg().tabMode;
-    if (c::Segmented("Tab list", "Gooseify's own list, the game's with stars and FKDR added, or the game's unchanged", &mode,
+    if (c::Segmented("Tab list", "Gooseify's own list, the game's with stats added, or the game's unchanged", &mode,
                      {"Gooseify", "Game's + stats", "Game's own"})) {
         Cfg().tabMode = 2 - mode;
         changed = true;
     }
     if (Cfg().tabMode == 2) {
         changed |= c::Slider("Size", nullptr, &Cfg().tabScale, 0.6f, 2.0f, "%.1fx");
-        if (c::Block("Columns", "Click to show or hide, drag to reorder")) changed |= columns::Chooser("tab", Cfg().tabColumns, true);
     }
 
-    c::Section("Colours");
-    if (c::Block("FKDR steps", "Where FKDR changes colour, from grey to red")) {
+    c::Section("Columns and colours");
+    int edited = (int)shown;
+    if (c::Segmented("Mode", "The overlay and tab list change with the game you're in. Each mode has its own columns", &edited,
+                     {stats::Name(GameMode::Bedwars), stats::Name(GameMode::SkyWars), stats::Name(GameMode::Duels)}))
+        columns::Show((GameMode)edited);
+    if (c::Block("Overlay columns", "Click to show or hide, drag to reorder. Windows under 720p leave some totals out"))
+        changed |= columns::Chooser("overlay", shown, false);
+    if (Cfg().tabMode == 2 && c::Block("Tab list columns", "The same for Gooseify's tab list"))
+        changed |= columns::Chooser("tab", shown, true);
+    // Where a figure changes colour. Each mode has its own, since what counts as good differs.
+    auto steps = [&](const char* label, const char* desc, float (&v)[4], float speed, float most, const char* format) {
+        if (!c::Block(label, desc)) return;
         ImGui::SetNextItemWidth(c::Px(320));
-        ImGui::DragFloat4("##fkdr", Cfg().fkdrSteps, 0.05f, 0, 100, "%.1f");
+        ImGui::PushID(label);
+        ImGui::DragFloat4("##steps", v, speed, 0, most, format);
         changed |= ImGui::IsItemDeactivatedAfterEdit();  // saved once it's let go
+        ImGui::PopID();
+    };
+    const bool all = c::Searching();  // a search finds every mode's
+    if (all || shown == GameMode::Bedwars) {
+        steps("FKDR steps", "Where FKDR changes colour, from grey to red", Cfg().fkdrSteps, 0.05f, 100, "%.1f");
+        steps("Star steps", "The same for stars", Cfg().starSteps, 5, 5000, "%.0f");
     }
-    if (c::Block("Star steps", "The same for stars")) {
-        ImGui::SetNextItemWidth(c::Px(320));
-        ImGui::DragFloat4("##stars", Cfg().starSteps, 5, 0, 5000, "%.0f");
-        changed |= ImGui::IsItemDeactivatedAfterEdit();
+    if (all || shown == GameMode::SkyWars) {
+        steps("KDR steps", "Where KDR changes colour, from grey to red", Cfg().kdrSteps, 0.05f, 100, "%.1f");
+        steps("SkyWars star steps", "The same for stars", Cfg().skyStarSteps, 1, 5000, "%.0f");
+    }
+    if (all || shown == GameMode::Duels) {
+        steps("WLR steps", "Where WLR changes colour, from grey to red", Cfg().wlrSteps, 0.05f, 100, "%.1f");
     }
     if (changed) SaveConfig();
     c::EndPage();
@@ -332,11 +350,11 @@ void DrawHistoryPage() {
             lastTime = ImGui::GetTime();
         }
         if (list.empty()) ImGui::TextColored(T().textDim, "Nobody yet. Players are added when a game starts");
-        if (!list.empty() && ImGui::BeginTable("enc", 4,
+        if (!list.empty() && ImGui::BeginTable("enc", 5,
                                                ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
                                                {0, c::Px(280)})) {
             ImGui::TableSetupScrollFreeze(0, 1);
-            for (const char* h : {"Player", "Games", "Last seen", "First seen"}) ImGui::TableSetupColumn(h);
+            for (const char* h : {"Player", "Games", "Last game", "Last seen", "First seen"}) ImGui::TableSetupColumn(h);
             HeadersRow();
             for (const auto& e : list) {
                 ImGui::TableNextRow();
@@ -344,6 +362,8 @@ void DrawHistoryPage() {
                 ImGui::TextUnformatted(e.name.c_str());
                 ImGui::TableNextColumn();
                 ImGui::Text("%d", e.games);
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(stats::Name(e.mode));
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(Ago(e.last).c_str());
                 ImGui::TableNextColumn();
@@ -416,7 +436,7 @@ void DrawAboutPage() {
     c::Section(nullptr);
     if (c::Visible("Gooseify", nullptr)) {
         const float w = ImGui::CalcTextSize(GOOSE_VERSION).x;
-        c::RowStart("Gooseify", "Stats, HUDs and alerts for Hypixel Bed Wars on 1.8.9", w);
+        c::RowStart("Gooseify", "Stats, HUDs and alerts for Hypixel Bed Wars, SkyWars and Duels on 1.8.9", w);
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(T().textSoft, "%s", GOOSE_VERSION);
         c::RowEnd();

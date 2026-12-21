@@ -12,13 +12,16 @@ namespace goose::ui {
 ImVec4 Rgb(unsigned rgb, float alpha = 1);  // 0xRRGGBB
 ImVec4 FkdrColor(double fkdr);
 ImVec4 StarColor(double stars);
+// The colour for a mode's own ratio (FKDR, KDR, WLR) and for its stars, each on its own scale.
+ImVec4 RatioColor(stats::GameMode mode, double v);
+ImVec4 StarColor(stats::GameMode mode, double stars);
 ImVec4 PingColor(int ms);
 std::string Ago(long long unixSeconds);  // "5m ago"
 std::string PingAge(const std::string& day);  // "2026-11-28" -> "23d"; empty if today
 const char* Roman(int n);
 
-void DrawTags(const stats::BedwarsStats& s);  // coloured badges, details on hover; "?" if a service couldn't answer
-void DrawWinstreak(const stats::BedwarsStats& r);
+void DrawTags(const stats::PlayerStats& s);  // coloured badges, details on hover; "?" if a service couldn't answer
+void DrawWinstreak(const stats::PlayerStats& r);  // Bed Wars'
 
 // Text with Minecraft's section-sign colour codes. defaultColor is 0xRRGGBB.
 std::string McPlain(const std::string& s);  // codes removed

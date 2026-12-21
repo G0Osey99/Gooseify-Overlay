@@ -50,10 +50,10 @@ enum class Result { Ok, Skip, Retry, Fail, BadKey };
 
 using ActiveFn = bool (*)(const Keys&);
 using FetchFn = Result (*)(const Job&, const Keys&, std::string& err);
-using ClearFn = void (*)(BedwarsStats&);
+using ClearFn = void (*)(PlayerStats&);
 
 struct Provider {
-    unsigned bit;  // in BedwarsStats::tagsPending and tagsFailed
+    unsigned bit;  // in PlayerStats::tagsPending and tagsFailed
     const char* name;
     int intervalMs;
     ActiveFn active;
@@ -96,7 +96,7 @@ Result FromStatus(const http::Response& r, std::string& err) {
 }
 
 void SetTags(const Job& job, const char* source, unsigned bit, std::vector<Tag> tags) {
-    stats::Update(job.name, [&](BedwarsStats& s) {
+    stats::Update(job.name, [&](PlayerStats& s) {
         if (s.uuid != job.uuid) return;  // the cache moved on to someone else with this name
         std::erase_if(s.tags, [&](const Tag& t) { return t.source == source; });
         for (auto& t : tags) s.tags.push_back(std::move(t));
@@ -134,7 +134,7 @@ Result Urchin(const Job& job, const Keys& k, std::string& err) {
     int a = parse::FindDelta(*delta, "final_kills_bedwars", fk);
     int b = parse::FindDelta(*delta, "final_deaths_bedwars", fd);
     if (a < 0 || b < 0) return Result::Ok;  // the month started before Urchin's first snapshot
-    stats::Update(job.name, [&](BedwarsStats& s) {
+    stats::Update(job.name, [&](PlayerStats& s) {
         if (s.uuid != job.uuid) return;
         s.monthlyFinals = (int)fk;
         s.monthlyFinalDeaths = (int)fd;
@@ -261,7 +261,7 @@ Result Bordic(const Job& job, const Keys& k, std::string& err) {
     if (askTags) result = BordicTags(job, k, tags, err);
     else if (!known) return Result::Skip;
 
-    stats::Update(job.name, [&](BedwarsStats& s) {
+    stats::Update(job.name, [&](PlayerStats& s) {
         if (s.uuid != job.uuid) return;
         if (askTags && result == Result::Ok) {
             std::erase_if(s.tags, [](const Tag& t) { return t.source == "Bordic"; });
@@ -284,7 +284,7 @@ Result Bordic(const Job& job, const Keys& k, std::string& err) {
 }
 
 // What Bordic's profile added, for when that's turned off.
-void ClearBordicProfile(BedwarsStats& s) {
+void ClearBordicProfile(PlayerStats& s) {
     s.pingAvg = s.pingMin = s.pingMax = -1;
     s.pingDay.clear();
     if (!s.winstreakFromBordic) return;
@@ -292,15 +292,15 @@ void ClearBordicProfile(BedwarsStats& s) {
     s.winstreakFromBordic = s.winstreakApprox = false;
 }
 
-Provider g_urchin{kUrchin, "Urchin", 600, [](const Keys& k) { return !k.urchin.empty(); }, Urchin, [](BedwarsStats& s) {
+Provider g_urchin{kUrchin, "Urchin", 600, [](const Keys& k) { return !k.urchin.empty(); }, Urchin, [](PlayerStats& s) {
                       std::erase_if(s.tags, [](const Tag& t) { return t.source == "Urchin"; });
                       s.monthlyFinals = s.monthlyFinalDeaths = -1;
                   }};
 Provider g_xadia{kXadia, "Xadia", 550, [](const Keys& k) { return !k.xadia.empty(); }, Xadia,
-                 [](BedwarsStats& s) { std::erase_if(s.tags, [](const Tag& t) { return t.source == "Xadia"; }); }};
+                 [](PlayerStats& s) { std::erase_if(s.tags, [](const Tag& t) { return t.source == "Xadia"; }); }};
 Provider g_watcher{kWatcher, "Watcher", 1100, [](const Keys& k) { return !k.watcher.empty(); }, Watcher,
-                   [](BedwarsStats& s) { std::erase_if(s.tags, [](const Tag& t) { return t.source == "Watcher"; }); }};
-Provider g_bordic{kBordic, "Bordic", 400, [](const Keys& k) { return k.bordicOn || !k.bordic.empty(); }, Bordic, [](BedwarsStats& s) {
+                   [](PlayerStats& s) { std::erase_if(s.tags, [](const Tag& t) { return t.source == "Watcher"; }); }};
+Provider g_bordic{kBordic, "Bordic", 400, [](const Keys& k) { return k.bordicOn || !k.bordic.empty(); }, Bordic, [](PlayerStats& s) {
                       std::erase_if(s.tags, [](const Tag& t) { return t.source == "Bordic"; });
                       ClearBordicProfile(s);
                   }};
@@ -311,7 +311,7 @@ bool GivesTags(const Provider& p, const Keys& k) { return p.active(k) && (p.bit 
 
 // A job is over (or will be retried): if the service never answered for its tags, say so.
 void CloseJob(const Provider& p, const Job& job, Result r) {
-    stats::Update(job.name, [&](BedwarsStats& s) {
+    stats::Update(job.name, [&](PlayerStats& s) {
         if (s.uuid != job.uuid || !(s.tagsPending & p.bit)) return;
         if (r != Result::Skip) s.tagsFailed |= p.bit;
         if (r != Result::Retry) s.tagsPending &= ~p.bit;
@@ -402,7 +402,7 @@ void Enqueue(const std::string& name, const std::string& uuid, unsigned services
         if (!(services & p->bit) || !p->active(keys)) continue;
         // Marked before it's queued, so the answer can't come first.
         if (GivesTags(*p, keys))
-            stats::Update(name, [&](BedwarsStats& s) {
+            stats::Update(name, [&](PlayerStats& s) {
                 if (s.uuid != uuid) return;
                 s.tagsPending |= p->bit;
                 s.tagsFailed &= ~p->bit;
@@ -458,7 +458,7 @@ void ApplyConfig() {
         }
         if (!GivesTags(p, next) || (!next.monthly && i == 0))
             for (const auto& [name, uuid] : players)
-                stats::Update(name, [&](BedwarsStats& s) {
+                stats::Update(name, [&](PlayerStats& s) {
                     if (!GivesTags(p, next)) {
                         s.tagsPending &= ~p.bit;
                         s.tagsFailed &= ~p.bit;

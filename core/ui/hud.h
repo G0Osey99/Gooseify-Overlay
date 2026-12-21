@@ -29,7 +29,7 @@ bool& Visible(Id id);      // the HUD's on/off setting
 // and while the menu is open with nothing live to show, so settings can be seen right away).
 bool Begin(Id id, bool menuOpen, bool hasData);
 bool Sample();
-void Header(const std::string& detail = {});
+void Header(const std::string& detail = {}, const char* title = nullptr);  // title: instead of the HUD's own
 void Empty(const char* text);  // what will appear, and when
 void End();
 // Where the HUD was last frame (for HUDs that place more windows around themselves).

@@ -1,5 +1,6 @@
 // Session Stats: your numbers since the session started, against your overall.
 #include "ui/screens.h"
+#include "ui/columns.h"
 #include "ui/hud.h"
 #include "ui/icons.h"
 #include "ui/sample.h"
@@ -32,8 +33,6 @@
 namespace goose::ui {
 
 namespace {
-double Ratio(int a, int b) { return b ? (double)a / b : a; }
-
 // One "label  session (overall)" row; the session value is green when it beats your overall ratio.
 void RatioRow(const char* label, double session, double overall) {
     ImGui::TableNextRow();
@@ -72,26 +71,40 @@ void DrawSession(bool menuOpen) {
     }
     const auto& d = v.delta;
     const auto& o = v.overall;
+    const stats::Playing now = hud::Sample() ? columns::Shown() : chat::NowPlaying();
+    const bool bedwars = now.mode == stats::GameMode::Bedwars, skywars = now.mode == stats::GameMode::SkyWars;
+    // SkyWars' and Duels' figures; Bed Wars has its own.
+    const stats::Record& session = skywars ? d.sky.all : d.duels.Of(now.duel);
+    const stats::Record& overall = skywars ? o.sky.all : o.duels.Of(now.duel);
+    const int games = bedwars ? d.wins + d.losses : session.Games(), streak = bedwars ? o.winstreak : overall.winstreak;
     char detail[96];
-    snprintf(detail, sizeof detail, "%lld:%02lld:%02lld  \xC2\xB7  %d games  \xC2\xB7  WS %s", v.seconds / 3600,
-             v.seconds / 60 % 60, v.seconds % 60, d.wins + d.losses,
-             o.winstreak < 0 ? "?" : std::to_string(o.winstreak).c_str());
-    hud::Header(detail);
+    snprintf(detail, sizeof detail, "%lld:%02lld:%02lld  \xC2\xB7  %d games", v.seconds / 3600, v.seconds / 60 % 60,
+             v.seconds % 60, games);
+    std::string line = detail;
+    if (!skywars) line += "  \xC2\xB7  WS " + (streak < 0 ? "?" : std::to_string(streak));  // SkyWars has none
+    hud::Header(line, bedwars ? nullptr : (stats::Title(now) + " session").c_str());
     if (ImGui::BeginTable("session", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn("");
         ImGui::TableSetupColumn("Session");
         ImGui::TableSetupColumn("Overall");
         HeadersRow();
-        RatioRow("FKDR", Ratio(d.finals, d.finalDeaths), o.Fkdr());
-        RatioRow("WLR", Ratio(d.wins, d.losses), o.Wlr());
-        RatioRow("BBLR", Ratio(d.beds, d.bedsLost), o.Bblr());
-        CountRow("Finals", d.finals, d.finalDeaths);
-        CountRow("Wins", d.wins, d.losses);
-        CountRow("Beds", d.beds, d.bedsLost);
+        if (bedwars) {
+            RatioRow("FKDR", d.Fkdr(), o.Fkdr());
+            RatioRow("WLR", d.Wlr(), o.Wlr());
+            RatioRow("BBLR", d.Bblr(), o.Bblr());
+            CountRow("Finals", d.finals, d.finalDeaths);
+            CountRow("Wins", d.wins, d.losses);
+            CountRow("Beds", d.beds, d.bedsLost);
+        } else {
+            RatioRow("KDR", session.Kdr(), overall.Kdr());
+            RatioRow("WLR", session.Wlr(), overall.Wlr());
+            CountRow("Kills", session.kills, session.deaths);
+            CountRow("Wins", session.wins, session.losses);
+        }
         ImGui::EndTable();
     }
     if (!v.status.empty()) ImGui::TextDisabled("%s", v.status.c_str());
-    else if (v.updatedAgo >= 0) ImGui::TextDisabled("%supdated %llds ago", v.live ? "live from chat, API " : "", v.updatedAgo);
+    else if (v.updatedAgo >= 0) ImGui::TextDisabled("%supdated %llds ago", v.live && bedwars ? "live from chat, API " : "", v.updatedAgo);
     if (menuOpen && !hud::Sample() && !hud::Editing() && ImGui::SmallButton("Reset session")) session::Reset();
     hud::End();
 }

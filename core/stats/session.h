@@ -3,7 +3,7 @@
 
 #include "stats/hypixel.h"
 
-// Session Stats: your own Bed Wars stats now, minus what they were when the session started.
+// Session Stats: your own stats now, in every mode, minus what they were when the session started.
 // Saved to session.json, so re-injecting within 2 hours continues the same session.
 namespace goose::session {
 
@@ -12,9 +12,9 @@ struct View {
     std::string status;            // shown while not ready, or the last error
     long long seconds = 0;         // session length
     long long updatedAgo = -1;     // seconds since the last successful refresh
-    bool live = false;             // in a game, counting finals and beds from chat
-    stats::BedwarsStats overall;   // latest numbers from Hypixel
-    stats::BedwarsStats delta;     // this session only (winstreak is the current one)
+    bool live = false;             // in a Bed Wars game, counting finals and beds from chat
+    stats::PlayerStats overall;   // latest numbers from Hypixel
+    stats::PlayerStats delta;     // this session only (winstreaks are the current ones)
 };
 
 void Start();
@@ -23,7 +23,7 @@ void SetSelf(const std::string& name);  // from the game's session, once known
 void Refresh();                         // refresh in a few seconds (a game ended, you were eliminated, you left)
 void Reset();                           // start a new session from the latest numbers
 
-// Live counting from chat, so the HUD moves the moment something happens instead of when
+// Live counting from chat (Bed Wars only), so the HUD moves the moment something happens instead of when
 // Hypixel saves the game. Once the API catches up, its numbers take over (no double counting).
 enum class Event { Final, FinalDeath, Bed, BedLost };
 void GameStarted();   // "Protect your bed..." line

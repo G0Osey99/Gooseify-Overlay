@@ -26,6 +26,8 @@ std::string g_server;
 std::vector<PartyJoin> g_parties;
 std::atomic<Source> g_source{Source::Log};
 std::atomic<Place> g_place{Place::Unknown};
+std::atomic<stats::GameMode> g_mode{stats::GameMode::Bedwars};
+std::atomic<int> g_duel{0};
 std::string g_sidebarServer;  // guarded by g_mu
 
 // The key encounters count games by: the server from "Sending you to", else the sidebar's id.
@@ -111,7 +113,7 @@ void NotifyFromChat(const std::string& msg) {
 void CountForSession(const std::string& msg) {
     if (msg.find(": ") != std::string::npos) return;
     const std::string self = session::Self();
-    if (self.empty()) return;
+    if (self.empty() || g_mode != stats::GameMode::Bedwars) return;
 
     const bool isFinal = msg.size() >= 11 && msg.compare(msg.size() - 11, 11, "FINAL KILL!") == 0;
     if (isFinal) {
@@ -132,7 +134,8 @@ void OnMessage(const std::string& text, int tick) {
     std::smatch m;
 
     if (msg.find("Protect your bed and destroy the enemy beds.") != std::string::npos) {
-        session::GameStarted();
+        // A Bed Wars duel says this too, but counts towards Duels.
+        if (g_mode == stats::GameMode::Bedwars) session::GameStarted();
         autoplay::GameStarted();
         return;
     }
@@ -176,7 +179,7 @@ void OnMessage(const std::string& text, int tick) {
             const bool inGame = g_place == Place::Game || g_place == Place::Pregame || g_server.rfind("mini", 0) == 0;
             if (inGame) key = GameKey();
         }
-        if (!key.empty()) encounters::Record(names, key, session::Self());
+        if (!key.empty()) encounters::Record(names, key, session::Self(), CurrentMode());
     } else if (std::regex_match(msg, m, quit)) {
         std::lock_guard lock(g_mu);
         g_players.erase(std::remove(g_players.begin(), g_players.end(), m[1].str()), g_players.end());
@@ -220,14 +223,18 @@ std::vector<PartyJoin> Parties() {
     return g_parties;
 }
 
-void SetPlace(Place p, const std::string& serverId) {
+void SetPlace(Place p, const std::string& serverId, stats::GameMode mode, int duel) {
+    if (p != Place::Unknown) {  // no sidebar for a moment says nothing about the mode
+        const bool sameMode = g_mode.exchange(mode) == mode, sameDuel = g_duel.exchange(duel) == duel;
+        if (!sameMode || !sameDuel) GLOG("mode: %s%s%s", stats::Name(mode), duel ? ", " : "", duel ? stats::DuelName(duel) : "");
+    }
     const Place old = g_place.exchange(p);
     std::lock_guard lock(g_mu);
     if (!serverId.empty()) g_sidebarServer = serverId;
     if (old == p) return;
     GLOG("place: %s%s%s", Name(p), serverId.empty() ? "" : " on ", serverId.c_str());
-    // Leaving a Bed Wars game or pregame for a hub: those players are gone. (Other games' sidebars
-    // also read as "hub", so a /who there is kept unless you came from Bed Wars.)
+    // Leaving a game or pregame for a hub: those players are gone. (Games Gooseify doesn't cover also
+    // read as "hub", so a /who there is kept unless you came from one it does.)
     if (p == Place::Hub && (old == Place::Game || old == Place::Pregame)) {
         g_players.clear();
         g_parties.clear();
@@ -236,6 +243,8 @@ void SetPlace(Place p, const std::string& serverId) {
 }
 
 Place CurrentPlace() { return g_place; }
+stats::GameMode CurrentMode() { return g_mode; }
+int CurrentDuel() { return g_duel; }
 
 std::string CurrentGameKey() {
     std::lock_guard lock(g_mu);
@@ -264,7 +273,7 @@ void SetPlayersFromTab(const std::vector<stats::LobbyPlayer>& players) {
         key = GameKey();
     }
     stats::SetLobby(players);
-    if (!key.empty()) encounters::Record(names, key, session::Self());
+    if (!key.empty()) encounters::Record(names, key, session::Self(), CurrentMode());
 }
 
 void KeepStatsFresh() {

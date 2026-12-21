@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "config.h"
+#include "game/chat.h"
 #include "imgui_internal.h"
 #include "stats/session.h"
 #include "ui/icons.h"
@@ -15,18 +16,23 @@
 namespace goose::ui::columns {
 
 const std::vector<Column>& All() {
+    constexpr unsigned kBed = 1, kSky = 2, kDuels = 4;
     static const std::vector<Column> all = {
         {"hp", "HP", "Health", true},
         {"seen", "Seen", "Games together before"},
-        {"stars", "Stars", "Stars"},
-        {"fkdr", "FKDR", "FKDR"},
-        {"mfkdr", "MFKDR", "Monthly FKDR (Urchin)"},
+        {"stars", "Stars", "Stars", false, kBed | kSky},
+        {"title", "Title", "Title for this duel type, from its wins", false, kDuels},
+        {"fkdr", "FKDR", "FKDR", false, kBed},
+        {"mfkdr", "MFKDR", "Monthly FKDR (Urchin)", false, kBed},
+        {"kdr", "KDR", "Kills/deaths", false, kSky | kDuels},
         {"wlr", "WLR", "Win/loss ratio"},
-        {"bblr", "BBLR", "Beds broken/lost"},
-        {"finals", "Finals", "Final kills"},
+        {"bblr", "BBLR", "Beds broken/lost", false, kBed},
+        {"finals", "Finals", "Final kills", false, kBed},
+        {"kills", "Kills", "Kills", false, kSky | kDuels},
         {"wins", "Wins", "Wins"},
-        {"beds", "Beds", "Beds broken"},
-        {"ws", "WS", "Winstreak"},
+        {"beds", "Beds", "Beds broken", false, kBed},
+        {"ws", "WS", "Winstreak", false, kBed | kDuels},
+        {"best", "Best WS", "Best winstreak", false, kDuels},
         {"ping", "Ping", "Ping (Bordic)"},
         {"tags", "Tags", "Blacklist tags"},
     };
@@ -39,19 +45,37 @@ const Column* Find(const std::string& id) {
     return nullptr;
 }
 
-std::vector<const Column*> Visible(const std::vector<std::string>& configured, bool tab) {
+std::vector<std::string>& Configured(stats::GameMode mode, bool tab) {
+    Config& c = Cfg();
+    if (mode == stats::GameMode::SkyWars) return tab ? c.skywarsTabColumns : c.skywarsColumns;
+    if (mode == stats::GameMode::Duels) return tab ? c.duelsTabColumns : c.duelsColumns;
+    return tab ? c.tabColumns : c.overlayColumns;
+}
+
+namespace {
+int g_shown = -1;  // a stats::GameMode picked in the menu; -1: the one being played
+}
+stats::Playing Shown() {
+    const stats::Playing now = chat::NowPlaying();
+    return g_shown < 0 || g_shown == (int)now.mode ? now : stats::Playing{(stats::GameMode)g_shown, 0};
+}
+void Show(stats::GameMode mode) { g_shown = (int)mode; }
+void ShowPlayed() { g_shown = -1; }
+
+std::vector<const Column*> Visible(stats::GameMode mode, bool tab) {
     const Config& c = Cfg();
     const bool monthly = !c.urchinKey.empty() && c.urchinMonthly;
     const bool tags = !c.urchinKey.empty() || !c.xadiaKey.empty() || !c.watcherKey.empty() || !c.bordicKey.empty();
     // Below 720p the overlay would cover half the screen: leave out the totals, keep the ratios.
     const bool small = !tab && Font().height > 0 && Font().height < 720;
     std::vector<const Column*> out;
-    for (const auto& id : configured) {
+    for (const auto& id : Configured(mode, tab)) {
         const Column* col = Find(id);
-        if (!col || (col->tabOnly && !tab) || (id == "mfkdr" && !monthly) || (id == "tags" && !tags) ||
+        if (!col || !col->In(mode) || (col->tabOnly && !tab) || (id == "mfkdr" && !monthly) || (id == "tags" && !tags) ||
             (id == "ping" && !c.bordicWinstreak))
             continue;
-        if (small && (id == "finals" || id == "wins" || id == "beds" || id == "bblr")) continue;
+        const bool total = id == "finals" || id == "beds" || id == "bblr" || id == "kills" || (id == "wins" && mode != stats::GameMode::Duels);
+        if (small && total) continue;
         out.push_back(col);
     }
     return out;
@@ -62,10 +86,10 @@ float RowPaddingY() { return Cfg().compactRows || (Font().height > 0 && Font().h
 namespace {
 
 // A placeholder bar while a player's stats load.
-void Skeleton(float width) {
+void Skeleton(float width, bool right) {
     const float h = ImGui::GetTextLineHeight();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    p.x += (std::max)(0.f, ImGui::GetContentRegionAvail().x - width);
+    if (right) p.x += (std::max)(0.f, ImGui::GetContentRegionAvail().x - width);
     const ImVec2 a{p.x, p.y + h * 0.25f}, b{p.x + width, p.y + h * 0.75f};
     ImGui::GetWindowDrawList()->AddRectFilled(a, b, ImGui::GetColorU32(ImVec4{1, 1, 1, 0.08f}), h * 0.25f);
     ImGui::Dummy({width, h});
@@ -110,13 +134,16 @@ void TeamStripe(char team) {
     w->DrawList->AddRectFilled({x, y + 1}, {x + 3, y + h - 1}, ImGui::GetColorU32(Rgb(T().mcPalette[idx])), 1.5f);
 }
 
-void DrawCells(const Row& r, const std::vector<const Column*>& cols, bool menuOpen) {
-    const stats::BedwarsStats& s = *r.s;
+void DrawCells(const Row& r, const std::vector<const Column*>& cols, const stats::Playing& now, bool menuOpen) {
+    const stats::PlayerStats& s = *r.s;
+    const bool bedwars = now.mode == stats::GameMode::Bedwars;
+    const stats::Record& rec = now.mode == stats::GameMode::SkyWars ? s.sky.all : s.duels.Of(now.duel);  // unused in Bed Wars
+    const ImVec4 plain = r.self ? T().textBright : T().text;
     const bool ok = s.state == stats::State::Ok;
     const float skeleton = ImGui::GetFontSize() * 1.6f;
     // Placeholder bars only while stats are coming: names in hubs and pregame lobbies aren't looked up.
-    auto pending = [&] {
-        if (s.requested) Skeleton(skeleton);
+    auto pending = [&](const Column& col) {
+        if (s.requested) Skeleton(skeleton, RightAligned(col));
         else RightText(T().textUnknown, "-");
     };
     bool stateShown = false;  // the row's state is said once, in the first stats column
@@ -149,12 +176,12 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, bool menuOp
         }
         if (!ok) {
             if (stateShown) {
-                if (s.state == stats::State::Pending) pending();
+                if (s.state == stats::State::Pending) pending(*col);
                 continue;
             }
             stateShown = true;
             switch (s.state) {
-                case stats::State::Pending: pending(); break;
+                case stats::State::Pending: pending(*col); break;
                 case stats::State::Nicked: Badge("Nick", T().bad); break;
                 case stats::State::NoKey: RightText(T().textUnknown, "-"); break;  // DrawKeyProblem says why
                 case stats::State::Error: {
@@ -177,23 +204,42 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, bool menuOp
             }
             continue;
         }
-        if (id == "stars") Number((int)s.stars, StarColor(s.stars));
-        else if (id == "fkdr") Ratio(s.Fkdr(), FkdrColor(s.Fkdr()));
+        if (id == "stars") {
+            const double stars = bedwars ? s.stars : s.sky.stars;
+            Number((int)stars, StarColor(now.mode, stars));
+        } else if (id == "title") {
+            const stats::DuelTitle title = stats::TitleFor(now.duel, rec.wins);
+            if (title.text.empty()) ImGui::TextColored(T().textUnknown, "-");
+            else {
+                // Minecraft's dark red and dark green are hard to read on the panel, so they're lightened.
+                ImVec4 color = TeamColor(title.color);
+                if (color.x * 0.3f + color.y * 0.6f + color.z * 0.1f < 0.4f) color = ImLerp(color, ImVec4{1, 1, 1, 1}, 0.4f);
+                ImGui::TextColored(color, "%s", title.text.c_str());
+            }
+        } else if (id == "fkdr") Ratio(s.Fkdr(), FkdrColor(s.Fkdr()));
         else if (id == "mfkdr") {
             if (!s.HasMonthly() || (s.monthlyFinals == 0 && s.monthlyFinalDeaths == 0))
                 RightText(T().textUnknown, "-");
             else
                 Ratio(s.Mfkdr(), FkdrColor(s.Mfkdr()));
-        } else if (id == "wlr") Ratio(s.Wlr(), r.self ? T().textBright : T().text);
-        else if (id == "bblr") Ratio(s.Bblr(), r.self ? T().textBright : T().text);
+        } else if (id == "wlr") {
+            const double wlr = bedwars ? s.Wlr() : rec.Wlr();
+            Ratio(wlr, now.mode == stats::GameMode::Duels ? RatioColor(now.mode, wlr) : plain);
+        } else if (id == "kdr") Ratio(rec.Kdr(), now.mode == stats::GameMode::SkyWars ? RatioColor(now.mode, rec.Kdr()) : plain);
+        else if (id == "bblr") Ratio(s.Bblr(), plain);
+        else if (id == "kills") Number(rec.kills, T().text);
         else if (id == "finals") Number(s.finals, T().text);
-        else if (id == "wins") Number(s.wins, T().text);
+        else if (id == "wins") Number(bedwars ? s.wins : rec.wins, T().text);
         else if (id == "beds") Number(s.beds, T().text);
-        else if (id == "ws") DrawWinstreak(s);
+        else if (id == "ws" && bedwars) DrawWinstreak(s);
+        else if (id == "ws" || id == "best") {
+            const int ws = id == "ws" ? rec.winstreak : rec.bestWinstreak;
+            RightText(ws < 0 ? T().textUnknown : T().text, ws < 0 ? "?" : std::to_string(ws));  // "?": hidden
+        }
     }
 }
 
-void DrawTeams(const std::vector<Team>& teams) {
+void DrawTeams(const std::vector<Team>& teams, stats::GameMode mode) {
     if (teams.empty()) return;
     const float gap = ImGui::GetFontSize() * 0.9f, inner = ImGui::GetFontSize() * 0.35f;
     ImGui::TextColored(T().textDim, "Teams");
@@ -201,10 +247,12 @@ void DrawTeams(const std::vector<Team>& teams) {
         ImGui::SameLine(0, gap);
         const ImVec2 from = ImGui::GetCursorScreenPos();
         ImGui::PushFont(FontFor(Font().hudStrong));
-        ImGui::TextColored(TeamColor(t.team), "%c", t.letter ? t.letter : '?');
+        // Duels don't all have team letters.
+        const std::string name = t.letter ? std::string(1, t.letter) : t.self ? "You" : teams.size() == 2 ? "Them" : "?";
+        ImGui::TextColored(TeamColor(t.team), "%s", name.c_str());
         ImGui::PopFont();
         ImGui::SameLine(0, inner);
-        if (t.known) ImGui::TextColored(FkdrColor(t.fkdr), "%.2f", t.fkdr);
+        if (t.known) ImGui::TextColored(RatioColor(mode, t.ratio), "%.2f", t.ratio);
         else ImGui::TextColored(T().textUnknown, "-");
         if (t.self) {
             const ImVec2 to = ImGui::GetItemRectMax();
@@ -220,19 +268,20 @@ void DrawKeyProblem() {
                                                                       : "Add your Hypixel API key in the menu to see stats");
 }
 
-bool Chooser(const char* id, std::vector<std::string>& configured, bool tab) {
+bool Chooser(const char* id, stats::GameMode mode, bool tab) {
+    std::vector<std::string>& configured = Configured(mode, tab);
     bool changed = false;
     ImGui::PushID(id);
     // Shown columns first, in their order (draggable), then the hidden ones.
     std::vector<std::string> order = configured;
     for (const auto& c : All())
-        if ((!c.tabOnly || tab) && std::find(order.begin(), order.end(), c.id) == order.end()) order.push_back(c.id);
+        if ((!c.tabOnly || tab) && c.In(mode) && std::find(order.begin(), order.end(), c.id) == order.end()) order.push_back(c.id);
     const float pad = ImGui::GetStyle().FramePadding.x;
     float x = 0;
     const float avail = ImGui::GetContentRegionAvail().x;
     for (size_t i = 0; i < order.size(); ++i) {
         const Column* col = Find(order[i]);
-        if (!col) continue;
+        if (!col || !col->In(mode)) continue;
         const bool on = std::find(configured.begin(), configured.end(), order[i]) != configured.end();
         const float w = ImGui::CalcTextSize(col->header).x + pad * 2 + ImGui::GetFontSize() * 1.4f;
         if (i && x + w < avail) ImGui::SameLine(0, 6);

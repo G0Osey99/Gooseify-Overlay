@@ -153,6 +153,10 @@ void LoadConfig() {
         };
         readList("overlayColumns", g_cfg.overlayColumns);
         readList("tabColumns", g_cfg.tabColumns);
+        readList("skywarsColumns", g_cfg.skywarsColumns);
+        readList("skywarsTabColumns", g_cfg.skywarsTabColumns);
+        readList("duelsColumns", g_cfg.duelsColumns);
+        readList("duelsTabColumns", g_cfg.duelsTabColumns);
         g_cfg.overlaySort = std::clamp(Value(j, "overlaySort", 0), 0, 3);
         g_cfg.compactRows = Value(j, "compactRows", false);
         auto readSteps = [&](const char* key, float (&out)[4]) {
@@ -164,6 +168,9 @@ void LoadConfig() {
         };
         readSteps("fkdrSteps", g_cfg.fkdrSteps);
         readSteps("starSteps", g_cfg.starSteps);
+        readSteps("kdrSteps", g_cfg.kdrSteps);
+        readSteps("skyStarSteps", g_cfg.skyStarSteps);
+        readSteps("wlrSteps", g_cfg.wlrSteps);
         g_cfg.snapHuds = Value(j, "snapHuds", true);
         g_cfg.developer = Value(j, "developer", false);
         g_cfg.menuScale = std::clamp(Value(j, "menuScale", 1.0f), 0.75f, 1.5f);
@@ -264,10 +271,17 @@ void SaveConfig() {
     };
     j["overlayColumns"] = g_cfg.overlayColumns;
     j["tabColumns"] = g_cfg.tabColumns;
+    j["skywarsColumns"] = g_cfg.skywarsColumns;
+    j["skywarsTabColumns"] = g_cfg.skywarsTabColumns;
+    j["duelsColumns"] = g_cfg.duelsColumns;
+    j["duelsTabColumns"] = g_cfg.duelsTabColumns;
     j["overlaySort"] = g_cfg.overlaySort;
     j["compactRows"] = g_cfg.compactRows;
     j["fkdrSteps"] = std::vector<float>(std::begin(g_cfg.fkdrSteps), std::end(g_cfg.fkdrSteps));
     j["starSteps"] = std::vector<float>(std::begin(g_cfg.starSteps), std::end(g_cfg.starSteps));
+    j["kdrSteps"] = std::vector<float>(std::begin(g_cfg.kdrSteps), std::end(g_cfg.kdrSteps));
+    j["skyStarSteps"] = std::vector<float>(std::begin(g_cfg.skyStarSteps), std::end(g_cfg.skyStarSteps));
+    j["wlrSteps"] = std::vector<float>(std::begin(g_cfg.wlrSteps), std::end(g_cfg.wlrSteps));
     j["snapHuds"] = g_cfg.snapHuds;
     j["developer"] = g_cfg.developer;
     j["menuScale"] = g_cfg.menuScale;

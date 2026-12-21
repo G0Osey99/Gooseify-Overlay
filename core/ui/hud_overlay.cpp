@@ -1,4 +1,4 @@
-// The Bed Wars overlay: the lobby with stats, encounters and parties.
+// The overlay: the lobby with stats, encounters and parties.
 #include "ui/screens.h"
 #include "ui/columns.h"
 #include "ui/hud.h"
@@ -32,7 +32,7 @@
 
 namespace goose::ui {
 
-// The Bed Wars overlay: everyone in your lobby with their stats, grouped by team.
+// The overlay: everyone in your lobby with their stats for the mode you're in, grouped by team.
 void DrawOverlay(bool menuOpen) {
     std::vector<std::string> players = chat::Players();
     auto parties = chat::Parties();
@@ -48,6 +48,7 @@ void DrawOverlay(bool menuOpen) {
         parties.clear();
     }
     const auto stats = sampled ? sample::Lobby() : stats::Snapshot(players);
+    const stats::Playing now = sampled ? columns::Shown() : chat::NowPlaying();
     const std::string self = sampled ? sample::Self() : session::Self();
     const std::string server = chat::CurrentGameKey();
     std::vector<columns::Row> rows;
@@ -59,24 +60,24 @@ void DrawOverlay(bool menuOpen) {
         r.seen = sampled ? (s.name == "Larkspur_" ? 4 : 0) : encounters::TimesBefore(s.name, server);
         rows.push_back(r);
     }
-    columns::Sort(rows, Cfg().overlaySort);
+    columns::Sort(rows, Cfg().overlaySort, now);
 
-    hud::Header(players.empty() ? std::string() : std::to_string(players.size()) + " players");
+    hud::Header(players.empty() ? std::string() : std::to_string(players.size()) + " players", stats::Title(now).c_str());
     columns::DrawKeyProblem();
     if (rows.empty())
         hud::Empty(chat::CurrentPlace() == chat::Place::Pregame ? "Players fill in when the game starts, or type /who"
-                                                                : "Players fill in when a Bed Wars game starts");
+                                                                : "Players fill in when a game starts");
     if (!parties.empty()) {
         std::string line = "Parties:";
         for (const auto& p : parties) line += " " + std::to_string(p.size) + (p.size == 2 ? "?" : "") + (p.includesYou ? " (you)" : "");
         ImGui::TextColored(T().party, "%s", line.c_str());
     }
 
-    columns::DrawTeams(columns::Teams(rows));
+    columns::DrawTeams(columns::Teams(rows, now), now.mode);
 
-    const auto cols = columns::Visible(Cfg().overlayColumns, false);
+    const auto cols = columns::Visible(now.mode, false);
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {T().hudCellPadding.x, columns::RowPaddingY()});
-    if (!rows.empty() && ImGui::BeginTable("bw", 1 + (int)cols.size(), ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+    if (!rows.empty() && ImGui::BeginTable(stats::Id(now.mode), 1 + (int)cols.size(), ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn("Player");
         unsigned right = 0;
         for (size_t i = 0; i < cols.size(); ++i) {
@@ -97,7 +98,7 @@ void DrawOverlay(bool menuOpen) {
             if (r.self) ImGui::PushFont(Font().hudStrong);
             ImGui::TextColored(r.self ? T().textBright : T().text, "%s", r.s->name.c_str());
             if (r.self) ImGui::PopFont();
-            columns::DrawCells(r, cols, menuOpen);
+            columns::DrawCells(r, cols, now, menuOpen);
         }
         ImGui::EndTable();
     }

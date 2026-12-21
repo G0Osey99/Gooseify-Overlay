@@ -50,6 +50,10 @@ std::string ModeName(const std::string&) { return "Doubles"; }
 namespace goose::chat {
 std::string CurrentGameKey() { return "m181CJ"; }
 Place CurrentPlace() { return Place::Game; }
+stats::GameMode g_mode = stats::GameMode::Bedwars;
+int g_duel = 0;
+stats::GameMode CurrentMode() { return g_mode; }
+int CurrentDuel() { return g_duel; }
 Source CurrentSource() { return Source::Game; }
 const char* Name(Place) { return "game"; }
 const char* Name(Source) { return "game chat"; }
@@ -62,7 +66,7 @@ namespace goose::encounters {
 void Clear() {}
 size_t Count() { return 214; }
 std::vector<Entry> Recent(const std::string&, size_t) {
-    return {{"Larkspur_", 5, 1766000000, 1766300000, "m181CJ"}, {"EmberVale", 2, 1765000000, 1766200000, "m77A"}};
+    return {{"Larkspur_", 5, 1766000000, 1766300000, "m181CJ"}, {"EmberVale", 2, 1765000000, 1766200000, "m77A", stats::GameMode::SkyWars}};
 }
 int TimesBefore(const std::string& name, const std::string&) { return name == "Larkspur_" ? 4 : name == "EmberVale" ? 1 : 0; }
 }  // namespace goose::encounters
@@ -124,11 +128,11 @@ void Request(const std::string&, Priority) {}
 KeyState g_previewKey = KeyState::Ok;  // set by main
 KeyState Key() { return g_previewKey; }
 void SetApiKey(const std::string&) {}
-std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
+std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
     const auto lobby = ui::sample::Lobby();
-    std::vector<BedwarsStats> out;
+    std::vector<PlayerStats> out;
     for (const auto& n : names) {
-        BedwarsStats s;
+        PlayerStats s;
         s.name = n;
         for (const auto& l : lobby)
             if (l.name == n) s = l;

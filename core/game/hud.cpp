@@ -237,7 +237,7 @@ void WarnEffects(ULONGLONG now) {
     for (const auto& e : g_hud.effects) {
         auto it = g_effectsBefore.find(e.id);
         const bool isNew = it == g_effectsBefore.end();
-        if (e.id == 4 && isNew)
+        if (e.id == 4 && isNew && chat::CurrentMode() == stats::GameMode::Bedwars)
             notify::Push(notify::Kind::Trap, "Mining Fatigue", "You walked into a trap", 0xFFAA00);
         const bool watched = e.id == 1 || e.id == 5 || e.id == 8 || e.id == 14;  // speed, strength, jump, invisibility
         // Over 5 s left at the previous read, 5 s or less now.
@@ -276,9 +276,11 @@ void UpdateGameHud(JNIEnv* env) {
         Failed(env);
         return;
     }
-    ReadGenerators(env, world);
-    RememberOrEstimate(g_hud.diamond, g_memDiamond, true, now);
-    RememberOrEstimate(g_hud.emerald, g_memEmerald, false, now);
+    if (chat::CurrentMode() == stats::GameMode::Bedwars) {
+        ReadGenerators(env, world);
+        RememberOrEstimate(g_hud.diamond, g_memDiamond, true, now);
+        RememberOrEstimate(g_hud.emerald, g_memEmerald, false, now);
+    }
     ReadEffects(env, now);
     env->PopLocalFrame(nullptr);
     WarnEffects(now);

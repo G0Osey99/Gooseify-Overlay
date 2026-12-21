@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "stats/quests.h"
+#include "stats/session_base.h"
 #include "stats/session_counts.h"
 #include "util/log.h"
 #include "util/threads.h"
@@ -33,7 +34,7 @@ std::thread g_thread;
 
 std::string g_self;
 bool g_haveBase = false;
-stats::BedwarsStats g_base, g_current;
+stats::PlayerStats g_base, g_current;
 long long g_startedAt = 0, g_lastFetch = 0, g_lastOk = 0, g_refreshAt = 0;  // unix seconds
 std::string g_status = "waiting for your username";
 
@@ -42,38 +43,20 @@ LiveCounts g_counts;  // guarded by g_mu
 long long Now() { return (long long)std::time(nullptr); }
 std::filesystem::path SessionFile() { return paths::DataDir() / L"session.json"; }
 
-nlohmann::json ToJson(const stats::BedwarsStats& s) {
-    return {{"finals", s.finals}, {"finalDeaths", s.finalDeaths}, {"wins", s.wins}, {"losses", s.losses},
-            {"beds", s.beds},     {"bedsLost", s.bedsLost},       {"stars", s.stars}};
-}
-
-stats::BedwarsStats FromJson(const nlohmann::json& j) {
-    stats::BedwarsStats s;
-    s.state = stats::State::Ok;
-    s.finals = j.value("finals", 0);
-    s.finalDeaths = j.value("finalDeaths", 0);
-    s.wins = j.value("wins", 0);
-    s.losses = j.value("losses", 0);
-    s.beds = j.value("beds", 0);
-    s.bedsLost = j.value("bedsLost", 0);
-    s.stars = j.value("stars", 0.0);
-    return s;
-}
-
 void Save() {  // g_mu held
     nlohmann::json j = {{"player", g_self}, {"startedAt", g_startedAt}, {"lastSeen", Now()}, {"base", ToJson(g_base)}};
     if (!paths::WriteAtomic(SessionFile(), j.dump(2))) GLOG("couldn't save session.json");
 }
 
 // A session saved by an earlier injection, if it's for this player and recent enough.
-bool TryResume() {  // g_mu held
+bool TryResume(const stats::PlayerStats& now) {  // g_mu held
     std::ifstream in(SessionFile());
     if (!in) return false;
     auto j = nlohmann::json::parse(in, nullptr, false);
     if (!j.is_object() || j.value("player", "") != g_self || Now() - j.value("lastSeen", 0LL) > kResumeWithinSec ||
         !j.contains("base"))
         return false;
-    g_base = FromJson(j["base"]);
+    g_base = FromJson(j["base"], now);
     g_startedAt = j.value("startedAt", Now());
     return true;
 }
@@ -95,7 +78,7 @@ void Loop() {
 
         std::string questsJson;
         const long long askedAt = Now();
-        stats::BedwarsStats s = stats::LookupNow(self, &questsJson);
+        stats::PlayerStats s = stats::LookupNow(self, &questsJson);
         if (s.state == stats::State::Ok) quests::Update(questsJson);  // outside g_mu: may fetch the quest list
         std::lock_guard lock(g_mu);
         if (s.state != stats::State::Ok) {
@@ -106,7 +89,7 @@ void Loop() {
             continue;
         }
         if (!g_haveBase) {
-            const bool resumed = TryResume();
+            const bool resumed = TryResume(s);
             if (!resumed) {
                 g_base = s;
                 g_startedAt = Now();
@@ -222,6 +205,8 @@ View Get() {
     v.live = g_counts.InGame();
     d.stars = g_current.stars - g_base.stars;
     d.winstreak = g_current.winstreak;
+    d.sky = {g_current.sky.stars - g_base.sky.stars, Since(g_current.sky.all, g_base.sky.all)};
+    for (int i = 0; i < stats::kDuelTypes; ++i) d.duels.types[i] = Since(g_current.duels.types[i], g_base.duels.types[i]);
     return v;
 }
 
