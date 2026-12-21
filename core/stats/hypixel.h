@@ -16,6 +16,10 @@ struct Tag {
     std::string reason;
     unsigned color = 0xFF5555;  // 0xRRGGBB
     bool verified = true;       // Xadia public reports start unverified
+    bool info = false;          // not a warning (a safelist mark, a region): no notification
+    // For the tab list's legend, when the badge or label differs per player ("19d", "ended 1mo ago"):
+    std::string legendBadge;    // e.g. "d"; empty: the badge itself
+    std::string legendText;     // e.g. "Playtime gap: days the account was away"; empty: the label
 };
 
 struct BedwarsStats {

@@ -30,7 +30,12 @@ namespace goose::game::map {
     X(KeyBinding, "KeyBinding", "net.minecraft.client.settings.KeyBinding") \
     X(TextureManager, "TextureManager", "net.minecraft.client.renderer.texture.TextureManager") \
     X(ITextureObject, "ITextureObject", "net.minecraft.client.renderer.texture.ITextureObject") \
-    X(FontRenderer, "FontRenderer", "net.minecraft.client.gui.FontRenderer")
+    X(FontRenderer, "FontRenderer", "net.minecraft.client.gui.FontRenderer") \
+    X(UUID, "UUID", "java.util.UUID") \
+    X(Entity, "Entity", "net.minecraft.entity.Entity") \
+    X(EntityArmorStand, "EntityArmorStand", "net.minecraft.entity.item.EntityArmorStand") \
+    X(EntityLivingBase, "EntityLivingBase", "net.minecraft.entity.EntityLivingBase") \
+    X(PotionEffect, "PotionEffect", "net.minecraft.potion.PotionEffect")
 
 enum Cls {
 #define X(id, ...) id,
@@ -98,8 +103,18 @@ inline constexpr ClassName kClasses[ClsCount] = {
     X(getScorePoints, "Score.getScorePoints", Score, "getScorePoints", "func_96652_c", "()I", false) \
     X(getRegisteredName, "ScorePlayerTeam.getRegisteredName", ScorePlayerTeam, "getRegisteredName", "func_96661_b", "()Ljava/lang/String;", false) \
     X(getKeyCode, "KeyBinding.getKeyCode", KeyBinding, "getKeyCode", "func_151463_i", "()I", false) \
+    X(setKeyCode, "KeyBinding.setKeyCode", KeyBinding, "setKeyCode", "func_151462_b", "(I)V", false) \
+    X(resetKeyBindings, "KeyBinding.resetKeyBindingArrayAndHash", KeyBinding, "resetKeyBindingArrayAndHash", "func_74508_b", "()V", true) \
+    X(saveOptions, "GameSettings.saveOptions", GameSettings, "saveOptions", "func_74303_b", "()V", false) \
     X(getTabList, "GuiIngame.getTabList", GuiIngame, "getTabList", "func_175181_h", "()Lnet/minecraft/client/gui/GuiPlayerTabOverlay;", false) \
-    X(getStringWidth, "FontRenderer.getStringWidth", FontRenderer, "getStringWidth", "func_78256_a", "(Ljava/lang/String;)I", false)
+    X(getStringWidth, "FontRenderer.getStringWidth", FontRenderer, "getStringWidth", "func_78256_a", "(Ljava/lang/String;)I", false) \
+    X(profileId, "GameProfile.getId", GameProfile, "getId", "getId", "()Ljava/util/UUID;", false) \
+    X(uuidVersion, "UUID.version", UUID, "version", "version", "()I", false) \
+    X(getCustomNameTag, "Entity.getCustomNameTag", Entity, "getCustomNameTag", "func_95999_t", "()Ljava/lang/String;", false) \
+    X(getActivePotionEffects, "EntityLivingBase.getActivePotionEffects", EntityLivingBase, "getActivePotionEffects", "func_70651_bq", "()Ljava/util/Collection;", false) \
+    X(getPotionID, "PotionEffect.getPotionID", PotionEffect, "getPotionID", "func_76456_a", "()I", false) \
+    X(getDuration, "PotionEffect.getDuration", PotionEffect, "getDuration", "func_76459_b", "()I", false) \
+    X(getAmplifier, "PotionEffect.getAmplifier", PotionEffect, "getAmplifier", "func_76458_c", "()I", false)
 
 enum Meth {
 #define X(id, ...) id,
@@ -131,7 +146,12 @@ inline constexpr MemberName kMethods[MethCount] = {
     X(fontRendererObj, "Minecraft.fontRendererObj", Minecraft, "fontRendererObj", "field_71466_p", "Lnet/minecraft/client/gui/FontRenderer;", false) \
     X(guiScale, "GameSettings.guiScale", GameSettings, "guiScale", "field_74335_Z", "I", false) \
     X(displayWidth, "Minecraft.displayWidth", Minecraft, "displayWidth", "field_71443_c", "I", false) \
-    X(displayHeight, "Minecraft.displayHeight", Minecraft, "displayHeight", "field_71440_d", "I", false)
+    X(displayHeight, "Minecraft.displayHeight", Minecraft, "displayHeight", "field_71440_d", "I", false) \
+    X(mcRunning, "Minecraft.running", Minecraft, "running", "field_71425_J", "Z", false) \
+    X(thePlayer, "Minecraft.thePlayer", Minecraft, "thePlayer", "field_71439_g", "Lnet/minecraft/client/entity/EntityPlayerSP;", false) \
+    X(loadedEntityList, "World.loadedEntityList", World, "loadedEntityList", "field_72996_f", "Ljava/util/List;", false) \
+    X(posX, "Entity.posX", Entity, "posX", "field_70165_t", "D", false) \
+    X(posZ, "Entity.posZ", Entity, "posZ", "field_70161_v", "D", false)
 
 enum Fld {
 #define X(id, ...) id,

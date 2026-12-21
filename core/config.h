@@ -11,6 +11,18 @@ struct Config {
     float tabScale = 1.0f;   // size of Gooseify's tab list
     bool sessionHud = true;  // Session Stats window
     bool chatTags = true;    // [FKDR] in front of player chat lines
+    float hudScale = 0.85f;  // size of the overlay, Session Stats, Game HUD and notifications
+    bool gameHud = true;     // generator timers and your potion effects, in games
+
+    // Corner notifications. Kinds: see notify::Kind.
+    bool notifications = true;
+    int notifyCorner = 1;          // where they start before you move them: 0 top left, 1 top right, 2/3 bottom
+    float notifyX = -1, notifyY = -1;  // where you dragged them: top-left as a fraction of the screen; -1 unset
+    float notifySeconds = 5.0f;
+    bool notifyKinds[5] = {true, true, true, true, true};
+    // The player-list key's real code while Gooseify has it unbound; 0 when it isn't. If the game
+    // ever saved the unbound key, the next load puts this back.
+    int tabKeyUnboundFrom = 0;
     std::string logPathOverride;  // empty = auto-detect latest.log
 
     // Extra stats and blacklist services. Keys are personal: each comes from that service's Discord bot.

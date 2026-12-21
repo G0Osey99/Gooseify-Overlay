@@ -11,6 +11,7 @@ void Shutdown();  // game thread, before unloading
 
 void PrintChat(const std::string& msg);  // any thread; shows "[Gooseify] msg" in chat
 void SetMenuScreen(bool open);           // any thread; opens an empty game screen so the mouse is free
+void WindowClosing();                    // any thread; the game window was asked to close
 
 int GameFramebuffer();  // the game's main framebuffer object, or -1 (game thread)
 
@@ -31,6 +32,28 @@ struct TabList {
     float coverLeft = 0, coverTop = 0, coverRight = 0, coverBottom = 0;
 };
 const TabList& CurrentTab();
+
+// What the Game HUD shows, read twice a second while you're in a game (game thread).
+struct Generator {
+    int count = 0;     // generators of this kind whose timer is in range (loaded)
+    int seconds = -1;  // soonest "Spawns in N seconds" among them
+    std::string tier;  // "I", "II", "III"
+    bool estimated = false;  // out of range: counted on from when it was last seen
+};
+struct Effect {
+    int id = 0;
+    std::string name;
+    int level = 1;
+    unsigned long long endsAt = 0;  // GetTickCount64 when it runs out
+};
+struct GameHud {
+    bool inGame = false;
+    Generator diamond, emerald;
+    std::vector<Effect> effects;  // your own active potion effects, soonest to end first
+    // What the generator reader saw last time, for the Debug tab.
+    int entities = 0, stands = 0, named = 0;
+};
+const GameHud& CurrentHud();
 
 struct MappingStatus {
     const char* label;

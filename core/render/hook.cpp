@@ -76,6 +76,8 @@ bool IsInputMessage(UINT msg) {
 // A comctl32 subclass rather than swapping GWLP_WNDPROC: if another tool hooks the window after
 // us, comctl32 can still take ours out of the chain, so nothing calls into us once unloaded.
 LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    // Put the tab key back before the game closes (LWJGL handles the X button and Alt+F4 as SC_CLOSE).
+    if (msg == WM_CLOSE || (msg == WM_SYSCOMMAND && (w & 0xFFF0) == SC_CLOSE)) game::WindowClosing();
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(l & (1 << 30)) && ResolveVk(w, l) == (UINT)Cfg().menuKey) {
         SetMenu(!g_menuOpen);
         return 0;

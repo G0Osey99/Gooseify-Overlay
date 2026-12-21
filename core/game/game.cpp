@@ -8,6 +8,9 @@
 #include <mutex>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <iterator>
+#include <map>
 #include <regex>
 #include <unordered_map>
 #include <unordered_set>
@@ -18,6 +21,7 @@
 #include "game/chat.h"
 #include "game/jvm.h"
 #include "game/mappings.h"
+#include "notify.h"
 #include "stats/hypixel.h"
 #include "stats/session.h"
 #include "util/crash.h"
@@ -133,6 +137,19 @@ std::string JavaString(JNIEnv* env, jstring s) {
     std::string out = utf ? utf : "";
     if (utf) env->ReleaseStringUTFChars(s, utf);
     return out;
+}
+
+// Hypixel's hub NPCs are fake players with version-2 UUIDs; real accounts are version 4. Only
+// trusted in hubs: in pregame and games, made-up profiles (scrambled names, maybe nicks) belong
+// to real players, and hiding those would hide exactly the ones worth seeing.
+bool IsNpcProfile(JNIEnv* env, jobject profile) {
+    if (chat::CurrentPlace() != chat::Place::Hub) return false;
+    if (!profile || !Has(profileId) || !Has(uuidVersion)) return false;
+    jobject id = env->CallObjectMethod(profile, g_meth[profileId]);
+    if (Failed(env) || !id) return false;
+    const int version = env->CallIntMethod(id, g_meth[uuidVersion]);
+    env->DeleteLocalRef(id);
+    return !Failed(env) && version == 2;
 }
 
 jobject ChatGui(JNIEnv* env) {
@@ -586,8 +603,12 @@ std::vector<std::string> TabNames(JNIEnv* env) {
         if (env->PushLocalFrame(8) != JNI_OK) break;
         jobject info = env->GetObjectArrayElement(arr, i);
         jobject profile = info ? env->CallObjectMethod(info, g_meth[getGameProfile]) : nullptr;
-        auto jname = profile && !Failed(env) ? static_cast<jstring>(env->CallObjectMethod(profile, g_meth[profileName]))
-                                             : nullptr;
+        if (Failed(env)) profile = nullptr;
+        if (IsNpcProfile(env, profile)) {  // never worth a lookup
+            env->PopLocalFrame(nullptr);
+            continue;
+        }
+        auto jname = profile ? static_cast<jstring>(env->CallObjectMethod(profile, g_meth[profileName])) : nullptr;
         if (!Failed(env) && jname) {
             std::string s = JavaString(env, jname);
             const bool valid = !s.empty() && s.size() <= 16 &&
@@ -625,12 +646,27 @@ void UpdatePlace(JNIEnv* env) {
     chat::SetPlace(place, id);
     // For a moment after the game starts the tab list still holds the scrambled pregame names
     // (random 10-character names); wait for the real ones before using it.
+    // Once none of the names the game started with is left (yours isn't scrambled, so one may stay),
+    // the list is the real one; 3 s in, it's used regardless.
     static ULONGLONG gameSince = 0;
+    static std::vector<std::string> startNames;  // sorted, as TabNames returns them
     if (place != chat::Place::Game) {
         gameSince = 0;
+        startNames.clear();
     } else {
-        if (!gameSince) gameSince = now;
-        if (now - gameSince >= 3000) chat::SetPlayersFromTab(TabNames(env));
+        auto names = TabNames(env);
+        if (!gameSince) {
+            gameSince = now;
+            startNames = names;
+        }
+        // Your own name is never scrambled; every other starting name must be gone, and the new list
+        // about as long as the old one (not caught halfway through the swap).
+        const std::string self = session::Self();
+        size_t same = 0;
+        for (const auto& n : names)
+            if (n != self) same += std::binary_search(startNames.begin(), startNames.end(), n);
+        const bool swapped = startNames.size() >= 2 && same == 0 && names.size() + 1 >= startNames.size();
+        if (now - gameSince >= 3000 || swapped) chat::SetPlayersFromTab(names);
     }
 }
 
@@ -640,6 +676,79 @@ void UpdatePlace(JNIEnv* env) {
 // only draws its list while it reads as pressed. This works the same on any client.
 TabList g_tabList;
 ULONGLONG g_lastTabRead = 0;
+// Every entry the game itself would list, NPCs included, for sizing the cover over its own list.
+struct GameRow {
+    std::string formatted;
+    int health = -1;
+};
+std::vector<GameRow> g_gameRows;
+
+// While Gooseify's list is in use and no screen is open, the player-list key is unbound, so neither
+// the game nor a client that draws its own list (Lunar) ever sees it held; Gooseify watches the
+// physical key itself. The game saves options.txt from screens, from F3 combos and possibly on
+// exit, so the binding is put back while a screen is open, while F3 is held, once the game stops
+// running or its window is closing, and on unload. As a last resort the real code is kept in
+// Gooseify's config, and the next load repairs a binding that was saved unbound.
+bool g_tabKeyUnbound = false;
+std::atomic<bool> g_closing{false};  // window closing: the game may save options on its way out
+int g_tabKeyCode = 0;  // the real binding while unbound
+
+bool CanUnbindTabKey() { return Has(setKeyCode) && Has(resetKeyBindings) && g_cls[KeyBinding]; }
+
+// True once the binding has the code (the key -> binding lookup is rebuilt too).
+bool SetTabKey(JNIEnv* env, jobject bind, int code) {
+    Failed(env);  // nothing may be pending before the call
+    env->CallVoidMethod(bind, g_meth[setKeyCode], code);
+    if (Failed(env)) return false;
+    env->CallStaticVoidMethod(g_cls[KeyBinding], g_meth[resetKeyBindings]);
+    Failed(env);  // the code is set either way; a stale lookup only affects key events
+    return true;
+}
+
+// Only marked restored once it worked; otherwise it's tried again next frame.
+void RestoreTabKey(JNIEnv* env, jobject bind) {
+    if (!g_tabKeyUnbound) return;
+    if (!SetTabKey(env, bind, g_tabKeyCode)) return;
+    g_tabKeyUnbound = false;
+    GLOG("tab key: binding restored (%d)", g_tabKeyCode);
+}
+
+// Remember the real code in Gooseify's config (written only when it changes).
+void RememberTabKey(int code) {
+    if (Cfg().tabKeyUnboundFrom == code) return;
+    Cfg().tabKeyUnboundFrom = code;
+    SaveConfig();
+}
+
+// Once per load: if a previous session's unbound key got saved (the binding reads 0 and the config
+// remembers a real code), put the code back and save options.txt with it.
+void RepairTabKey(JNIEnv* env, jobject bind) {
+    static bool checked = false;
+    if (checked) return;
+    checked = true;
+    const int remembered = Cfg().tabKeyUnboundFrom;
+    if (remembered == 0) return;
+    const int now = env->CallIntMethod(bind, g_meth[getKeyCode]);
+    if (Failed(env)) return;
+    if (now == 0 && SetTabKey(env, bind, remembered)) {
+        GLOG("tab key: was saved unbound; restored to %d", remembered);
+        if (Has(saveOptions) && g_fld[gameSettings]) {
+            jobject settings = env->GetObjectField(g_mc, g_fld[gameSettings]);
+            if (!Failed(env) && settings) {
+                env->CallVoidMethod(settings, g_meth[saveOptions]);
+                Failed(env);
+            }
+        }
+    }
+    RememberTabKey(0);
+}
+
+void RestoreTabKey(JNIEnv* env) {
+    if (!g_tabKeyUnbound || !g_mc || !g_fld[gameSettings] || !g_fld[keyBindPlayerList]) return;
+    jobject settings = env->GetObjectField(g_mc, g_fld[gameSettings]);
+    jobject bind = !Failed(env) && settings ? env->GetObjectField(settings, g_fld[keyBindPlayerList]) : nullptr;
+    if (!Failed(env) && bind) RestoreTabKey(env, bind);
+}
 
 bool CustomTabSupported() {
     return Has(getNetHandler) && Has(getPlayerInfoMap) && Has(getGameProfile) && Has(profileName) &&
@@ -704,6 +813,8 @@ void ReadTabList(JNIEnv* env, jobject world) {
         std::string team;
     };
     std::vector<Row> rows;
+    int hidden = 0;
+    g_gameRows.clear();
     for (jsize i = 0; i < n; ++i) {
         jobject info = env->GetObjectArrayElement(arr, i);
         jobject profile = info ? env->CallObjectMethod(info, g_meth[getGameProfile]) : nullptr;
@@ -728,6 +839,13 @@ void ReadTabList(JNIEnv* env, jobject world) {
                 env->CallStaticObjectMethod(g_cls[ScorePlayerTeam], g_meth[formatPlayerName], team, jname));
             r.p.formatted = !Failed(env) && f ? JavaString(env, f) : r.p.name;
         }
+        // Hypixel's NPCs: "[NPC] Name" (from their team), or a version-2 UUID. The game still lists
+        // them, so they count towards the cover's size.
+        if (chat::StripColors(r.p.formatted).rfind("[NPC]", 0) == 0 || IsNpcProfile(env, profile)) {
+            ++hidden;
+            g_gameRows.push_back({r.p.formatted, -1});
+            continue;
+        }
         if (Has(getResponseTime)) {
             r.p.ping = env->CallIntMethod(info, g_meth[getResponseTime]);
             if (Failed(env)) r.p.ping = 0;
@@ -748,7 +866,15 @@ void ReadTabList(JNIEnv* env, jobject world) {
                 if (!Failed(env) && id > 0) r.p.skin = (unsigned)id;
             }
         }
+        g_gameRows.push_back({r.p.formatted, r.p.health});
         rows.push_back(std::move(r));
+    }
+    static int lastHidden = -1;
+    static ULONGLONG lastHiddenLog = 0;
+    if (hidden != lastHidden && GetTickCount64() - lastHiddenLog > 60000) {  // at most once a minute
+        lastHidden = hidden;
+        lastHiddenLog = GetTickCount64();
+        GLOG("tab list: %d NPCs hidden, %d players shown", hidden, (int)rows.size());
     }
     std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
         return a.team != b.team ? a.team < b.team : a.p.name < b.p.name;  // the game's order
@@ -779,8 +905,9 @@ void ReadTabList(JNIEnv* env, jobject world) {
 void ComputeCover(JNIEnv* env, jobject settings) {
     TabList& t = g_tabList;
     t.coverLeft = t.coverTop = t.coverRight = t.coverBottom = 0;
+    if (g_tabKeyUnbound) return;  // no client sees the key, so nothing to cover
     if (!Has(getStringWidth) || !g_fld[fontRendererObj] || !g_fld[guiScale] || !g_fld[displayWidth] ||
-        !g_fld[displayHeight] || t.players.empty())
+        !g_fld[displayHeight] || g_gameRows.empty())
         return;
     jobject font = env->GetObjectField(g_mc, g_fld[fontRendererObj]);
     if (Failed(env) || !font) return;
@@ -800,11 +927,11 @@ void ComputeCover(JNIEnv* env, jobject settings) {
         return Failed(env) ? 0 : w;
     };
     int nameW = 0, scoreW = 0;
-    for (const auto& p : t.players) {
+    for (const auto& p : g_gameRows) {
         nameW = (std::max)(nameW, textWidth(p.formatted));
         if (p.health >= 0) scoreW = (std::max)(scoreW, textWidth(" " + std::to_string(p.health)));
     }
-    const int count = (int)t.players.size();
+    const int count = (int)g_gameRows.size();
     int columns = 1, rows = count;
     while (rows > 20) {
         ++columns;
@@ -836,32 +963,310 @@ void ComputeCover(JNIEnv* env, jobject settings) {
     t.coverBottom = (float)(bottom * scale);
 }
 
+// The list is also read in the background about once a second, so it's ready the moment the key
+// goes down (and skins have started loading); while the key is held it's refreshed 10 times a second.
 void UpdateCustomTab(JNIEnv* env) {
+    const bool wasVisible = g_tabList.visible;
     g_tabList.visible = false;
-    if (Cfg().tabMode != 2 || !CustomTabSupported()) return;
+    if (!CustomTabSupported()) return;
     jobject settings = env->GetObjectField(g_mc, g_fld[gameSettings]);
     if (Failed(env) || !settings) return;
     jobject bind = env->GetObjectField(settings, g_fld[keyBindPlayerList]);
     if (Failed(env) || !bind) return;
-    const int vk = VirtualKey(env->CallIntMethod(bind, g_meth[getKeyCode]));
-    if (Failed(env) || !vk || !(GetAsyncKeyState(vk) & 0x8000) || !GameInFront()) return;
-    jobject screen = env->GetObjectField(g_mc, g_fld[currentScreen]);
-    if (Failed(env) || screen) return;  // the game doesn't show its list over a screen either
     jobject world = env->GetObjectField(g_mc, g_fld[theWorld]);
-    if (Failed(env) || !world) return;
+    if (Failed(env)) world = nullptr;
+    jobject screen = env->GetObjectField(g_mc, g_fld[currentScreen]);
+    if (Failed(env)) screen = nullptr;
+
+    if (CanUnbindTabKey()) RepairTabKey(env, bind);
+
+    // Unbind while in a world with no screen open and Gooseify's list chosen; otherwise put it back.
+    bool running = true;
+    if (g_fld[mcRunning]) {
+        running = env->GetBooleanField(g_mc, g_fld[mcRunning]) != JNI_FALSE;
+        if (Failed(env)) running = true;
+    }
+    const bool f3 = (GetAsyncKeyState(VK_F3) & 0x8000) != 0;  // F3 combos can save options.txt
+    const bool unbind = Cfg().tabMode == 2 && world && !screen && !f3 && running && !g_closing && CanUnbindTabKey();
+    if (!unbind) {
+        RestoreTabKey(env, bind);
+    } else if (!g_tabKeyUnbound) {
+        const int code = env->CallIntMethod(bind, g_meth[getKeyCode]);
+        if (!Failed(env) && code == 0) RememberTabKey(0);  // the player chose no key: don't "repair" that later
+        if (!Failed(env) && code != 0) {  // already unbound by the player: nothing to watch
+            RememberTabKey(code);  // before the binding changes, so a crash can't lose it
+            g_tabKeyCode = code;
+            if (SetTabKey(env, bind, 0)) {
+                g_tabKeyUnbound = true;
+                // Its release would now map to nothing, so don't leave it marked as held.
+                env->SetBooleanField(bind, g_fld[keyPressed], JNI_FALSE);
+                Failed(env);
+                GLOG("tab key: unbound while Gooseify's list is in use (was %d)", code);
+            }
+        }
+    }
+
+    if (Cfg().tabMode != 2) return;
+    if (!world) {
+        g_tabList.players.clear();  // no world: whatever we had belongs to the last one
+        g_gameRows.clear();
+        return;
+    }
+    const ULONGLONG now = GetTickCount64();
+    auto read = [&] {
+        g_lastTabRead = now;
+        ReadTabList(env, world);
+        ComputeCover(env, settings);
+    };
+
+    const int code = g_tabKeyUnbound ? g_tabKeyCode : env->CallIntMethod(bind, g_meth[getKeyCode]);
+    if (Failed(env)) return;
+    const int vk = VirtualKey(code);
+    // The game doesn't show its list over a screen either.
+    const bool held = vk && (GetAsyncKeyState(vk) & 0x8000) && GameInFront() && !screen;
+    if (!held) {
+        if (now - g_lastTabRead >= 1000) read();  // background read
+        return;
+    }
 
     if (env->GetBooleanField(bind, g_fld[keyPressed])) env->SetBooleanField(bind, g_fld[keyPressed], JNI_FALSE);
     if (Failed(env)) return;
     g_tabList.visible = true;
+    // Just pressed with a recent background read: show that now, refresh on a later frame.
+    if (!wasVisible && !g_tabList.players.empty() && now - g_lastTabRead < 1500) return;
+    if (now - g_lastTabRead >= 100 || g_tabList.players.empty()) read();
+}
+// ---- Game HUD: generator timers and your potion effects ----------------------------------------
+// Generator timers come from the floating text above each generator, the same text you'd read
+// in the world ("Diamond", "Tier II", "Spawns in 23 seconds!"), so only generators within the
+// game's entity range are counted. Effects are your own player's.
+GameHud g_hud;
+ULONGLONG g_lastHudRead = 0;
+std::map<int, ULONGLONG> g_effectsBefore;  // id -> endsAt at the previous read, for WarnEffects
+ULONGLONG g_effectsReadAt = 0;             // when that read was
+ULONGLONG g_gameSince = 0;                 // when this game's HUD reads started
+bool g_loggedStands = false;               // logged this game's floating text names yet
+
+// The server only sends a generator's floating text while you're near it, so each kind's last
+// reading is kept and counted on from when you walk away. All generators of a kind share a timer.
+struct GenMemory {
+    int seconds = -1;   // last reading
+    ULONGLONG at = 0;   // when
+    int interval = 0;   // seconds between spawns, learned when the timer wraps; 0 = not seen yet
+    std::string tier;
+};
+GenMemory g_memDiamond, g_memEmerald;
+
+// Hypixel's spawn intervals by tier, used until a wrap has been seen.
+int DefaultInterval(bool diamond, const std::string& tier) {
+    const int t = tier == "III" ? 2 : tier == "II" ? 1 : 0;
+    static const int kDiamond[] = {30, 23, 12}, kEmerald[] = {65, 50, 35};
+    return diamond ? kDiamond[t] : kEmerald[t];
+}
+
+void RememberOrEstimate(Generator& g, GenMemory& m, bool diamond, ULONGLONG now) {
+    if (g.count > 0 && g.seconds >= 0) {
+        if (m.seconds >= 0 && now - m.at < 5000 && g.seconds > m.seconds + 2) {  // wrapped: a spawn just happened
+            // Count the seconds since the last reading too, in case the wrap happened out of range.
+            m.interval = g.seconds + (int)((now - m.at) / 1000) - m.seconds + 1;
+            for (const char* t : {"I", "II", "III"})  // snap to a known interval if it's within a second or two
+                if (std::abs(DefaultInterval(diamond, t) - m.interval) <= 2) m.interval = DefaultInterval(diamond, t);
+        }
+        if (!g.tier.empty() && g.tier != m.tier) {
+            if (!m.tier.empty()) m.interval = 0;  // tier went up: relearn
+            m.tier = g.tier;
+        }
+        m.seconds = g.seconds;
+        m.at = now;
+        return;
+    }
+    if (m.seconds < 0) return;  // never seen this game
+    const int interval = m.interval > 0 ? m.interval : DefaultInterval(diamond, m.tier);
+    long long left = m.seconds - (long long)((now - m.at) / 1000);
+    if (left < 0) left = ((left % interval) + interval) % interval;
+    g.seconds = (int)left;
+    g.tier = m.tier;
+    g.estimated = true;
+}
+
+const char* PotionName(int id) {
+    static const char* const kNames[] = {"",           "Speed",         "Slowness",        "Haste",
+                                         "Mining Fatigue", "Strength",   "Instant Health",  "Instant Damage",
+                                         "Jump Boost", "Nausea",        "Regeneration",    "Resistance",
+                                         "Fire Resistance", "Water Breathing", "Invisibility", "Blindness",
+                                         "Night Vision", "Hunger",      "Weakness",        "Poison",
+                                         "Wither",     "Health Boost",  "Absorption",      "Saturation"};
+    return id > 0 && id < (int)std::size(kNames) ? kNames[id] : "Effect";
+}
+
+void ReadGenerators(JNIEnv* env, jobject world) {
+    g_hud.diamond = {};
+    g_hud.emerald = {};
+    if (!g_fld[loadedEntityList] || !g_fld[posX] || !g_fld[posZ] || !Has(getCustomNameTag) ||
+        !g_cls[EntityArmorStand])
+        return;
+    jobject list = env->GetObjectField(world, g_fld[loadedEntityList]);
+    if (Failed(env) || !list) return;
+    auto arr = static_cast<jobjectArray>(env->CallObjectMethod(list, g_collToArray));
+    if (Failed(env) || !arr) return;
+    const jsize n = (std::min)(env->GetArrayLength(arr), (jsize)5000);
+    g_hud.entities = n;
+    g_hud.stands = g_hud.named = 0;
+    // Once per game, a few seconds in, log the floating text Gooseify can see (to check the match).
+    const bool logNames = !g_loggedStands && GetTickCount64() - g_gameSince > 8000;
+    std::vector<std::string> sample;
+
+    struct Stand {
+        double x, z;
+        std::string text;
+    };
+    std::vector<Stand> kinds, tiers, timers;
+    for (jsize i = 0; i < n; ++i) {
+        if (env->PushLocalFrame(4) != JNI_OK) {
+            Failed(env);
+            break;
+        }
+        jobject e = env->GetObjectArrayElement(arr, i);
+        if (e && env->IsInstanceOf(e, g_cls[EntityArmorStand])) {
+            ++g_hud.stands;
+            auto jname = static_cast<jstring>(env->CallObjectMethod(e, g_meth[getCustomNameTag]));
+            if (!Failed(env) && jname) {
+                std::string s = chat::StripColors(JavaString(env, jname));
+                if (!s.empty()) ++g_hud.named;
+                if (logNames && !s.empty() && sample.size() < 40 &&
+                    std::find(sample.begin(), sample.end(), s) == sample.end())
+                    sample.push_back(s);
+                if (!s.empty() && s.size() < 40) {
+                    Stand st{env->GetDoubleField(e, g_fld[posX]), env->GetDoubleField(e, g_fld[posZ]), s};
+                    if (!Failed(env)) {
+                        if (s.find("Spawns in") != std::string::npos) timers.push_back(std::move(st));
+                        else if (s.find("Tier ") != std::string::npos) tiers.push_back(std::move(st));
+                        else if (s.size() <= 20 && (s.find("Diamond") != std::string::npos ||
+                                                    s.find("Emerald") != std::string::npos))
+                            kinds.push_back(std::move(st));
+                    }
+                }
+            }
+        }
+        env->PopLocalFrame(nullptr);
+    }
+
+    if (logNames) {
+        g_loggedStands = true;
+        std::string all;
+        for (const auto& s : sample) all += (all.empty() ? "" : " | ") + s;
+        GLOG("game hud: %d entities, %d armor stands, %d named; %zu type, %zu tier, %zu timer stands. Names: %s", n,
+             g_hud.stands, g_hud.named, kinds.size(), tiers.size(), timers.size(), all.c_str());
+    }
+    auto sameSpot = [](const Stand& a, const Stand& b) { return std::abs(a.x - b.x) < 1.5 && std::abs(a.z - b.z) < 1.5; };
+    for (const auto& t : timers) {
+        const size_t digit = t.text.find_first_of("0123456789", t.text.find("Spawns in"));
+        if (digit == std::string::npos) continue;
+        const int secs = std::atoi(t.text.c_str() + digit);
+        for (const auto& k : kinds) {
+            if (!sameSpot(t, k)) continue;
+            Generator& g = k.text.find("Diamond") != std::string::npos ? g_hud.diamond : g_hud.emerald;
+            ++g.count;
+            if (g.seconds < 0 || secs < g.seconds) g.seconds = secs;
+            for (const auto& tr : tiers)
+                if (sameSpot(t, tr)) g.tier = tr.text.substr(tr.text.find("Tier ") + 5);
+            break;
+        }
+    }
+}
+
+void ReadEffects(JNIEnv* env, ULONGLONG now) {
+    g_hud.effects.clear();
+    if (!g_fld[thePlayer] || !Has(getActivePotionEffects) || !Has(getPotionID) || !Has(getDuration)) return;
+    jobject player = env->GetObjectField(g_mc, g_fld[thePlayer]);
+    if (Failed(env) || !player) return;
+    jobject coll = env->CallObjectMethod(player, g_meth[getActivePotionEffects]);
+    if (Failed(env) || !coll) return;
+    auto arr = static_cast<jobjectArray>(env->CallObjectMethod(coll, g_collToArray));
+    if (Failed(env) || !arr) return;
+    const jsize n = (std::min)(env->GetArrayLength(arr), (jsize)32);
+    for (jsize i = 0; i < n; ++i) {
+        jobject p = env->GetObjectArrayElement(arr, i);
+        if (!p) continue;
+        Effect e;
+        e.id = env->CallIntMethod(p, g_meth[getPotionID]);
+        if (Failed(env)) {
+            env->DeleteLocalRef(p);
+            continue;
+        }
+        const int ticks = env->CallIntMethod(p, g_meth[getDuration]);
+        if (Failed(env)) {
+            env->DeleteLocalRef(p);
+            continue;
+        }
+        int amp = Has(getAmplifier) ? env->CallIntMethod(p, g_meth[getAmplifier]) : 0;
+        if (Failed(env)) amp = 0;
+        env->DeleteLocalRef(p);
+        if (ticks <= 0 || ticks > 20 * 60 * 20) continue;  // over 20 minutes: a lobby effect, not a potion
+        e.name = PotionName(e.id);
+        e.level = amp + 1;
+        e.endsAt = now + (ULONGLONG)ticks * 50;
+        g_hud.effects.push_back(std::move(e));
+    }
+    std::sort(g_hud.effects.begin(), g_hud.effects.end(),
+              [](const Effect& a, const Effect& b) { return a.endsAt < b.endsAt; });
+}
+
+// Warnings from your own effects: a buff about to run out, or Mining Fatigue from an enemy trap.
+void WarnEffects(ULONGLONG now) {
+    std::map<int, ULONGLONG> current;
+    for (const auto& e : g_hud.effects) current[e.id] = e.endsAt;
+    for (const auto& e : g_hud.effects) {
+        auto it = g_effectsBefore.find(e.id);
+        const bool isNew = it == g_effectsBefore.end();
+        if (e.id == 4 && isNew)
+            notify::Push(notify::Kind::Trap, "Mining Fatigue", "You walked into a trap", 0xFFAA00);
+        const bool watched = e.id == 1 || e.id == 5 || e.id == 8 || e.id == 14;  // speed, strength, jump, invisibility
+        // Over 5 s left at the previous read, 5 s or less now.
+        if (watched && !isNew && it->second > g_effectsReadAt + 5000 && e.endsAt <= now + 5000)
+            notify::Push(notify::Kind::Potion, e.name + " " + std::to_string(e.level) + " ending",
+                         "Runs out in 5 seconds", 0x55FFFF);
+    }
+    g_effectsBefore = std::move(current);
+    g_effectsReadAt = now;
+}
+
+void UpdateGameHud(JNIEnv* env) {
+    const bool inGame = chat::CurrentPlace() == chat::Place::Game;
+    if (!inGame) {
+        if (g_hud.inGame) {
+            g_hud = {};
+            g_effectsBefore.clear();  // the next game starts fresh, not diffed against this one
+            g_memDiamond = {};
+            g_memEmerald = {};
+        }
+        return;
+    }
+    if (!g_hud.inGame) {
+        g_gameSince = GetTickCount64();
+        g_loggedStands = false;
+    }
+    g_hud.inGame = true;
     const ULONGLONG now = GetTickCount64();
-    if (now - g_lastTabRead < 100 && !g_tabList.players.empty()) return;
-    g_lastTabRead = now;
-    ReadTabList(env, world);
-    ComputeCover(env, settings);
+    if (now - g_lastHudRead < 500) return;
+    g_lastHudRead = now;
+    jobject world = env->GetObjectField(g_mc, g_fld[theWorld]);
+    if (Failed(env) || !world) return;
+    if (env->PushLocalFrame(32) != JNI_OK) {
+        Failed(env);
+        return;
+    }
+    ReadGenerators(env, world);
+    RememberOrEstimate(g_hud.diamond, g_memDiamond, true, now);
+    RememberOrEstimate(g_hud.emerald, g_memEmerald, false, now);
+    ReadEffects(env, now);
+    env->PopLocalFrame(nullptr);
+    WarnEffects(now);
 }
 }  // namespace
 
 const TabList& CurrentTab() { return g_tabList; }
+const GameHud& CurrentHud() { return g_hud; }
 
 void Tick() {
     JNIEnv* env = jvm::GameEnv();
@@ -886,6 +1291,7 @@ void Tick() {
         UpdateTab(env);
         crash::Guard("tab list", [&] { UpdateCustomTab(env); });
         crash::Guard("place", [&] { UpdatePlace(env); });
+        if (g_fld[theWorld]) crash::Guard("game hud", [&] { UpdateGameHud(env); });
     }
     env->PopLocalFrame(nullptr);
 }
@@ -893,6 +1299,17 @@ void Tick() {
 void Shutdown() {
     JNIEnv* env = jvm::GameEnv();
     if (!env) return;
+    // The key binding first, in its own guard, so nothing below can skip it.
+    crash::Guard("tab key", [&] {
+        env->ExceptionClear();
+        if (env->PushLocalFrame(8) != JNI_OK) {
+            Failed(env);
+            return;
+        }
+        RestoreTabKey(env);
+        env->PopLocalFrame(nullptr);
+        if (!g_tabKeyUnbound) RememberTabKey(0);  // restored cleanly: nothing to repair next time
+    });
     if (g_mc && g_menuScreen) {
         g_screenRequest = 2;
         env->PushLocalFrame(16);
@@ -922,6 +1339,8 @@ void PrintChat(const std::string& msg) {
 }
 
 void SetMenuScreen(bool open) { g_screenRequest = open ? 1 : 2; }
+
+void WindowClosing() { g_closing = true; }
 
 int GameFramebuffer() { return g_framebuffer; }
 

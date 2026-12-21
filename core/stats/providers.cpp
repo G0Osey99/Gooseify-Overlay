@@ -10,6 +10,7 @@
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <regex>
+#include <set>
 #include <thread>
 
 #include "config.h"
@@ -346,39 +347,46 @@ Result BordicTags(const Job& job, const Keys& k, std::vector<Tag>& out, std::str
             else if (!icon.empty()) tag.shortText = std::string(1, (char)toupper((unsigned char)icon[0]));
             else tag.shortText = "?";
         }
-        // Bordic's ping tag ("23d 73ms", "1mo20d 314ms") repeats the PING column, which shows the
-        // ping and its age itself; keep only the other words, e.g. a region code or "SL".
-        static const std::regex pingWord(R"(^\d+ms$)");
-        static const std::regex ageWord(R"(^(\d+(y|mo|w|d|h|m|s))+$)");
-        std::string kept;
-        bool dropped = false;
-        size_t pos = 0;
-        while (pos < tag.shortText.size()) {
-            size_t end = tag.shortText.find(' ', pos);
-            if (end == std::string::npos) end = tag.shortText.size();
-            const std::string word = tag.shortText.substr(pos, end - pos);
-            pos = end + 1;
-            if (word.empty()) continue;
-            if (std::regex_match(word, pingWord) || std::regex_match(word, ageWord)) {
-                dropped = true;
-                continue;
-            }
-            kept += (kept.empty() ? "" : " ") + word;
-        }
-        if (kept.empty()) continue;  // it was only the ping
-        tag.shortText = kept.size() > 12 ? kept.substr(0, 12) : kept;
         tag.label = Str(t, "tooltip");
         if (tag.label.empty()) tag.label = tag.shortText;
+        if (tag.shortText.size() > 12) tag.shortText = tag.shortText.substr(0, 12);
 
-        // Info (safelist, region) in quiet colours, so they don't read like blacklist tags.
+        // Each Bordic tag is one fact, told apart by its tooltip:
+        //   "59ms"  "±7ms"                              ping: the PING column shows it, so dropped
+        //   "19d"   "Playtime gap (ended 1mo8h ago)"    the account was away that long: shown, orange
+        //   "EN"    "Alternative language: ENGLISH"     dropped (not wanted)
+        //   "SL"    "Safelisted by System (8mo1w ago)"  shown, green
+        // Anything else (blacklist marks) is a warning and can raise a notification.
+        static const std::regex pingText(R"(^\d+ms$)");
+        const std::string& tip = tag.label;
+        if (std::regex_match(tag.shortText, pingText) || tip.rfind("\xC2\xB1", 0) == 0) continue;
+        if (tip.rfind("Alternative language", 0) == 0) continue;
         const json* color = Field(t, "color");
         tag.color = color && color->is_number() ? (unsigned)color->get<double>() & 0xFFFFFF : 0xAAAAAA;
-        if (tag.shortText == "SL") tag.color = 0x55FF55;
-        else if (dropped) tag.color = 0x8FA3BF;  // what's left of the ping tag
+        if (tip.rfind("Safelisted", 0) == 0 || tag.shortText == "SL") {
+            tag.color = 0x55FF55;
+            tag.info = true;
+            tag.legendText = "Safelisted";
+        } else if (tip.rfind("Playtime gap", 0) == 0) {
+            tag.color = 0xFFAA00;
+            tag.info = true;
+            tag.legendBadge = "19d";
+            tag.legendText = "Playtime gap, how long the account was away";
+        }
         out.push_back(std::move(tag));
     }
     static std::atomic<bool> logged{false};
     if (!arr->empty() && !logged.exchange(true)) GLOG("bordic tags: first reply %.400s", arr->dump().c_str());
+    // Log each new kind of tooltip once, so new tag kinds can be classified.
+    static std::mutex kindsMu;
+    static std::set<std::string> kinds;
+    for (const auto& t : *arr) {
+        std::string tip = t.is_object() ? Str(t, "tooltip") : "";
+        tip = tip.substr(0, tip.find_first_of("(:0123456789"));
+        tip = tip.substr(0, tip.find(" by "));  // "Safelisted by <someone>"
+        std::lock_guard lock(kindsMu);
+        if (kinds.size() < 64 && kinds.insert(tip).second) GLOG("bordic tag kind: \"%s\" e.g. %.200s", tip.c_str(), t.dump().c_str());
+    }
     return Result::Ok;
 }
 

@@ -7,6 +7,7 @@
 #include <regex>
 
 #include "game/game.h"
+#include "notify.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
 #include "stats/session.h"
@@ -47,6 +48,9 @@ void FlushJoinGroup() {
     snprintf(msg, sizeof msg, "%s\xC2\xA7" "e%d\xC2\xA7" "r joined (%d/%d)", j.includesYou ? "Your party of " : "Party of ",
              j.size, j.lobbyCount, j.lobbyMax);
     game::PrintChat(msg);
+    if (!j.includesYou)
+        notify::Push(notify::Kind::Party, "Party of " + std::to_string(j.size) + " joined",
+                     "Lobby now " + std::to_string(j.lobbyCount) + "/" + std::to_string(j.lobbyMax), 0xFFFF55);
     GLOG("party detected: %d joined together%s (%d/%d)", j.size, j.includesYou ? ", you included" : "", j.lobbyCount,
          j.lobbyMax);
 }
@@ -65,6 +69,22 @@ bool HasName(const std::string& msg, const std::string& name, size_t from = 0) {
 }
 
 std::string FirstWord(const std::string& msg) { return msg.substr(0, msg.find(' ')); }
+
+// Server lines that warrant a corner notification: your bed going, or your base's trap going off.
+void NotifyFromChat(const std::string& msg) {
+    if (msg.find(": ") != std::string::npos) return;  // player chat
+    if (msg.rfind("BED DESTRUCTION > Your Bed", 0) == 0) {
+        notify::Push(notify::Kind::Bed, "Your bed is gone", msg.substr(18), 0xFF5555);
+        return;
+    }
+    std::string lower = msg;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) { return (char)std::tolower(ch); });
+    if (lower.find("trap") == std::string::npos) return;
+    // Hypixel's exact wording isn't pinned down yet: log trap lines so the match can be tightened.
+    GLOG("chat line about a trap: %s", msg.c_str());
+    if (lower.find("triggered") != std::string::npos || lower.find("set off") != std::string::npos)
+        notify::Push(notify::Kind::Trap, "Trap set off", msg, 0xFFAA00);
+}
 
 // Kill feed and bed lines are server messages. Player chat has "name: text", so skip anything with ": ".
 void CountForSession(const std::string& msg) {
@@ -109,6 +129,7 @@ void OnMessage(const std::string& text, int tick) {
         return;
     }
     CountForSession(msg);
+    NotifyFromChat(msg);
 
     // A party is moved into the pregame lobby together, so its members' join lines share a tick.
     // The names are scrambled by Hypixel here, but the count is all we need.
