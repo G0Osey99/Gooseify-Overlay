@@ -330,7 +330,22 @@ void GeneratorTests() {
 }
 }  // namespace
 
+// Reading latest.log only: no sidebar ever says where you are. Runs first, before any test shows one.
+void LogOnlyTests() {
+    Say("Sending you to mini9Z!");
+    Say("ONLINE: Ann, Ben");
+    chat::KeepStatsFresh();
+    CHECK(Did("met 2 on mini9Z"));
+    Say("Sending you to lobby3!");
+    Say("ONLINE: Ann, Ben");
+    g_did.clear();
+    Sleep(1100);
+    chat::KeepStatsFresh();
+    CHECK(std::none_of(g_did.begin(), g_did.end(), [](const std::string& d) { return d.rfind("met ", 0) == 0; }));
+}
+
 int main() {
+    LogOnlyTests();
     CountTests();
     TrapAlertTests();
     LobbyFollowsYou();

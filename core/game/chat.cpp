@@ -386,7 +386,8 @@ static void RecordEncounters(const std::vector<std::string>& players) {
     std::string key;
     {
         std::lock_guard lock(g_mu);
-        if (g_place == Place::Game || g_place == Place::Pregame) key = GameKey();
+        // Without the sidebar (reading latest.log), a game server's name has to do.
+        if (g_place == Place::Game || g_place == Place::Pregame || (g_place == Place::Unknown && GameServer(g_server))) key = GameKey();
     }
     if (key.empty()) return;
     std::vector<stats::LobbyPlayer> met;
