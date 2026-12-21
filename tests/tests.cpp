@@ -72,6 +72,21 @@ void SidebarTests() {
     CHECK_EQ(id, std::string());
 }
 
+void TeamRosterTests() {
+    chat::TeamRoster r;
+    CHECK(r.IsPlayer("5gi0959085", 0, "Me"));  // no teams yet: anyone may be a player
+    CHECK(!r.Known());
+    r.See("5gi0959085", 0);
+    r.See("Rival", 'R');
+    CHECK(r.Known());
+    CHECK(!r.IsPlayer("5gi0959085", 0, "Me"));  // a shop NPC
+    CHECK(r.IsPlayer("Late", 'B', "Me"));
+    CHECK(r.IsPlayer("Rival", 0, "Me"));  // eliminated, watching
+    CHECK(r.IsPlayer("Me", 0, "Me"));
+    r.Clear();
+    CHECK(r.IsPlayer("vs08r6jxn4", 0, "Me"));
+}
+
 void SidebarTitleTests() {
     std::string id;
     const std::vector<std::string> pregame = {"12/21/26 m181CJ", "Map: Lighthouse", "Players: 3/8"}, game = {"R Red: 12", "B Blue: 9"};
@@ -308,6 +323,7 @@ int main() {
     ChatSenderTests();
     SidebarTests();
     SidebarTitleTests();
+    TeamRosterTests();
     SessionCountTests();
     OverlayGateTests();
     RowTests();

@@ -40,6 +40,8 @@ void ClearTab(JNIEnv* env);  // puts everyone's name back
 
 // sidebar.cpp: hub, pregame or game, from the sidebar; the lobby from the tab list in games.
 void UpdatePlace(JNIEnv* env);
+// False for an NPC in the current game's tab list. formatted: the name with its team's prefix.
+bool IsGamePlayer(const std::string& name, const std::string& formatted);
 
 // tablist.cpp: Gooseify's own tab list (tab mode 2) and the player-list key binding.
 void UpdateCustomTab(JNIEnv* env);

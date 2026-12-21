@@ -186,9 +186,10 @@ void ReadTabList(JNIEnv* env, jobject world) {
                 env->CallStaticObjectMethod(g_cls[ScorePlayerTeam], g_meth[formatPlayerName], team, jname));
             r.p.formatted = !Failed(env) && f ? JavaString(env, f) : r.p.name;
         }
-        // Hypixel's NPCs: "[NPC] Name" (from their team), or a version-2 UUID. The game still lists
-        // them, so they count towards the cover's size.
-        if (chat::StripColors(r.p.formatted).rfind("[NPC]", 0) == 0 || IsNpcProfile(env, profile)) {
+        // Hypixel's NPCs: "[NPC] Name" (from their team), a version-2 UUID, or in a game no team. The
+        // game still lists them, so they count towards the cover's size.
+        if (chat::StripColors(r.p.formatted).rfind("[NPC]", 0) == 0 || IsNpcProfile(env, profile) ||
+            !IsGamePlayer(r.p.name, r.p.formatted)) {
             ++hidden;
             g_gameRows.push_back({r.p.formatted, -1});
             continue;

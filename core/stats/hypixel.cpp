@@ -46,6 +46,7 @@ std::unordered_map<std::string, RetryState> g_retry;     // players whose last l
 std::unordered_map<std::string, ULONGLONG> g_tagsAsked;  // when the tag services were last asked
 std::unordered_map<std::string, std::string> g_lobbyUuids;  // the current game's players, from the tab list
 constexpr ULONGLONG kTagsAgainMs = 60'000;
+constexpr int kQuietTries = 2;  // failures of a service that's down before a player shows an error
 std::atomic<bool> g_running{false};
 std::thread g_worker;
 std::string g_apiKey;  // guarded by g_mu
@@ -216,16 +217,19 @@ bool Store(BedwarsStats s, const std::string& apiKey, Priority priority) {
     auto it = g_cache.find(key);
     if (s.state == State::Error) {
         RetryState& r = g_retry[key];
-        // 5 s, 15 s, 45 s... up to 5 minutes.
-        ULONGLONG wait = 5000;
-        for (int i = 0; i < r.tries && wait < 300'000; ++i) wait *= 3;
+        // 5 s, 15 s, 45 s... up to 5 minutes. A service that's down usually comes back within seconds:
+        // 2 s, 4 s, 8 s... up to 30, and the first two failures still show as loading.
+        const ULONGLONG most = s.serviceDown ? 30'000 : 300'000;
+        ULONGLONG wait = s.serviceDown ? 2000 : 5000;
+        for (int i = 0; i < r.tries && wait < most; ++i) wait *= s.serviceDown ? 2 : 3;
+        r.at = GetTickCount64() + (std::min)(wait, most);
+        if (s.serviceDown && r.tries < kQuietTries) s.state = State::Pending;
         ++r.tries;
-        r.at = GetTickCount64() + (std::min)(wait, (ULONGLONG)300'000);
     } else {
         g_retry.erase(key);
     }
     // A refresh that didn't work out: stats that are a bit old beat none.
-    if ((s.state == State::Error || s.state == State::NoKey) && it != g_cache.end() &&
+    if (s.state != State::Ok && s.state != State::Nicked && it != g_cache.end() &&
         (it->second.state == State::Ok || it->second.state == State::Nicked))
         return true;
     if (it != g_cache.end() && it->second.uuid == s.uuid && !s.uuid.empty()) {
@@ -267,23 +271,30 @@ bool DueLocked(const std::string& key, const BedwarsStats& s) {
     if (!KeyUsableLocked()) return false;
     if (s.state == State::NoKey) return true;  // there's a key now
     const bool have = s.state == State::Ok || s.state == State::Nicked;
-    if (!have && s.state != State::Error) return false;  // on its way
+    if (g_inFlight.count(key)) return false;  // on its way
     if (have && (long long)std::time(nullptr) - s.fetchedAt <= kDiskCacheSec) return false;
     const auto r = g_retry.find(key);
     return r == g_retry.end() || GetTickCount64() >= r->second.at;
 }
 
-// Mojang's UUID for a name. "" with an empty error: no account has it.
-std::string MojangUuid(const std::string& name, std::string& error) {
+// What to show for a reply that isn't a 200, and whether it's the service's own trouble.
+void NoteFailure(BedwarsStats& s, const char* service, const http::Response& r) {
+    GLOG("%s: status %d %s", service, r.status, r.error.c_str());
+    s.serviceDown = r.status == 0 || r.status >= 500;
+    s.error = r.status == 0 ? "No connection" : r.status >= 500 ? std::string(service) + " is down" : std::string(service) + " error " + std::to_string(r.status);
+}
+
+// Mojang's UUID for a name. "" with s.error empty: no account has it.
+std::string MojangUuid(const std::string& name, BedwarsStats& s) {
     auto mojang = http::Get("https://api.mojang.com/users/profiles/minecraft/" + name);
     if (mojang.status == 204 || mojang.status == 404) return {};
     if (mojang.status != 200) {
-        error = "mojang " + std::to_string(mojang.status);
+        NoteFailure(s, "Mojang", mojang);
         return {};
     }
     auto profile = nlohmann::json::parse(mojang.body, nullptr, false);
     const std::string uuid = profile.is_object() ? profile.value("id", "") : "";
-    if (uuid.empty()) error = "bad mojang reply";
+    if (uuid.empty()) s.error = "Bad Mojang reply";
     return uuid;
 }
 
@@ -315,7 +326,7 @@ BedwarsStats Lookup(const std::string& name, const std::string& tabUuid, const s
     if (!tabUuid.empty() && !AccountUuid(tabUuid)) return nick("the tab list's UUID isn't an account's");
     std::string uuid = tabUuid;
     if (uuid.empty()) {
-        uuid = MojangUuid(name, s.error);
+        uuid = MojangUuid(name, s);
         if (!s.error.empty()) {
             s.state = State::Error;
             return s;
@@ -341,13 +352,14 @@ BedwarsStats Lookup(const std::string& name, const std::string& tabUuid, const s
     }
     if (hyp.status != 200) {
         s.state = State::Error;
-        s.error = hyp.status == 429 ? "rate limited" : "hypixel " + std::to_string(hyp.status);
+        if (hyp.status == 429) s.error = "rate limited";
+        else NoteFailure(s, "Hypixel", hyp);
         return s;
     }
     auto j = nlohmann::json::parse(hyp.body, nullptr, false);
     if (!j.is_object()) {
         s.state = State::Error;
-        s.error = "bad hypixel reply";
+        s.error = "Bad Hypixel reply";
         return s;
     }
     const nlohmann::json player = j.contains("player") ? j["player"] : nlohmann::json();
@@ -358,7 +370,7 @@ BedwarsStats Lookup(const std::string& name, const std::string& tabUuid, const s
         std::string shown;
         if (player.is_object() && player.contains("displayname") && player["displayname"].is_string()) shown = player["displayname"].get<std::string>();
         if (Lower(shown) != Lower(name)) {
-            const std::string owner = MojangUuid(name, s.error);
+            const std::string owner = MojangUuid(name, s);
             if (!s.error.empty()) {
                 s.uuid.clear();  // may not be theirs
                 s.state = State::Error;
@@ -570,6 +582,7 @@ std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
         } else {
             BedwarsStats s;
             s.name = n;
+            s.requested = false;
             out.push_back(s);
         }
     }

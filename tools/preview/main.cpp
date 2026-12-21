@@ -185,6 +185,15 @@ struct Scene {
     int frames = 6;
 };
 
+// A click this far from the top left, or from the right and bottom edges when negative (1080p pixels).
+std::function<void(int, ImGuiIO&)> Click(float x, float y) {
+    return [x, y](int frame, ImGuiIO& io) {
+        const float k = io.DisplaySize.y / 1080.f;
+        io.AddMousePosEvent(x < 0 ? io.DisplaySize.x + x * k : x * k, y < 0 ? io.DisplaySize.y + y * k : y * k);
+        if (frame == 2 || frame == 4) io.AddMouseButtonEvent(0, frame == 2);
+    };
+}
+
 int main(int argc, char** argv) {
     const std::string out = argc > 1 ? argv[1] : ".";
     const int w = argc > 3 ? std::atoi(argv[2]) : 1920, h = argc > 3 ? std::atoi(argv[3]) : 1080;
@@ -221,7 +230,7 @@ int main(int argc, char** argv) {
          14},
         {"editor", [] { Cfg().theme = "dark"; Cfg().colorblind = false; goose::ui::ReloadTheme(); goose::ui::hud::SetEditing(true); }, true},
         // Drags the Game HUD from the bottom-right corner to just off the screen's centre: it should snap
-        // to the centre line (with a guide) and be selected, showing its own settings.
+        // to the centre line (with a guide) and be selected; its settings stay away until it's let go.
         {"editor-drag", [] { goose::ui::hud::SetEditing(true); }, true,
          [](int frame, ImGuiIO& io) {
              const ImVec2 start = io.DisplaySize.x > 0 ? ImVec2{io.DisplaySize.x - 80, io.DisplaySize.y - 60} : ImVec2{};
@@ -231,6 +240,21 @@ int main(int argc, char** argv) {
              io.AddMouseButtonEvent(0, frame >= 2);  // still held on the last frame, so the guide shows
          },
          13},
+        // Clicks a HUD: its settings go beside it, wholly on screen and clear of it (and of the notifications).
+        {"editor-notify", [] { goose::ui::hud::SetEditing(true); goose::ui::hud::ApplyProfile("Default"); }, true, Click(-60, 40), 10},
+        {"editor-quests", [] { goose::ui::hud::SetEditing(true); }, true, Click(-60, 220), 10},
+        {"editor-game", [] { goose::ui::hud::SetEditing(true); }, true, Click(-60, -60), 10},
+        {"editor-session", [] { goose::ui::hud::SetEditing(true); }, true, Click(60, -320), 10},
+        // Notifications at the bottom right, and a HUD where the toolbar goes.
+        {"editor-moved", [] {
+             goose::ui::hud::SetEditing(true);
+             Cfg().hudLayouts["notify"] = {3, 12, 12};
+             Cfg().hudLayouts["game"] = {0, 880, 12};
+         }, true, Click(-60, -40), 10},
+        {"menu-alerts", [] { goose::ui::hud::SetEditing(false); goose::ui::hud::ApplyProfile("Default"); goose::ui::ShowMenuPage("Alerts"); }, true},
+        {"menu-automation", [] { Cfg().autoGG = Cfg().autoGL = Cfg().autoRequeue = true; goose::ui::ShowMenuPage("Automation"); }, true},
+        {"menu-history", [] { goose::ui::ShowMenuPage("History"); }, true},
+        {"menu-debug", [] { Cfg().developer = true; goose::ui::ShowMenuPage("Debug"); }, true},
         {"key-refused", [] { goose::ui::hud::SetEditing(false); goose::stats::g_previewKey = goose::stats::KeyState::Refused; }, false},
         // Themes, on the HUDs.
         {"theme-midnight", [] { goose::stats::g_previewKey = goose::stats::KeyState::Ok; Cfg().theme = "midnight"; goose::ui::ReloadTheme(); }, false},
@@ -246,6 +270,7 @@ int main(int argc, char** argv) {
             font.rgba = pixels;
             io.Fonts->SetTexID((ImTextureID)1);
         }
+        io.AddMouseButtonEvent(0, false);  // the scene before may have ended mid-drag
         io.AddMousePosEvent(-1, -1);
         for (int frame = 0; frame < s.frames; ++frame) {
             io.DeltaTime = 1 / 60.f;

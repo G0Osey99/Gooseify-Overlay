@@ -78,6 +78,8 @@ struct TeamMark {
 };
 std::unordered_map<std::string, TeamMark> g_teams;  // name -> team, from the last TabPlayers
 
+chat::TeamRoster g_roster;  // everyone who has had a team this game
+
 std::vector<stats::LobbyPlayer> TabPlayers(JNIEnv* env) {
     std::vector<stats::LobbyPlayer> names;
     g_teams.clear();
@@ -117,6 +119,7 @@ std::vector<stats::LobbyPlayer> TabPlayers(JNIEnv* env) {
                     }
                 }
                 g_teams[s] = mark;
+                g_roster.See(s, mark.letter);
             }
             std::string uuid;
             if (valid && Has(profileId) && Has(uuidToString)) {
@@ -129,12 +132,24 @@ std::vector<stats::LobbyPlayer> TabPlayers(JNIEnv* env) {
         }
         env->PopLocalFrame(nullptr);
     }
+    const std::string self = session::Self();
+    const size_t listed = names.size();
+    std::erase_if(names, [&](const auto& p) { return !g_roster.IsPlayer(p.name, g_teams[p.name].letter, self); });
+    static size_t lastNpcs = 0;
+    if (const size_t npcs = listed - names.size(); npcs != lastNpcs) {
+        lastNpcs = npcs;
+        GLOG("game: %d in the tab list without a team, taken for NPCs", (int)npcs);
+    }
     std::sort(names.begin(), names.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
     // Sorted, so an unchanged list compares equal.
     return names;
 }
 
 }  // namespace
+
+bool IsGamePlayer(const std::string& name, const std::string& formatted) {
+    return chat::CurrentPlace() != chat::Place::Game || g_roster.IsPlayer(name, chat::TeamLetter(formatted), session::Self());
+}
 
 void UpdatePlace(JNIEnv* env) {
     if (!PlaceSupported()) return;
@@ -157,6 +172,7 @@ void UpdatePlace(JNIEnv* env) {
     if (place != chat::Place::Game) {
         gameSince = 0;
         startNames.clear();
+        g_roster.Clear();
     } else {
         const auto players = TabPlayers(env);
         if (!gameSince) {
@@ -170,7 +186,8 @@ void UpdatePlace(JNIEnv* env) {
         for (const auto& p : players)
             if (p.name != self) same += std::binary_search(startNames.begin(), startNames.end(), p.name);
         const bool swapped = startNames.size() >= 2 && same == 0 && players.size() + 1 >= startNames.size();
-        if (now - gameSince >= 3000 || swapped) chat::SetPlayersFromTab(players);
+        // Without teams yet, the shop NPCs couldn't be told from players.
+        if (now - gameSince >= 3000 || (swapped && g_roster.Known())) chat::SetPlayersFromTab(players);
     }
 }
 

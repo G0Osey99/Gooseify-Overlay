@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "game/chat.h"
@@ -22,6 +23,25 @@ Place ClassifySidebar(const std::vector<std::string>& lines, std::string& server
 char TeamColorCode(const std::string& formatted);
 // Its team letter ("§c§lR §cName" -> 'R'), so the team doesn't rest on colour alone; 0 if none.
 char TeamLetter(const std::string& formatted);
+
+// Tells players from NPCs in a game's tab list. For its first seconds a game also lists its shop NPCs,
+// under random names. Every player has a team letter before their name and the NPCs don't.
+class TeamRoster {
+public:
+    void Clear() { players_.clear(); }  // a new game
+    bool Known() const { return !players_.empty(); }  // teams have been given out
+    void See(const std::string& name, char letter) {
+        if (letter) players_.insert(name);
+    }
+    // Before teams are given out, everyone may be a player. Someone who had a team this game stays one
+    // without it (eliminated and watching).
+    bool IsPlayer(const std::string& name, char letter, const std::string& self) const {
+        return letter || players_.empty() || name == self || players_.count(name) > 0;
+    }
+
+private:
+    std::unordered_set<std::string> players_;
+};
 
 // Trap announcements, given the line or title in lower case. Buying a trap mentions it too; only
 // "set off" / "triggered" mean it went off.

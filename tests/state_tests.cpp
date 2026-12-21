@@ -401,12 +401,29 @@ void StatsTests() {
     CHECK(Until("Ageing", [](auto& s) { return s.finals == 10; }, 6000));
 
     // A failed lookup is tried again by itself, but not at once.
-    Fail("mojang/Flaky", 500);
-    CHECK(Until("Flaky", [](auto& s) { return s.state == State::Error; }));
+    auto failed = [](const stats::BedwarsStats& s) { return s.state == State::Error; };
+    Fail("mojang/Flaky", 400);
+    CHECK(Until("Flaky", failed));
     CHECK(!Until("Flaky", Ok, 500));
     CHECK(Asked("mojang/Flaky") == 1);
     Fail("mojang/Flaky", 0);
     CHECK(Until("Flaky", Ok, 8000));
+
+    // A service that's down for a moment looks like loading, and is asked again soon. Down for longer,
+    // the player says so, until it's back.
+    CHECK(!Of("Blip").requested);
+    Fail("hypixel/Blip", 502);
+    Fail("hypixel/Outage", 502);
+    CHECK(!Until("Blip", failed, 1000));
+    CHECK(Of("Blip").state == State::Pending && Of("Blip").requested);
+    CHECK(Asked("hypixel/Blip") == 1);
+    Fail("hypixel/Blip", 0);
+    CHECK(Until("Blip", Ok, 4000));
+    CHECK(Until("Outage", failed, 9000));
+    CHECK(Asked("hypixel/Outage") == 3);
+    CHECK(Of("Outage").error == "Hypixel is down");
+    Fail("hypixel/Outage", 0);
+    CHECK(Until("Outage", Ok, 10000));
 
     // Clearing the cache looks players up again.
     const int before = Asked("hypixel/Flaky");

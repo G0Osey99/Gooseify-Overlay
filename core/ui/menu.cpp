@@ -654,10 +654,13 @@ void DrawMenu() {
             const float lineH = ImGui::GetFontSize() + c::Px(4);
             ImGui::SetCursorPosY(ImGui::GetWindowHeight() - lineH - c::Px(16));
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + c::Px(10));
+            const float keyY = ImGui::GetCursorPosY();
+            ImGui::SetCursorPosY(keyY + c::Px(2));  // level with the text in the keycap
             ImGui::PushFont(Font().menuSmall);
             ImGui::TextColored(T().textDim, "Close");
             ImGui::PopFont();
             ImGui::SameLine(0, c::Px(8));
+            ImGui::SetCursorPosY(keyY);
             c::Keycap(c::KeyName(Cfg().menuKey).c_str());
         }
         ImGui::EndChild();

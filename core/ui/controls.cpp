@@ -27,6 +27,7 @@ int* g_capture = nullptr;                  // KeyBind waiting for a key
 int g_captured = -1;
 int g_shown = 0;                           // rows shown since SetSearch
 std::string g_bindError;                   // why the last key pressed for a KeyBind was refused
+const int* g_bindErrorFor = nullptr;       // which KeyBind that was
 
 // Keys Minecraft (and Bed Wars) needs: binding the menu to one would take it from the game.
 bool IsGameKey(int vk) {
@@ -47,8 +48,8 @@ bool IsGameKey(int vk) {
 
 struct Row {
     ImVec2 start;
-    float left = 0;   // bottom of the label and description
-    float width = 0;  // of the card's content
+    float bottom = 0;  // of the text or the control, whichever is taller
+    float width = 0;   // of the card's content
 } g_row;
 
 bool Matches(const char* s) {
@@ -182,23 +183,26 @@ void RowStart(const char* label, const char* desc, float controlWidth) {
     g_row.start = ImGui::GetCursorScreenPos();
     g_row.width = ImGui::GetContentRegionAvail().x;
     const float textWidth = (std::max)(Px(120), g_row.width - controlWidth - Px(24));
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + textWidth);
-    ImGui::TextUnformatted(label, ImGui::FindRenderedTextEnd(label));  // "Label##id" shows "Label"
-    ImGui::PopTextWrapPos();
-    const float labelH = ImGui::GetItemRectSize().y;
+    const char* labelEnd = ImGui::FindRenderedTextEnd(label);  // "Label##id" shows "Label"
+    float textH = ImGui::CalcTextSize(label, labelEnd, false, textWidth).y;
     if (desc && *desc) {
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + textWidth);
-        Description(desc);
-        ImGui::PopTextWrapPos();
+        ImGui::PushFont(Font().menuSmall);
+        textH += ImGui::GetStyle().ItemSpacing.y + ImGui::CalcTextSize(desc, nullptr, false, textWidth).y;
+        ImGui::PopFont();
     }
-    g_row.left = ImGui::GetItemRectMax().y;
-    // The control sits on the right, centred on the label's line.
-    const float frameH = ImGui::GetFrameHeight();
-    ImGui::SetCursorScreenPos({g_row.start.x + g_row.width - controlWidth, g_row.start.y + (labelH - frameH) * 0.5f});
+    // The text and the control are both centred in the row, whichever is taller.
+    const float frameH = ImGui::GetFrameHeight(), rowH = (std::max)(textH, frameH);
+    ImGui::SetCursorScreenPos({g_row.start.x, g_row.start.y + std::floor((rowH - textH) * 0.5f)});
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + textWidth);
+    ImGui::TextUnformatted(label, labelEnd);
+    Description(desc);
+    ImGui::PopTextWrapPos();
+    g_row.bottom = g_row.start.y + rowH;
+    ImGui::SetCursorScreenPos({g_row.start.x + g_row.width - controlWidth, g_row.start.y + std::floor((rowH - frameH) * 0.5f)});
 }
 
 void RowEnd() {
-    const float bottom = (std::max)(g_row.left, ImGui::GetItemRectMax().y);
+    const float bottom = (std::max)(g_row.bottom, ImGui::GetItemRectMax().y);
     ImGui::SetCursorScreenPos({g_row.start.x, bottom});
     ImGui::Dummy({0, 0});
 }
@@ -310,13 +314,37 @@ bool Segmented(const char* label, const char* desc, int* v, std::initializer_lis
     return changed;
 }
 
+namespace {
+float ValueWidth() { return Px(52); }  // fits "1.00x", "120 s" and the gap to the slider
+}
+
+bool ValueSlider(const char* id, float* v, float min, float max, const char* format, float sliderWidth) {
+    ImGui::PushID(id);
+    char text[32];
+    std::snprintf(text, sizeof text, format, *v);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 ts = ImGui::CalcTextSize(text);
+    const float w = ValueWidth(), h = ImGui::GetFrameHeight();
+    ImGui::GetWindowDrawList()->AddText({std::floor(p.x + w - Px(10) - ts.x), std::floor(p.y + (h - ts.y) * 0.5f)},
+                                        ImGui::GetColorU32(T().textSoft), text);
+    ImGui::Dummy({w, h});
+    ImGui::SameLine(0, 0);
+    ImGui::SetNextItemWidth(sliderWidth);
+    // ImGui would draw the value again under the handle: only let it while a number is typed in (Ctrl+click).
+    const bool typing = ImGui::TempInputIsActive(ImGui::GetID("##v"));
+    if (!typing) ImGui::PushStyleColor(ImGuiCol_Text, T().none);
+    const bool moved = ImGui::SliderFloat("##v", v, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+    if (!typing) ImGui::PopStyleColor();
+    ImGui::PopID();
+    return moved;
+}
+
 bool Slider(const char* label, const char* desc, float* v, float min, float max, const char* format) {
     if (!Visible(label, desc)) return false;
     const float w = Px(200);
-    RowStart(label, desc, w);
+    RowStart(label, desc, w + ValueWidth());
     ImGui::PushID(label);
-    ImGui::SetNextItemWidth(w);
-    ImGui::SliderFloat("##v", v, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+    ValueSlider("##slider", v, min, max, format, w);
     const bool changed = ImGui::IsItemDeactivatedAfterEdit();
     ImGui::PopID();
     RowEnd();
@@ -421,13 +449,14 @@ void KeyCaptured(int vk) {
 bool KeyBind(const char* label, const char* desc, int* vk, bool optional) {
     if (!Visible(label, desc)) return false;
     const float w = Px(160);
-    const bool refused = !g_bindError.empty() && g_capture == nullptr;
+    const bool refused = !g_bindError.empty() && g_bindErrorFor == vk && g_capture == nullptr;
     RowStart(label, refused ? nullptr : desc, w);  // the reason replaces the description, below
     ImGui::PushID(label);
     bool changed = false;
     const bool waiting = g_capture == vk;
     if (waiting && g_captured >= 0) {
         g_bindError.clear();
+        g_bindErrorFor = vk;
         const bool taken = g_captured > 0 && ((vk != &Cfg().menuKey && g_captured == Cfg().menuKey) ||
                                               (vk != &Cfg().overlayKey && g_captured == Cfg().overlayKey));
         if (optional && g_captured == 0x08) {  // Backspace
@@ -454,7 +483,7 @@ bool KeyBind(const char* label, const char* desc, int* vk, bool optional) {
     ImGui::PopStyleColor();
     ImGui::PopID();
     RowEnd();
-    if (!g_bindError.empty()) {
+    if (!g_bindError.empty() && g_bindErrorFor == vk) {
         ImGui::PushFont(Font().menuSmall);
         ImGui::TextColored(T().bad, "%s", g_bindError.c_str());
         ImGui::PopFont();
@@ -470,11 +499,11 @@ bool Swatches(const char* label, const char* desc, unsigned* rgb, std::initializ
     ImGui::PushID(label);
     bool changed = false;
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 origin{ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + std::floor((ImGui::GetFrameHeight() - d) * 0.5f)};
     const unsigned current = *rgb ? *rgb : themeDefault;
     auto swatch = [&](unsigned c, int id) {
         ImGui::PushID(id);
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        const ImVec2 at{p.x, p.y + (ImGui::GetFrameHeight() - d) * 0.5f};
+        const ImVec2 at{origin.x + (d + gap) * id, origin.y};
         ImGui::SetCursorScreenPos(at);
         if (ImGui::InvisibleButton("##sw", {d, d}, ImGuiButtonFlags_EnableNav)) {
             *rgb = c == themeDefault ? 0 : c;
@@ -486,7 +515,6 @@ bool Swatches(const char* label, const char* desc, unsigned* rgb, std::initializ
         if (c == current) dl->AddCircle(mid, d * 0.5f, ImGui::GetColorU32(T().text), 0, 1.5f);
         dl->AddCircleFilled(mid, d * 0.5f - (c == current ? Px(3) : 0), ImGui::GetColorU32(col));
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(c == themeDefault ? "The theme's own" : "#%06X", c);
-        ImGui::SameLine(0, gap);
         ImGui::PopID();
     };
     // The theme's own first, then the others, minus any that look the same as it.
@@ -502,8 +530,11 @@ bool Swatches(const char* label, const char* desc, unsigned* rgb, std::initializ
     // Any other colour: a picker.
     static bool picking = false;  // changed, not saved yet
     ImVec4 col{((current >> 16) & 0xFF) / 255.f, ((current >> 8) & 0xFF) / 255.f, (current & 0xFF) / 255.f, 1};
-    ImGui::SetCursorScreenPos({ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + (ImGui::GetFrameHeight() - d) * 0.5f});
-    if (ImGui::ColorEdit3("##custom", &col.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoTooltip)) {
+    ImGui::SetCursorScreenPos({origin.x + (d + gap) * 7, origin.y});
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {ImGui::GetStyle().FramePadding.x, (d - ImGui::GetFontSize()) * 0.5f});  // as tall as a swatch
+    const bool edited = ImGui::ColorEdit3("##custom", &col.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoTooltip);
+    ImGui::PopStyleVar();
+    if (edited) {
         *rgb = (unsigned)std::lround(col.x * 255) << 16 | (unsigned)std::lround(col.y * 255) << 8 | (unsigned)std::lround(col.z * 255);
         ReloadTheme();  // shows at once; saved when the picker is let go
         picking = true;
