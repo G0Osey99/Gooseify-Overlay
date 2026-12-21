@@ -33,7 +33,7 @@ std::thread g_thread;
 
 std::string g_self;
 bool g_haveBase = false;
-stats::BedwarsStats g_base, g_current;
+stats::PlayerStats g_base, g_current;
 long long g_startedAt = 0, g_lastFetch = 0, g_lastOk = 0, g_refreshAt = 0;  // unix seconds
 std::string g_status = "waiting for your username";
 
@@ -42,13 +42,13 @@ LiveCounts g_counts;  // guarded by g_mu
 long long Now() { return (long long)std::time(nullptr); }
 std::filesystem::path SessionFile() { return paths::DataDir() / L"session.json"; }
 
-nlohmann::json ToJson(const stats::BedwarsStats& s) {
+nlohmann::json ToJson(const stats::PlayerStats& s) {
     return {{"finals", s.finals}, {"finalDeaths", s.finalDeaths}, {"wins", s.wins}, {"losses", s.losses},
             {"beds", s.beds},     {"bedsLost", s.bedsLost},       {"stars", s.stars}};
 }
 
-stats::BedwarsStats FromJson(const nlohmann::json& j) {
-    stats::BedwarsStats s;
+stats::PlayerStats FromJson(const nlohmann::json& j) {
+    stats::PlayerStats s;
     s.state = stats::State::Ok;
     s.finals = j.value("finals", 0);
     s.finalDeaths = j.value("finalDeaths", 0);
@@ -95,7 +95,7 @@ void Loop() {
 
         std::string questsJson;
         const long long askedAt = Now();
-        stats::BedwarsStats s = stats::LookupNow(self, &questsJson);
+        stats::PlayerStats s = stats::LookupNow(self, &questsJson);
         if (s.state == stats::State::Ok) quests::Update(questsJson);  // outside g_mu: may fetch the quest list
         std::lock_guard lock(g_mu);
         if (s.state != stats::State::Ok) {

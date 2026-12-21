@@ -50,6 +50,10 @@ std::string ModeName(const std::string&) { return "Doubles"; }
 namespace goose::chat {
 std::string CurrentGameKey() { return "m181CJ"; }
 Place CurrentPlace() { return Place::Game; }
+stats::GameMode g_mode = stats::GameMode::Bedwars;
+int g_duel = 0;
+stats::GameMode CurrentMode() { return g_mode; }
+int CurrentDuel() { return g_duel; }
 Source CurrentSource() { return Source::Game; }
 const char* Name(Place) { return "game"; }
 const char* Name(Source) { return "game chat"; }
@@ -124,11 +128,11 @@ void Request(const std::string&, Priority) {}
 KeyState g_previewKey = KeyState::Ok;  // set by main
 KeyState Key() { return g_previewKey; }
 void SetApiKey(const std::string&) {}
-std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
+std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
     const auto lobby = ui::sample::Lobby();
-    std::vector<BedwarsStats> out;
+    std::vector<PlayerStats> out;
     for (const auto& n : names) {
-        BedwarsStats s;
+        PlayerStats s;
         s.name = n;
         for (const auto& l : lobby)
             if (l.name == n) s = l;

@@ -86,6 +86,7 @@ add_library(gooseify_core SHARED
   core/stats/session.cpp
   core/stats/quests.cpp
   core/stats/calc.cpp
+  core/stats/modes.cpp
   core/stats/tag_parse.cpp
   core/stats/encounters.cpp
   core/game/jvm.cpp
@@ -154,6 +155,7 @@ if(GOOSE_TESTS)
     core/game/parse.cpp
     core/ui/rows.cpp
     core/stats/calc.cpp
+    core/stats/modes.cpp
     core/stats/tag_parse.cpp)
   target_include_directories(gooseify_tests PRIVATE core)
   target_link_libraries(gooseify_tests PRIVATE nlohmann_json::nlohmann_json)
@@ -169,6 +171,7 @@ if(GOOSE_TESTS)
     core/stats/providers.cpp
     core/stats/encounters.cpp
     core/stats/calc.cpp
+    core/stats/modes.cpp
     core/stats/tag_parse.cpp)
   target_include_directories(gooseify_state_tests PRIVATE core)
   target_compile_definitions(gooseify_state_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)

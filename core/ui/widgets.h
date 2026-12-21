@@ -17,8 +17,8 @@ std::string Ago(long long unixSeconds);  // "5m ago"
 std::string PingAge(const std::string& day);  // "2026-11-28" -> "23d"; empty if today
 const char* Roman(int n);
 
-void DrawTags(const stats::BedwarsStats& s);  // coloured badges, details on hover; "?" if a service couldn't answer
-void DrawWinstreak(const stats::BedwarsStats& r);
+void DrawTags(const stats::PlayerStats& s);  // coloured badges, details on hover; "?" if a service couldn't answer
+void DrawWinstreak(const stats::PlayerStats& r);
 
 // Text with Minecraft's section-sign colour codes. defaultColor is 0xRRGGBB.
 std::string McPlain(const std::string& s);  // codes removed

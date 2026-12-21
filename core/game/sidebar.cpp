@@ -80,7 +80,8 @@ std::unordered_map<std::string, TeamMark> g_teams;  // name -> team, from the la
 
 chat::TeamRoster g_roster;  // everyone who has had a team this game
 
-std::vector<stats::LobbyPlayer> TabPlayers(JNIEnv* env) {
+// shops: there may be shop NPCs in the list, to be left out.
+std::vector<stats::LobbyPlayer> TabPlayers(JNIEnv* env, bool shops) {
     std::vector<stats::LobbyPlayer> names;
     g_teams.clear();
     if (!Has(getNetHandler) || !Has(getPlayerInfoMap) || !Has(getGameProfile) || !Has(profileName)) return names;
@@ -119,7 +120,7 @@ std::vector<stats::LobbyPlayer> TabPlayers(JNIEnv* env) {
                     }
                 }
                 g_teams[s] = mark;
-                g_roster.See(s, mark.letter);
+                if (shops) g_roster.See(s, mark.letter);
             }
             std::string uuid;
             if (valid && Has(profileId) && Has(uuidToString)) {
@@ -145,6 +146,16 @@ std::vector<stats::LobbyPlayer> TabPlayers(JNIEnv* env) {
     return names;
 }
 
+// A duel whose type isn't recognised shows overall Duels stats. Its sidebar goes in the log, once per
+// server, so the wording can be added.
+void LogDuel(const chat::Sidebar& s, const std::vector<std::string>& lines) {
+    static std::string logged;
+    if (s.mode != stats::GameMode::Duels || s.place != chat::Place::Game || s.duel || s.serverId == logged) return;
+    logged = s.serverId;
+    for (const auto& l : lines)
+        if (l.find(": ") != std::string::npos) GLOG("unknown duel, sidebar line: %s", l.c_str());
+}
+
 }  // namespace
 
 bool IsGamePlayer(const std::string& name, const std::string& formatted) {
@@ -157,12 +168,14 @@ void UpdatePlace(JNIEnv* env) {
     if (now - g_lastPlaceCheck < 1000) return;
     g_lastPlaceCheck = now;
 
-    std::string title, id;
+    std::string title;
     const auto lines = SidebarLines(env, title);
-    const chat::Place place = chat::ClassifySidebar(lines, id, title);
+    const chat::Sidebar sidebar = chat::ReadSidebar(lines, title);
+    const chat::Place place = sidebar.place;
     static std::unordered_set<std::string> seenTitles;  // logged once each, to check the wording
     if (!title.empty() && seenTitles.size() < 30 && seenTitles.insert(title).second) GLOG("sidebar title: %s", title.c_str());
-    chat::SetPlace(place, id);
+    LogDuel(sidebar, lines);
+    chat::SetPlace(place, sidebar.serverId, sidebar.mode, sidebar.duel);
     // For a moment after the game starts the tab list still holds the scrambled pregame names
     // (random 10-character names); wait for the real ones before using it.
     // Once none of the names the game started with is left (yours isn't scrambled, so one may stay),
@@ -174,7 +187,10 @@ void UpdatePlace(JNIEnv* env) {
         startNames.clear();
         g_roster.Clear();
     } else {
-        const auto players = TabPlayers(env);
+        // Bed Wars, and its duels: the only games with shop NPCs, and a letter on every player.
+        const bool shops = sidebar.mode == stats::GameMode::Bedwars || std::string(stats::DuelId(sidebar.duel)) == "bedwars";
+        if (!shops) g_roster.Clear();
+        const auto players = TabPlayers(env, shops);
         if (!gameSince) {
             gameSince = now;
             for (const auto& p : players) startNames.push_back(p.name);
@@ -187,7 +203,7 @@ void UpdatePlace(JNIEnv* env) {
             if (p.name != self) same += std::binary_search(startNames.begin(), startNames.end(), p.name);
         const bool swapped = startNames.size() >= 2 && same == 0 && players.size() + 1 >= startNames.size();
         // Without teams yet, the shop NPCs couldn't be told from players.
-        if (now - gameSince >= 3000 || (swapped && g_roster.Known())) chat::SetPlayersFromTab(players);
+        if (now - gameSince >= 3000 || (swapped && (g_roster.Known() || !shops))) chat::SetPlayersFromTab(players);
     }
 }
 

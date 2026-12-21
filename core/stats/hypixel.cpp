@@ -35,7 +35,7 @@ struct Job {
     Priority priority;
 };
 std::deque<Job> g_queue;
-std::unordered_map<std::string, BedwarsStats> g_cache;  // key: lowercase name
+std::unordered_map<std::string, PlayerStats> g_cache;  // key: lowercase name
 // All keyed by lowercase name and guarded by g_mu.
 std::unordered_set<std::string> g_inFlight;  // in the queue or being looked up
 struct RetryState {
@@ -107,7 +107,7 @@ void NoteRateLimit(const http::Response& r) {
 }
 
 // ---- Disk cache ----------------------------------------------------------------------------
-nlohmann::json ToJson(const BedwarsStats& s) {
+nlohmann::json ToJson(const PlayerStats& s) {
     nlohmann::json tags = nlohmann::json::array();
     for (const auto& t : s.tags)
         tags.push_back({{"source", t.source}, {"short", t.shortText}, {"label", t.label}, {"reason", t.reason},
@@ -116,14 +116,15 @@ nlohmann::json ToJson(const BedwarsStats& s) {
     return {{"name", s.name}, {"uuid", s.uuid}, {"nicked", s.state == State::Nicked}, {"stars", s.stars},
             {"finals", s.finals}, {"finalDeaths", s.finalDeaths}, {"wins", s.wins}, {"losses", s.losses},
             {"beds", s.beds}, {"bedsLost", s.bedsLost}, {"winstreak", s.winstreak},
+            {"skywars", {{"stars", s.sky.stars}, {"all", ToJson(s.sky.all)}}}, {"duels", ToJson(s.duels)},
             {"winstreakFromBordic", s.winstreakFromBordic}, {"winstreakApprox", s.winstreakApprox},
             {"monthlyFinals", s.monthlyFinals}, {"monthlyFinalDeaths", s.monthlyFinalDeaths},
             {"pingAvg", s.pingAvg}, {"pingMin", s.pingMin}, {"pingMax", s.pingMax}, {"pingDay", s.pingDay},
             {"tags", tags}, {"fetchedAt", s.fetchedAt}};
 }
 
-BedwarsStats FromJson(const nlohmann::json& j) {
-    BedwarsStats s;
+PlayerStats FromJson(const nlohmann::json& j) {
+    PlayerStats s;
     s.name = j.value("name", "");
     s.uuid = j.value("uuid", "");
     s.state = j.value("nicked", false) ? State::Nicked : State::Ok;
@@ -137,6 +138,11 @@ BedwarsStats FromJson(const nlohmann::json& j) {
     s.winstreak = j.value("winstreak", -1);
     s.winstreakFromBordic = j.value("winstreakFromBordic", false);
     s.winstreakApprox = j.value("winstreakApprox", false);
+    if (j.contains("skywars") && j["skywars"].is_object()) {
+        s.sky.stars = j["skywars"].value("stars", 0.0);
+        s.sky.all = RecordFromJson(j["skywars"].value("all", nlohmann::json()));
+    }
+    if (j.contains("duels")) s.duels = DuelsFromJson(j["duels"]);
     s.monthlyFinals = j.value("monthlyFinals", -1);
     s.monthlyFinalDeaths = j.value("monthlyFinalDeaths", -1);
     s.pingAvg = j.value("pingAvg", -1);
@@ -171,8 +177,8 @@ void LoadDiskCache() {
     int kept = 0;
     std::lock_guard lock(g_mu);
     for (const auto& p : j["players"]) {
-        if (!p.is_object()) continue;
-        BedwarsStats s = FromJson(p);
+        if (!p.is_object() || !p.contains("skywars") || !p.contains("duels")) continue;  // saved before M8
+        PlayerStats s = FromJson(p);
         if (s.name.empty() || now - s.fetchedAt > kDiskCacheSec) continue;  // too old: look it up again
         g_cache[Lower(s.name)] = std::move(s);
         ++kept;
@@ -205,7 +211,7 @@ bool KeyUsableLocked() { return !g_apiKey.empty() && GetTickCount64() >= g_refus
 
 // Publishes a finished lookup made with apiKey. One lock for all of it, so a key change comes either
 // before (false: that answer was the old key's; the player is queued again) or after, never between.
-bool Store(BedwarsStats s, const std::string& apiKey, Priority priority) {
+bool Store(PlayerStats s, const std::string& apiKey, Priority priority) {
     std::lock_guard lock(g_mu);
     if ((s.state == State::Error || s.state == State::NoKey) && g_apiKey != apiKey) {
         g_queue.push_back({s.name, priority});
@@ -267,7 +273,7 @@ void PromoteLocked(const std::string& key) {
 }
 
 // Whether a cached player should be looked up again. g_mu held.
-bool DueLocked(const std::string& key, const BedwarsStats& s) {
+bool DueLocked(const std::string& key, const PlayerStats& s) {
     if (!KeyUsableLocked()) return false;
     if (s.state == State::NoKey) return true;  // there's a key now
     const bool have = s.state == State::Ok || s.state == State::Nicked;
@@ -278,14 +284,14 @@ bool DueLocked(const std::string& key, const BedwarsStats& s) {
 }
 
 // What to show for a reply that isn't a 200, and whether it's the service's own trouble.
-void NoteFailure(BedwarsStats& s, const char* service, const http::Response& r) {
+void NoteFailure(PlayerStats& s, const char* service, const http::Response& r) {
     GLOG("%s: status %d %s", service, r.status, r.error.c_str());
     s.serviceDown = r.status == 0 || r.status >= 500;
     s.error = r.status == 0 ? "No connection" : r.status >= 500 ? std::string(service) + " is down" : std::string(service) + " error " + std::to_string(r.status);
 }
 
 // Mojang's UUID for a name. "" with s.error empty: no account has it.
-std::string MojangUuid(const std::string& name, BedwarsStats& s) {
+std::string MojangUuid(const std::string& name, PlayerStats& s) {
     auto mojang = http::Get("https://api.mojang.com/users/profiles/minecraft/" + name);
     if (mojang.status == 204 || mojang.status == 404) return {};
     if (mojang.status != 200) {
@@ -302,8 +308,8 @@ std::string MojangUuid(const std::string& name, BedwarsStats& s) {
 bool AccountUuid(const std::string& uuid) { return uuid.size() == 32 && uuid[12] == '4'; }
 
 // tabUuid: the tab list's UUID for this player, or "" if it isn't known.
-BedwarsStats Lookup(const std::string& name, const std::string& tabUuid, const std::string& apiKey, std::string* questsJson = nullptr) {
-    BedwarsStats s;
+PlayerStats Lookup(const std::string& name, const std::string& tabUuid, const std::string& apiKey, std::string* questsJson = nullptr) {
+    PlayerStats s;
     s.name = name;
     s.tabUuid = tabUuid;
     {
@@ -385,8 +391,10 @@ BedwarsStats Lookup(const std::string& name, const std::string& tabUuid, const s
     }
     if (questsJson && player.contains("quests") && player["quests"].is_object()) *questsJson = player["quests"].dump();
 
-    const auto bw = player.contains("stats") && player["stats"].contains("Bedwars") ? player["stats"]["Bedwars"]
-                                                                                   : nlohmann::json::object();
+    const auto stats = player.contains("stats") ? player["stats"] : nlohmann::json::object();
+    s.sky = ReadSkyWars(stats);
+    s.duels = ReadDuels(stats);
+    const auto bw = stats.contains("Bedwars") ? stats["Bedwars"] : nlohmann::json::object();
     auto num = [&](const char* key) { return bw.contains(key) && bw[key].is_number() ? bw[key].get<long long>() : 0LL; };
     s.stars = BedwarsStar(num("Experience"));
     s.finals = (int)num("final_kills_bedwars");
@@ -422,7 +430,7 @@ void WorkerLoop() {
             apiKey = g_apiKey;
             if (const auto u = g_lobbyUuids.find(Lower(name)); u != g_lobbyUuids.end()) tabUuid = u->second;
         }
-        BedwarsStats s;
+        PlayerStats s;
         if (!crash::Guard("player lookup", [&] { s = Lookup(name, tabUuid, apiKey); })) {
             s = {};
             s.name = name;
@@ -448,7 +456,7 @@ void WorkerLoop() {
 }
 }  // namespace
 
-BedwarsStats LookupNow(const std::string& name, std::string* questsJson) {
+PlayerStats LookupNow(const std::string& name, std::string* questsJson) {
     // Your own UUID, once known, so the session's refreshes don't ask Mojang every time.
     static std::mutex mu;
     static std::string knownName, knownUuid;
@@ -461,7 +469,7 @@ BedwarsStats LookupNow(const std::string& name, std::string* questsJson) {
         std::lock_guard lock(mu);
         if (knownName == name) uuid = knownUuid;
     }
-    BedwarsStats s = Lookup(name, uuid, key, questsJson);
+    PlayerStats s = Lookup(name, uuid, key, questsJson);
     if (s.state == State::Ok || s.state == State::Nicked) {
         std::lock_guard lock(mu);
         knownName = name;
@@ -547,7 +555,7 @@ void Request(const std::string& name, Priority priority) {
             it = g_cache.end();
         }
         if (it == g_cache.end()) {
-            BedwarsStats fresh;
+            PlayerStats fresh;
             fresh.name = name;
             if (KeyUsableLocked()) EnqueueLocked(name, priority);
             else fresh.state = State::NoKey;
@@ -557,7 +565,7 @@ void Request(const std::string& name, Priority priority) {
             EnqueueLocked(name, priority);
         } else if (it->second.state == State::Ok && !it->second.uuid.empty()) {
             // From the disk cache, the tag services haven't been asked yet; or one couldn't answer.
-            const BedwarsStats& s = it->second;
+            const PlayerStats& s = it->second;
             const auto asked = g_tagsAsked.find(key);
             if (asked == g_tagsAsked.end()) services = ~0u;
             else if (GetTickCount64() - asked->second >= kTagsAgainMs) services = s.tagsFailed & ~s.tagsPending;
@@ -571,16 +579,16 @@ void Request(const std::string& name, Priority priority) {
     if (services) providers::Enqueue(name, uuid, services);
 }
 
-std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
+std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
     std::lock_guard lock(g_mu);
-    std::vector<BedwarsStats> out;
+    std::vector<PlayerStats> out;
     out.reserve(names.size());
     for (const auto& n : names) {
         auto it = g_cache.find(Lower(n));
         if (it != g_cache.end()) {
             out.push_back(it->second);
         } else {
-            BedwarsStats s;
+            PlayerStats s;
             s.name = n;
             s.requested = false;
             out.push_back(s);
@@ -589,7 +597,7 @@ std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
     return out;
 }
 
-void Update(const std::string& name, const std::function<void(BedwarsStats&)>& change) {
+void Update(const std::string& name, const std::function<void(PlayerStats&)>& change) {
     std::lock_guard lock(g_mu);
     auto it = g_cache.find(Lower(name));
     if (it != g_cache.end()) {

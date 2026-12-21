@@ -14,10 +14,16 @@ std::string ChatSender(const std::string& plain);
 // Party, guild and direct messages. Hypixel shows real names in these even in pregame lobbies.
 bool PrivateChat(const std::string& plain);
 
-// Hub, pregame or game from the sidebar's lines (colour codes and non-ASCII removed). serverId
-// gets the id from the date line ("12/21/26 m181CJ" -> "m181CJ") when there is one. Pregame and game
-// mean Bed Wars: with another game's title it's a hub. An empty title (unreadable) isn't held against it.
-Place ClassifySidebar(const std::vector<std::string>& lines, std::string& serverId, const std::string& title = {});
+// What the sidebar says, from its lines and title (colour codes and non-ASCII removed).
+struct Sidebar {
+    Place place = Place::Unknown;
+    stats::GameMode mode = stats::GameMode::Bedwars;  // also in that mode's lobby; Bed Wars anywhere else
+    int duel = 0;          // stats::DuelName's number, 0 when it doesn't say
+    std::string serverId;  // from the date line: "12/21/26 m181CJ" -> "m181CJ"
+};
+// Pregame and game are Bed Wars, SkyWars or Duels; any other game reads as a hub. An empty title
+// (unreadable) is taken for Bed Wars unless the lines say otherwise.
+Sidebar ReadSidebar(const std::vector<std::string>& lines, const std::string& title = {});
 
 // The colour code of a team-formatted name ("§c§lR §cName" -> 'c'): its first colour code, or 0.
 char TeamColorCode(const std::string& formatted);

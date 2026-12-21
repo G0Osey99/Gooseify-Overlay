@@ -4,6 +4,8 @@
 #include <utility>
 #include <vector>
 
+#include "stats/modes.h"
+
 namespace goose::stats {
 
 enum class State { Pending, Ok, Nicked, NoKey, Error };
@@ -22,7 +24,9 @@ struct Tag {
     std::string legendText;     // e.g. "Playtime gap: days the account was away"; empty: the label
 };
 
-struct BedwarsStats {
+// A player's figures in every mode, all from one Hypixel reply. The Bed Wars ones are the struct's own;
+// Urchin's monthly figures and Bordic's winstreak are Bed Wars too. SkyWars and Duels are apart.
+struct PlayerStats {
     std::string name;  // as typed in chat
     std::string uuid;  // undashed, once known
     std::string tabUuid;  // the tab list's UUID for them when they were looked up, if it was known. Not saved
@@ -35,6 +39,8 @@ struct BedwarsStats {
     int winstreak = -1;  // -1: hidden (the player turned off winstreak in their API settings)
     bool winstreakFromBordic = false;  // Hypixel hid it; this is Bordic's figure
     bool winstreakApprox = false;      // Bordic marked its figure as an estimate
+    SkyWarsStats sky;
+    DuelsStats duels;
     int monthlyFinals = -1, monthlyFinalDeaths = -1;  // from Urchin; -1 unknown
     int pingAvg = -1, pingMin = -1, pingMax = -1;     // Bordic's newest day of ping history; -1 unknown
     std::string pingDay;                              // that day, "YYYY-MM-DD"
@@ -74,7 +80,7 @@ void LeaveLobby();  // drops lookups that were still waiting for that lobby
 enum class KeyState { Ok, Missing, Refused };
 KeyState Key();
 // Copy of the cached stats for these names, in the same order.
-std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names);
+std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names);
 void ClearCache();
 // Looks a player up again (after an error), dropping what's cached for them.
 void Retry(const std::string& name);
@@ -82,13 +88,13 @@ void Retry(const std::string& name);
 void SetApiKey(const std::string& key);
 
 // Changes a cached player's entry under the cache lock (used by the extra providers).
-void Update(const std::string& name, const std::function<void(BedwarsStats&)>& change);
+void Update(const std::string& name, const std::function<void(PlayerStats&)>& change);
 // Every cached player Hypixel resolved: (name, uuid). Used to fill in a provider after its key is added.
 std::vector<std::pair<std::string, std::string>> Resolved();
 
 // Fetches fresh stats right now, bypassing the cache. Blocking: worker threads only.
 // questsJson, if given, receives the player's "quests" object as JSON text ("" if none).
-BedwarsStats LookupNow(const std::string& name, std::string* questsJson = nullptr);
+PlayerStats LookupNow(const std::string& name, std::string* questsJson = nullptr);
 
 // Bed Wars level from Hypixel's Experience value.
 double BedwarsStar(long long experience);

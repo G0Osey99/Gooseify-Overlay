@@ -58,6 +58,7 @@ std::vector<std::string> g_order;              // every request, in order
 std::map<std::string, std::string> g_owners;   // account UUID -> the name Hypixel has for it
 std::map<std::string, std::string> g_mojang;   // name -> UUID, for names whose UUID isn't "id-<name>"
 std::atomic<goose::chat::Place> g_place{goose::chat::Place::Hub};
+std::atomic<goose::stats::GameMode> g_gameMode{goose::stats::GameMode::Bedwars};
 std::vector<std::string> g_sent;  // chat lines sent by autoplay
 
 fs::path Folder() {
@@ -91,6 +92,8 @@ std::optional<std::string> Unprotect(const std::string& s) {
 #endif
 namespace goose::chat {
 Place CurrentPlace() { return g_place; }
+stats::GameMode CurrentMode() { return g_gameMode; }
+int CurrentDuel() { return 0; }
 std::string CurrentGameKey() { return "m1A"; }
 }
 namespace goose::game {
@@ -155,7 +158,7 @@ Response Get(const std::string& url, const Headers& headers) {
         r.body = R"({"data": {"ping": {"success": true, "data": [{"day": "2026-12-20", "avg": 40, "min": 30, "max": 50}]}}})";
     } else if (host == "hypixel") {
         if (headers.empty() || paths::Narrow(headers[0].second) != g_goodKey) r.status = 403;
-        else r.body = json{{"player", {{"displayname", g_owners.count(who) ? g_owners[who] : who}, {"stats", {{"Bedwars", {{"final_kills_bedwars", 10}}}}}}}}.dump();
+        else r.body = json{{"player", {{"displayname", g_owners.count(who) ? g_owners[who] : who}, {"stats", {{"Bedwars", {{"final_kills_bedwars", 10}}}, {"SkyWars", {{"wins", 4}}}, {"Duels", {{"wins", 8}}}}}}}}.dump();
         if (g_noRequestsLeft) r.headers = {{"RateLimit-Remaining", "0"}, {"RateLimit-Reset", "100"}};
     } else {
         r.body = R"({"tags":[{"tag_type":"sniper"}]})";
@@ -178,10 +181,10 @@ int g_checks = 0, g_failures = 0;
 
 using namespace goose;
 
-stats::BedwarsStats Of(const std::string& name) { return stats::Snapshot({name})[0]; }
+stats::PlayerStats Of(const std::string& name) { return stats::Snapshot({name})[0]; }
 
 // Asks for the player again and again, as the game loop does, until it holds or time runs out.
-bool Until(const std::string& name, const std::function<bool(const stats::BedwarsStats&)>& holds, int ms = 3000) {
+bool Until(const std::string& name, const std::function<bool(const stats::PlayerStats&)>& holds, int ms = 3000) {
     const auto end = GetTickCount64() + ms;
     do {
         stats::Request(name);
@@ -190,7 +193,7 @@ bool Until(const std::string& name, const std::function<bool(const stats::Bedwar
     } while (GetTickCount64() < end);
     return false;
 }
-bool Ok(const stats::BedwarsStats& s) { return s.state == State::Ok; }
+bool Ok(const stats::PlayerStats& s) { return s.state == State::Ok; }
 
 void ConfigTests() {
     const auto file = Folder() / "config.json";
@@ -289,6 +292,13 @@ void AutoplayTests() {
     autoplay::Eliminated();
     autoplay::LeftServer();  // left by yourself first
     CHECK(!Sent(play, 400));
+
+    // The end of a SkyWars game mustn't send you to the last Bed Wars mode.
+    g_gameMode = stats::GameMode::SkyWars;
+    autoplay::GameEnded();
+    autoplay::Eliminated();
+    CHECK(!Sent(play, 400));
+    g_gameMode = stats::GameMode::Bedwars;
 }
 
 // An account's UUID, made of one character. owner: the name Hypixel has for it.
@@ -302,7 +312,7 @@ std::string Account(char c, const std::string& owner) {
 const std::string kMadeUp = "aaaaaaaaaaaa1aaaaaaaaaaaaaaaaaaa";  // version 1
 
 void LobbyTests() {
-    auto nicked = [](const stats::BedwarsStats& s) { return s.state == State::Nicked; };
+    auto nicked = [](const stats::PlayerStats& s) { return s.state == State::Nicked; };
     const std::string real = Account('b', "Real");
 
     // The tab list's UUID saves asking Mojang; a made-up one is a nick without asking anyone.
@@ -375,8 +385,9 @@ void StatsTests() {
     const long long now = (long long)std::time(nullptr);
     std::ofstream(Folder() / "stats_cache.json")
         << json{{"version", 1},
-                {"players", {{{"name", "Cached"}, {"uuid", "id-Cached"}, {"finals", 1}, {"fetchedAt", now}},
-                             {{"name", "Ageing"}, {"uuid", "id-Ageing"}, {"finals", 1}, {"fetchedAt", now - 30 * 60 + 2}}}}};
+                {"players", {{{"name", "Cached"}, {"uuid", "id-Cached"}, {"finals", 1}, {"fetchedAt", now}, {"skywars", {{"stars", 7.5}}}, {"duels", {{"sumo", {5, 1, 5, 1, 2, 3}}}}},
+                             {{"name", "Outdated"}, {"uuid", "id-Outdated"}, {"finals", 1}, {"fetchedAt", now}},
+                             {{"name", "Ageing"}, {"uuid", "id-Ageing"}, {"finals", 1}, {"fetchedAt", now - 30 * 60 + 2}, {"skywars", json::object()}, {"duels", json::object()}}}}};
     Cfg() = {};
     Cfg().urchinKey = "key";
     Cfg().urchinMonthly = false;
@@ -390,6 +401,12 @@ void StatsTests() {
     CHECK(Until("Cached", [](auto& s) { return s.tags.size() == 1 && !s.tagsPending; }));
     CHECK(Asked("hypixel/Cached") == 0);
     CHECK(Asked("urchin/Cached") == 1);
+    CHECK(Of("Cached").sky.stars == 7.5);
+    CHECK(Of("Cached").duels.Of(stats::DuelTypeFrom("sumo")).bestWinstreak == 3);
+    // Saved before SkyWars and Duels were: looked up again, and one reply fills every mode.
+    CHECK(Until("Outdated", Ok));
+    CHECK(Asked("hypixel/Outdated") == 1);
+    CHECK(Of("Outdated").finals == 10 && Of("Outdated").sky.all.wins == 4 && Of("Outdated").duels.Of(0).wins == 8);
 
     // A tag service that fails says so, instead of looking like "no tags".
     Fail("urchin/Unlucky", 502);
@@ -401,7 +418,7 @@ void StatsTests() {
     CHECK(Until("Ageing", [](auto& s) { return s.finals == 10; }, 6000));
 
     // A failed lookup is tried again by itself, but not at once.
-    auto failed = [](const stats::BedwarsStats& s) { return s.state == State::Error; };
+    auto failed = [](const stats::PlayerStats& s) { return s.state == State::Error; };
     Fail("mojang/Flaky", 400);
     CHECK(Until("Flaky", failed));
     CHECK(!Until("Flaky", Ok, 500));
@@ -447,7 +464,7 @@ void StatsTests() {
     LobbyTests();
 
     // A refused key stops all lookups until there's a new one. Stats already loaded stay.
-    auto noKey = [](const stats::BedwarsStats& s) { return s.state == State::NoKey; };
+    auto noKey = [](const stats::PlayerStats& s) { return s.state == State::NoKey; };
     CHECK(stats::Key() == stats::KeyState::Ok);
     stats::SetApiKey("expired");
     CHECK(Until("Newcomer", noKey));

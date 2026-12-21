@@ -10,7 +10,7 @@ namespace goose::ui::columns {
 
 // One row's player. tab is null in the overlay.
 struct Row {
-    const stats::BedwarsStats* s;
+    const stats::PlayerStats* s;
     const game::TabPlayer* tab = nullptr;
     char team = 0;     // section-sign colour code, 0 when unknown
     char letter = 0;   // the team's letter, drawn before the name so the team isn't colour alone

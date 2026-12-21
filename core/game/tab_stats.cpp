@@ -41,7 +41,7 @@ const char* StarColor(double stars) {
 
 namespace {
 
-std::string TabText(const stats::BedwarsStats& s, const std::string& formattedName) {
+std::string TabText(const stats::PlayerStats& s, const std::string& formattedName) {
     const std::string gray = "\xC2\xA7" "7", reset = "\xC2\xA7" "r";
     if (s.state == stats::State::Nicked) return formattedName + " " + "\xC2\xA7" "c" "NICK";
     char fkdr[32];

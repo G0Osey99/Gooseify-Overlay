@@ -111,7 +111,7 @@ void TeamStripe(char team) {
 }
 
 void DrawCells(const Row& r, const std::vector<const Column*>& cols, bool menuOpen) {
-    const stats::BedwarsStats& s = *r.s;
+    const stats::PlayerStats& s = *r.s;
     const bool ok = s.state == stats::State::Ok;
     const float skeleton = ImGui::GetFontSize() * 1.6f;
     // Placeholder bars only while stats are coming: names in hubs and pregame lobbies aren't looked up.

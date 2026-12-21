@@ -58,7 +58,7 @@ void ConsiderForTag(JNIEnv* env, jobject line, const std::string& text) {
     g_pendingTags.push_back({env->NewGlobalRef(line), name, GetTickCount64() + kTagWaitMs});
 }
 
-std::string ChatTag(const stats::BedwarsStats& s) {
+std::string ChatTag(const stats::PlayerStats& s) {
     const std::string dark = "\xC2\xA7" "8";
     if (s.state == stats::State::Nicked) return dark + "[" + "\xC2\xA7" "c" "NICK" + dark + "] " + "\xC2\xA7" "r";
     char fkdr[32];

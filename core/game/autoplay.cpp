@@ -34,6 +34,9 @@ std::string AllChat(const std::string& text) {
     return text[0] == '/' ? text : "/ac " + text;
 }
 
+// Requeue knows Bed Wars' modes only; from any other game it would send you to the last of those.
+bool InBedWars() { return chat::CurrentMode() == stats::GameMode::Bedwars; }
+
 std::string Lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     return s;
@@ -51,7 +54,7 @@ void GameEnded() {
     std::lock_guard lock(g_mu);
     const ULONGLONG now = GetTickCount64();
     if (Cfg().autoGG && !g_ggSent && !g_ggAt) g_ggAt = now + kChatDelayMs;
-    if (Cfg().autoRequeue && !g_requeueSent && !g_requeueAt) {
+    if (Cfg().autoRequeue && InBedWars() && !g_requeueSent && !g_requeueAt) {
         g_requeueAt = now + (ULONGLONG)(Cfg().requeueDelay * 1000);
         if (!g_mode.empty())
             game::PrintChat("Requeueing into " + ModeName(g_mode) + " in " + std::to_string((int)Cfg().requeueDelay) +
@@ -61,7 +64,7 @@ void GameEnded() {
 
 void Eliminated() {
     std::lock_guard lock(g_mu);
-    if (!Cfg().autoRequeue || !Cfg().requeueOnElimination || g_requeueSent || g_requeueAt) return;
+    if (!Cfg().autoRequeue || !Cfg().requeueOnElimination || !InBedWars() || g_requeueSent || g_requeueAt) return;
     g_requeueAt = GetTickCount64() + (ULONGLONG)(Cfg().requeueDelay * 1000);
     if (!g_mode.empty())
         game::PrintChat("Requeueing into " + ModeName(g_mode) + " in " + std::to_string((int)Cfg().requeueDelay) +
@@ -116,7 +119,7 @@ void Tick() {
             g_lastPlace = place;
             g_placeSince = now;
         }
-        const bool inBedWars = place == chat::Place::Pregame || place == chat::Place::Game;
+        const bool inBedWars = InBedWars() && (place == chat::Place::Pregame || place == chat::Place::Game);
         const std::string server = chat::CurrentGameKey();
         if (Cfg().autoRequeue && inBedWars && game::ChatReadable() && !server.empty() && server != g_locrawServer &&
             now - g_placeSince >= 2000) {

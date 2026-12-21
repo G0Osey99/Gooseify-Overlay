@@ -34,7 +34,7 @@ namespace goose::ui {
 namespace {
 // Under the tab list: what each tag on screen means, e.g. "BC Watcher: Blatant cheater". One entry
 // per kind of tag, wrapped to the table's width, each line centred.
-void DrawTagLegend(const std::vector<stats::BedwarsStats>& players, float width) {
+void DrawTagLegend(const std::vector<stats::PlayerStats>& players, float width) {
     struct Entry {
         std::string badge, text;
         unsigned color;

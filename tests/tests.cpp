@@ -62,14 +62,16 @@ void ChatSenderTests() {
 }
 
 void SidebarTests() {
-    std::string id;
-    CHECK(chat::ClassifySidebar({}, id) == chat::Place::Unknown);
-    CHECK(chat::ClassifySidebar({"12/21/26 m181CJ", "Map: Lighthouse", "Players: 3/8", "Waiting..."}, id) ==
-          chat::Place::Pregame);
-    CHECK_EQ(id, std::string("m181CJ"));
-    CHECK(chat::ClassifySidebar({"12/21/26 m181CJ", "R Red: 12", "B Blue: 9", "Kills: 0"}, id) == chat::Place::Game);
-    CHECK(chat::ClassifySidebar({"Rank: VIP", "Level: 120", "Lobby: 3"}, id) == chat::Place::Hub);
-    CHECK_EQ(id, std::string());
+    using chat::Place, chat::ReadSidebar;
+    CHECK(ReadSidebar({}).place == Place::Unknown);
+    const auto pregame = ReadSidebar({"12/21/26 m181CJ", "Map: Lighthouse", "Players: 3/8", "Waiting..."});
+    CHECK(pregame.place == Place::Pregame);
+    CHECK_EQ(pregame.serverId, std::string("m181CJ"));
+    CHECK(ReadSidebar({"12/21/26 m181CJ", "R Red: 12", "B Blue: 9", "Kills: 0"}).place == Place::Game);
+    const auto hub = ReadSidebar({"Rank: VIP", "Level: 120", "Lobby: 3"});
+    CHECK(hub.place == Place::Hub);
+    CHECK(hub.mode == stats::GameMode::Bedwars);
+    CHECK_EQ(hub.serverId, std::string());
 }
 
 void TeamRosterTests() {
@@ -88,15 +90,116 @@ void TeamRosterTests() {
 }
 
 void SidebarTitleTests() {
-    std::string id;
+    using chat::Place, chat::ReadSidebar, stats::GameMode;
     const std::vector<std::string> pregame = {"12/21/26 m181CJ", "Map: Lighthouse", "Players: 3/8"}, game = {"R Red: 12", "B Blue: 9"};
-    CHECK(chat::ClassifySidebar(pregame, id, "BED WARS") == chat::Place::Pregame);
-    CHECK(chat::ClassifySidebar(game, id, "BED WARS") == chat::Place::Game);
-    CHECK(chat::ClassifySidebar(pregame, id, "SKYWARS") == chat::Place::Hub);
-    CHECK_EQ(id, std::string("m181CJ"));
-    CHECK(chat::ClassifySidebar(game, id, "DUELS") == chat::Place::Hub);
+    CHECK(ReadSidebar(pregame, "BED WARS").place == Place::Pregame);
+    CHECK(ReadSidebar(game, "BED WARS").place == Place::Game);
+    CHECK(ReadSidebar(game, "BED WARS").mode == GameMode::Bedwars);
+    CHECK(ReadSidebar(pregame, "MURDER MYSTERY").place == Place::Hub);  // a game Gooseify doesn't cover
+    CHECK_EQ(ReadSidebar(pregame, "MURDER MYSTERY").serverId, std::string("m181CJ"));
     CHECK(chat::PrivateChat("Party > [VIP] Some_Guy: hi"));
     CHECK(!chat::PrivateChat("[MVP+] Notch: From here"));
+
+    // SkyWars: lobby, waiting, playing.
+    const auto lobby = ReadSidebar({"12/21/26 L4C", "Your Level: 12", "Total Kills: 90", "Coins: 5,120"}, "SKYWARS");
+    CHECK(lobby.mode == GameMode::SkyWars && lobby.place == Place::Hub);
+    CHECK(ReadSidebar({"12/21/26 m12A", "Players: 3/12", "Waiting...", "Map: Tundra", "Mode: Normal"}, "SKYWARS").place == Place::Pregame);
+    const auto sky = ReadSidebar({"12/21/26 m12A", "Next Event:", "Refill 2:41", "Players left: 9", "Kills: 1", "Map: Tundra", "Mode: Insane"}, "SKYWARS");
+    CHECK(sky.mode == GameMode::SkyWars && sky.place == Place::Game && sky.duel == 0);
+
+    // Duels: the title is DUELS or the type's own, and a line names the mode.
+    const std::vector<std::string> fight = {"12/21/26 m9Z", "Time Left: 06:12", "Opponent:", "Rival 20", "Mode: Sumo Duel", "Overall Winstreak: 2"};
+    for (const char* title : {"DUELS", "SUMO", ""}) {
+        const auto d = ReadSidebar(fight, title);
+        CHECK(d.mode == GameMode::Duels && d.place == Place::Game);
+        CHECK_EQ(std::string(stats::DuelName(d.duel)), std::string("Sumo"));
+    }
+    const auto waiting = ReadSidebar({"12/21/26 m9Z", "Map: Aquatica", "Players: 1/2", "Mode: Bridge Doubles"}, "BRIDGE");
+    CHECK(waiting.mode == GameMode::Duels && waiting.place == Place::Pregame);
+    CHECK_EQ(std::string(stats::DuelName(waiting.duel)), std::string("Bridge"));
+    CHECK(ReadSidebar({"12/21/26 L2A", "Tokens: 10"}, "DUELS").place == Place::Hub);
+    // A SkyWars or Bed Wars duel is a duel; those games' own modes aren't.
+    CHECK(ReadSidebar({"Mode: SkyWars Duel", "Players left: 2"}, "SKYWARS").mode == GameMode::Duels);
+    CHECK(ReadSidebar({"R Red: 1", "B Blue: 1", "Mode: Bed Wars Duel"}, "BED WARS DUEL").mode == GameMode::Duels);
+    CHECK(ReadSidebar({"Players left: 9", "Mode: Doubles"}, "SKYWARS").mode == GameMode::SkyWars);
+}
+
+void DuelTypeTests() {
+    auto type = [](const char* text) { return std::string(stats::DuelId(stats::DuelTypeFrom(text))); };
+    CHECK_EQ(type("DUELS_SW_DUEL"), std::string("skywars"));
+    CHECK_EQ(type("DUELS_MW_DOUBLES"), std::string("megawalls"));
+    CHECK_EQ(type("DUELS_POTION_DUEL"), std::string("nodebuff"));
+    CHECK_EQ(type("DUELS_CAPTURE_THREES"), std::string("bridge"));
+    CHECK_EQ(type("BEDWARS_TWO_ONE_DUELS_RUSH"), std::string("bedwars"));
+    CHECK_EQ(type("OP Doubles"), std::string("op"));
+    CHECK_EQ(type("Bow Spleef Duel"), std::string("spleef"));
+    CHECK_EQ(type("Bow Duel"), std::string("bow"));
+    CHECK_EQ(type("Stop the Elbow"), std::string("overall"));  // whole words only
+    CHECK_EQ(type("Insane"), std::string("overall"));
+}
+
+void TitleTests() {
+    const int classic = stats::DuelTypeFrom("classic"), bridge = stats::DuelTypeFrom("bridge");
+    CHECK_EQ(stats::TitleFor(classic, 49).text, std::string());
+    CHECK_EQ(stats::TitleFor(classic, 50).text, std::string("Rookie"));
+    CHECK_EQ(stats::TitleFor(classic, 60).text, std::string("Rookie II"));
+    CHECK_EQ(stats::TitleFor(classic, 99).text, std::string("Rookie V"));
+    CHECK_EQ(stats::TitleFor(classic, 100).text, std::string("Iron"));
+    CHECK_EQ(stats::TitleFor(classic, 2000 + 1200).text, std::string("Legend III"));
+    CHECK_EQ(stats::TitleFor(bridge, 25).text, std::string("Rookie"));    // half as many wins
+    CHECK_EQ(stats::TitleFor(bridge, 124).text, std::string("Iron V"));
+    CHECK_EQ(stats::TitleFor(0, 99).text, std::string());                 // twice as many overall
+    CHECK_EQ(stats::TitleFor(0, 100).text, std::string("Rookie"));
+    CHECK_EQ(stats::TitleFor(classic, 230000).text, std::string("Ascended XIV"));
+    CHECK_EQ(stats::TitleFor(classic, 2000000000).text, std::string("Ascended L"));
+    CHECK_EQ(stats::TitleFor(classic, 1000).color, '2');
+}
+
+void ModeStatsTests() {
+    CHECK_EQ((int)stats::SkyWarsLevel(0), 1);
+    CHECK_EQ((int)stats::SkyWarsLevel(9), 1);
+    CHECK_EQ((int)stats::SkyWarsLevel(10), 2);
+    CHECK_EQ((int)stats::SkyWarsLevel(26759), 18);
+    CHECK_EQ((int)stats::SkyWarsLevel(26760), 19);
+    CHECK_EQ(stats::SkyWarsLevel(26760 + 7500), 20.5);
+
+    const json reply = {
+        {"SkyWars", {{"skywars_experience", 31760.0}, {"wins", 10}, {"losses", 20}, {"kills", 90}, {"deaths", 30}}},
+        {"Duels", {{"wins", 300}, {"losses", 100}, {"kills", 5}, {"deaths", 4}, {"current_winstreak", 3}, {"best_overall_winstreak", 21},
+                   {"bridge_duel_wins", 100}, {"bridge_duel_losses", 40}, {"bridge_duel_bridge_kills", 700}, {"bridge_duel_kills", 1},
+                   {"bridge_doubles_wins", 50}, {"bridge_doubles_losses", 10}, {"best_bridge_winstreak", 12}, {"current_bridge_winstreak", 2},
+                   {"boxing_duel_wins", 7}, {"best_winstreak_mode_boxing_duel", 4}, {"current_winstreak_mode_boxing_duel", 1},
+                   {"sumo_duel_wins", 9}, {"wins_bedwars", 6}, {"uhc_duel_losses", 2}}}};
+    const auto sky = stats::ReadSkyWars(reply);
+    CHECK_EQ(sky.stars, 20.0);
+    CHECK_EQ(sky.all.Kdr(), 3.0);
+    CHECK_EQ(sky.all.Wlr(), 0.5);
+    const auto duels = stats::ReadDuels(reply);
+    auto of = [&](const char* t) { return duels.Of(stats::DuelTypeFrom(t)); };
+    CHECK_EQ(duels.Of(0).Wlr(), 3.0);
+    CHECK_EQ(duels.Of(0).bestWinstreak, 21);
+    CHECK_EQ(of("bridge").wins, 150);  // every size together
+    CHECK_EQ(of("bridge").kills, 700);
+    CHECK_EQ(of("bridge").bestWinstreak, 12);
+    CHECK_EQ(of("boxing").winstreak, 1);
+    CHECK_EQ(of("boxing").bestWinstreak, 4);
+    CHECK_EQ(of("sumo").bestWinstreak, -1);  // has wins but no streak: hidden
+    CHECK_EQ(of("uhc").bestWinstreak, 0);    // never won: nothing to hide
+    CHECK_EQ(of("bed wars").wins, 6);
+    CHECK(stats::DuelsFromJson(json::parse(stats::ToJson(duels).dump())).types == duels.types);
+
+    // Hypixel's own level wins over the one counted from XP; its colours aren't part of the number.
+    auto level = [](const std::string& shown) { return stats::ReadSkyWars(json{{"SkyWars", {{"skywars_experience", 31760}, {"levelFormatted", shown}}}}).stars; };
+    CHECK_EQ(level(S + "6" + S + "l24" + "\xE2\x9C\xAF"), 24.0);
+    CHECK_EQ(level(S + "1" + S + "61" + S + "e4o...0"), 14.0);  // each digit in its own colour
+    CHECK_EQ(level(S + "7?"), 20.0);
+
+    // Never played, or an odd reply.
+    CHECK_EQ(stats::ReadDuels(json::object()).Of(0).wins, 0);
+    CHECK_EQ(stats::ReadSkyWars(json{{"SkyWars", {{"wins", "many"}, {"skywars_experience", nullptr}}}}).all.wins, 0);
+    CHECK_EQ(stats::ReadDuels(json(nullptr)).Of(3).losses, 0);
+    CHECK(stats::ModeFromId("duels") == stats::GameMode::Duels);
+    CHECK(stats::ModeFromId("?") == stats::GameMode::Bedwars);
 }
 
 // Played through as the session sees it. Times are in seconds.
@@ -173,7 +276,7 @@ void OverlayGateTests() {
 void RowTests() {
     using namespace ui::columns;
     auto player = [](stats::State state, int finals, double stars, bool tag = false) {
-        stats::BedwarsStats s;
+        stats::PlayerStats s;
         s.state = state;
         s.finals = finals;
         s.finalDeaths = 1;
@@ -323,6 +426,9 @@ int main() {
     ChatSenderTests();
     SidebarTests();
     SidebarTitleTests();
+    DuelTypeTests();
+    TitleTests();
+    ModeStatsTests();
     TeamRosterTests();
     SessionCountTests();
     OverlayGateTests();

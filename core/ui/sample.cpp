@@ -44,11 +44,11 @@ char TeamOf(const std::string& name) {
     return 0;
 }
 
-std::vector<stats::BedwarsStats> Lobby() {
-    std::vector<stats::BedwarsStats> out;
+std::vector<stats::PlayerStats> Lobby() {
+    std::vector<stats::PlayerStats> out;
     for (int i = 0; i < kCount; ++i) {
         const Row& r = kRows[i];
-        stats::BedwarsStats s;
+        stats::PlayerStats s;
         s.name = r.name;
         s.state = stats::State::Ok;
         s.stars = r.stars;
