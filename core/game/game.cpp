@@ -3,12 +3,20 @@
 #include <jni.h>
 
 #include <atomic>
+#include <cstdio>
 #include <deque>
 #include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 
+#include <windows.h>
+
+#include "config.h"
 #include "game/chat.h"
 #include "game/jvm.h"
 #include "game/mappings.h"
+#include "stats/hypixel.h"
+#include "stats/session.h"
 #include "util/log.h"
 
 namespace goose::game {
@@ -22,6 +30,7 @@ jmethodID g_meth[MethCount]{};
 jfieldID g_fld[FldCount]{};
 jclass g_list = nullptr;
 jmethodID g_listSize = nullptr, g_listGet = nullptr;
+jmethodID g_collToArray = nullptr;
 bool g_resolved = false;
 std::atomic<bool> g_chatReadable{false};
 
@@ -46,6 +55,7 @@ bool Failed(JNIEnv* env) {
 }
 
 bool Has(Meth m) { return g_meth[m] != nullptr; }
+std::string JavaString(JNIEnv* env, jstring s);  // defined below
 bool Has(Fld f) { return g_fld[f] != nullptr; }
 
 void Resolve(JNIEnv* env) {
@@ -83,6 +93,9 @@ void Resolve(JNIEnv* env) {
     g_listSize = env->GetMethodID(list, "size", "()I");
     g_listGet = env->GetMethodID(list, "get", "(I)Ljava/lang/Object;");
     env->DeleteLocalRef(list);
+    jclass coll = env->FindClass("java/util/Collection");
+    g_collToArray = env->GetMethodID(coll, "toArray", "()[Ljava/lang/Object;");
+    env->DeleteLocalRef(coll);
 
     int ok = 0, total = ClsCount + MethCount + FldCount;
     for (auto c : g_cls) ok += c != nullptr;
@@ -95,6 +108,14 @@ void Resolve(JNIEnv* env) {
     if (Has(getMinecraft)) {
         jobject mc = env->CallStaticObjectMethod(g_cls[Minecraft], g_meth[getMinecraft]);
         if (!Failed(env) && mc) g_mc = env->NewGlobalRef(mc);
+    }
+
+    if (g_mc && Has(getSession) && Has(getUsername)) {
+        jobject session = env->CallObjectMethod(g_mc, g_meth[getSession]);
+        if (!Failed(env) && session) {
+            auto name = static_cast<jstring>(env->CallObjectMethod(session, g_meth[getUsername]));
+            if (!Failed(env) && name) session::SetSelf(JavaString(env, name));
+        }
     }
 
     g_chatReadable = g_mc && Has(ingameGUI) && Has(getChatGUI) && Has(chatLines) && Has(getChatComponent) &&
@@ -232,6 +253,153 @@ void ReadFramebuffer(JNIEnv* env) {
     g_framebuffer = env->GetIntField(fb, g_fld[framebufferObject]);
     if (Failed(env)) g_framebuffer = -1;
 }
+// ---- Stats in the tab list -------------------------------------------------------------
+// The tab list shows NetworkPlayerInfo.getDisplayName() when it isn't null, otherwise the
+// team-formatted name. We set our own display name (team formatting + stats) and remember it,
+// so we only ever overwrite or clear names we set ourselves.
+struct TabEntry {
+    jobject info = nullptr;  // global ref
+    jobject comp = nullptr;  // global ref to the component we set
+    std::string text;
+};
+std::unordered_map<std::string, TabEntry> g_tab;
+ULONGLONG g_lastTabUpdate = 0;
+
+const char* FkdrColor(double v) {
+    return v < 1 ? "\xC2\xA7" "7" : v < 3 ? "\xC2\xA7" "f" : v < 5 ? "\xC2\xA7" "e" : v < 10 ? "\xC2\xA7" "6" : "\xC2\xA7" "c";
+}
+
+const char* StarColor(double s) {
+    return s < 100 ? "\xC2\xA7" "7" : s < 300 ? "\xC2\xA7" "f" : s < 500 ? "\xC2\xA7" "6" : s < 1000 ? "\xC2\xA7" "b" : "\xC2\xA7" "d";
+}
+
+std::string TabText(const stats::BedwarsStats& s, const std::string& formattedName) {
+    const std::string gray = "\xC2\xA7" "7", reset = "\xC2\xA7" "r";
+    if (s.state == stats::State::Nicked) return formattedName + " " + "\xC2\xA7" "c" "NICK";
+    char fkdr[32];
+    snprintf(fkdr, sizeof fkdr, "%.2f", s.Fkdr());
+    return gray + "[" + StarColor(s.stars) + std::to_string((int)s.stars) + "\xE2\x9C\xAB" + gray + "] " + reset +
+           formattedName + " " + FkdrColor(s.Fkdr()) + fkdr;  // U+272B is Hypixel's star glyph
+}
+
+void ReleaseTab(JNIEnv* env, TabEntry& e, bool clearName) {
+    if (clearName && Has(getDisplayName) && Has(setDisplayName)) {
+        jobject cur = env->CallObjectMethod(e.info, g_meth[getDisplayName]);
+        if (!Failed(env) && cur && env->IsSameObject(cur, e.comp)) {
+            env->CallVoidMethod(e.info, g_meth[setDisplayName], static_cast<jobject>(nullptr));
+            Failed(env);
+        }
+        if (cur) env->DeleteLocalRef(cur);
+    }
+    env->DeleteGlobalRef(e.info);
+    env->DeleteGlobalRef(e.comp);
+    e = {};
+}
+
+void ClearTab(JNIEnv* env) {
+    for (auto& [name, e] : g_tab) ReleaseTab(env, e, true);
+    g_tab.clear();
+}
+
+bool TabSupported() {
+    return Has(getNetHandler) && Has(getPlayerInfoMap) && Has(getGameProfile) && Has(profileName) &&
+           Has(getPlayerTeam) && Has(getDisplayName) && Has(setDisplayName) && Has(formatPlayerName) &&
+           Has(newChatComponentText) && g_collToArray;
+}
+
+void UpdateTab(JNIEnv* env) {
+    if (!TabSupported()) return;
+    if (!Cfg().tabStats) {
+        if (!g_tab.empty()) ClearTab(env);
+        return;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (now - g_lastTabUpdate < 500) return;
+    g_lastTabUpdate = now;
+
+    jobject net = env->CallObjectMethod(g_mc, g_meth[getNetHandler]);
+    if (Failed(env) || !net) {  // not connected: the old entries belong to a world that's gone
+        for (auto& [name, e] : g_tab) ReleaseTab(env, e, false);
+        g_tab.clear();
+        return;
+    }
+    jobject infos = env->CallObjectMethod(net, g_meth[getPlayerInfoMap]);
+    if (Failed(env) || !infos) return;
+    auto arr = static_cast<jobjectArray>(env->CallObjectMethod(infos, g_collToArray));
+    if (Failed(env) || !arr) return;
+    const jsize n = env->GetArrayLength(arr);
+    if (env->PushLocalFrame(n * 6 + 16) != JNI_OK) {
+        Failed(env);
+        return;
+    }
+
+    std::vector<jobject> players;
+    std::vector<std::string> names;
+    for (jsize i = 0; i < n; ++i) {
+        jobject info = env->GetObjectArrayElement(arr, i);
+        jobject profile = info ? env->CallObjectMethod(info, g_meth[getGameProfile]) : nullptr;
+        if (Failed(env) || !profile) continue;
+        auto jname = static_cast<jstring>(env->CallObjectMethod(profile, g_meth[profileName]));
+        if (Failed(env) || !jname) continue;
+        players.push_back(info);
+        names.push_back(JavaString(env, jname));
+    }
+
+    const auto snaps = stats::Snapshot(names);  // one lock for the whole list
+    std::unordered_set<std::string> seen;
+    for (size_t i = 0; i < players.size(); ++i) {
+        const auto& s = snaps[i];
+        if (s.state != stats::State::Ok && s.state != stats::State::Nicked) continue;
+        jobject info = players[i];
+        auto it = g_tab.find(names[i]);
+        if (it != g_tab.end() && !env->IsSameObject(it->second.info, info)) {  // same name, new tab entry
+            ReleaseTab(env, it->second, false);
+            g_tab.erase(it);
+            it = g_tab.end();
+        }
+
+        // Leave names alone if something else (the server, another mod) set a display name.
+        jobject cur = env->CallObjectMethod(info, g_meth[getDisplayName]);
+        if (Failed(env)) continue;
+        if (cur && (it == g_tab.end() || !env->IsSameObject(cur, it->second.comp))) continue;
+
+        jobject team = env->CallObjectMethod(info, g_meth[getPlayerTeam]);
+        if (Failed(env)) continue;
+        jstring plain = env->NewStringUTF(names[i].c_str());
+        auto formatted = static_cast<jstring>(
+            env->CallStaticObjectMethod(g_cls[ScorePlayerTeam], g_meth[formatPlayerName], team, plain));
+        if (Failed(env)) continue;
+        const std::string text = TabText(s, JavaString(env, formatted));
+        seen.insert(names[i]);
+        if (it != g_tab.end() && it->second.text == text) continue;  // unchanged
+
+        jstring jtext = env->NewStringUTF(text.c_str());
+        jobject comp = env->NewObject(g_cls[ChatComponentText], g_meth[newChatComponentText], jtext);
+        if (Failed(env) || !comp) continue;
+        env->CallVoidMethod(info, g_meth[setDisplayName], comp);
+        if (Failed(env)) continue;
+
+        TabEntry& e = g_tab[names[i]];
+        if (e.info) {
+            env->DeleteGlobalRef(e.info);
+            env->DeleteGlobalRef(e.comp);
+        }
+        e.info = env->NewGlobalRef(info);
+        e.comp = env->NewGlobalRef(comp);
+        e.text = text;
+    }
+
+    // Players who left the tab list: drop our refs (their entries are gone, nothing to clear).
+    for (auto it = g_tab.begin(); it != g_tab.end();) {
+        if (seen.count(it->first)) {
+            ++it;
+        } else {
+            ReleaseTab(env, it->second, true);
+            it = g_tab.erase(it);
+        }
+    }
+    env->PopLocalFrame(nullptr);
+}
 }  // namespace
 
 void Tick() {
@@ -251,6 +419,7 @@ void Tick() {
         if (g_chatReadable) PollChat(env);
         PrintQueued(env);
         ReadFramebuffer(env);
+        UpdateTab(env);
     }
     env->PopLocalFrame(nullptr);
 }
@@ -266,6 +435,9 @@ void Shutdown() {
     }
     for (jobject r : g_seenAtLast) env->DeleteGlobalRef(r);
     g_seenAtLast.clear();
+    env->PushLocalFrame(32);
+    ClearTab(env);  // put everyone's tab name back
+    env->PopLocalFrame(nullptr);
     if (g_mc) env->DeleteGlobalRef(g_mc);
     g_mc = nullptr;
     for (auto& c : g_cls) {

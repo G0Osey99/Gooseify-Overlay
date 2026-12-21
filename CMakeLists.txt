@@ -78,6 +78,7 @@ add_library(gooseify_core SHARED
   core/config.cpp
   core/net/http.cpp
   core/stats/hypixel.cpp
+  core/stats/session.cpp
   core/game/jvm.cpp
   core/game/chat.cpp
   core/game/game.cpp

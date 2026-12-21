@@ -43,6 +43,12 @@ The first configure downloads ImGui, MinHook and nlohmann/json. The output goes 
 
 The log, config and ImGui layout live in `%LOCALAPPDATA%\Gooseify\`.
 
+## In-game features (M4, in progress)
+
+- **Tab list stats:** players you've looked up get `[stars✫]` before their name and their FKDR after it, colour-coded. Nicks show `NICK`. Hypixel's rank and team colours are kept. Names that a server or another mod set are left alone. Unloading puts every name back.
+- **Session Stats:** your own Bed Wars numbers since the session started. It carries on if you re-inject within 2 hours (saved in `session.json`) (games, FKDR / WLR / BBLR against your overall, finals, wins, beds). It refreshes 5 s after you're eliminated, a game ends or you change servers, and every 90 s. Final kills, final deaths, beds broken and beds lost are also counted live from chat during a game, so they show up immediately. When Hypixel saves the game, its numbers take over without counting anything twice. Wins and losses come from the API only. **Reset session** (in the window, while the menu is open) starts over. Dreams and private games still count for now.
+- Both can be turned off under **Overlay** in the menu.
+
 ## How it reads the game (M3)
 
 - **Chat** comes straight from the game's chat list through JNI. `latest.log` is only a fallback, for games whose names aren't in the mapping table yet. The **Debug** tab shows which one is in use.

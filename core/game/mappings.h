@@ -7,7 +7,8 @@
 // Notch (vanilla/OptiFine) and Lunar's own C_ names are not in the table yet.
 namespace goose::game::map {
 
-enum Cls { Minecraft, GuiIngame, GuiNewChat, ChatLine, IChatComponent, ChatComponentText, GuiScreen, Framebuffer, ClsCount };
+enum Cls { Minecraft, GuiIngame, GuiNewChat, ChatLine, IChatComponent, ChatComponentText, GuiScreen, Framebuffer,
+           Session, NetHandlerPlayClient, NetworkPlayerInfo, ScorePlayerTeam, GameProfile, ClsCount };
 
 struct ClassName {
     const char* label;
@@ -32,10 +33,17 @@ inline constexpr ClassName kClasses[ClsCount] = {
     {"ChatComponentText", "net.minecraft.util.ChatComponentText"},
     {"GuiScreen", "net.minecraft.client.gui.GuiScreen"},
     {"Framebuffer", "net.minecraft.client.shader.Framebuffer"},
+    {"Session", "net.minecraft.util.Session"},
+    {"NetHandlerPlayClient", "net.minecraft.client.network.NetHandlerPlayClient"},
+    {"NetworkPlayerInfo", "net.minecraft.client.network.NetworkPlayerInfo"},
+    {"ScorePlayerTeam", "net.minecraft.scoreboard.ScorePlayerTeam"},
+    {"GameProfile", "com.mojang.authlib.GameProfile"},  // authlib is never obfuscated
 };
 
 enum Meth { getMinecraft, displayGuiScreen, getFramebuffer, getChatGUI, printChatMessage, getChatComponent,
-            getUpdatedCounter, getUnformattedText, newChatComponentText, newGuiScreen, MethCount };
+            getUpdatedCounter, getUnformattedText, newChatComponentText, newGuiScreen,
+            getSession, getUsername, getNetHandler, getPlayerInfoMap, getGameProfile, getPlayerTeam,
+            getDisplayName, setDisplayName, formatPlayerName, profileName, MethCount };
 
 inline constexpr MemberName kMethods[MethCount] = {
     {"Minecraft.getMinecraft", Minecraft, "getMinecraft", "func_71410_x", "()Lnet/minecraft/client/Minecraft;", true},
@@ -48,6 +56,16 @@ inline constexpr MemberName kMethods[MethCount] = {
     {"IChatComponent.getUnformattedText", IChatComponent, "getUnformattedText", "func_150260_c", "()Ljava/lang/String;", false},
     {"new ChatComponentText", ChatComponentText, "<init>", "<init>", "(Ljava/lang/String;)V", false},
     {"new GuiScreen", GuiScreen, "<init>", "<init>", "()V", false},
+    {"Minecraft.getSession", Minecraft, "getSession", "func_110432_I", "()Lnet/minecraft/util/Session;", false},
+    {"Session.getUsername", Session, "getUsername", "func_111285_a", "()Ljava/lang/String;", false},
+    {"Minecraft.getNetHandler", Minecraft, "getNetHandler", "func_147114_u", "()Lnet/minecraft/client/network/NetHandlerPlayClient;", false},
+    {"NetHandlerPlayClient.getPlayerInfoMap", NetHandlerPlayClient, "getPlayerInfoMap", "func_175106_d", "()Ljava/util/Collection;", false},
+    {"NetworkPlayerInfo.getGameProfile", NetworkPlayerInfo, "getGameProfile", "func_178845_a", "()Lcom/mojang/authlib/GameProfile;", false},
+    {"NetworkPlayerInfo.getPlayerTeam", NetworkPlayerInfo, "getPlayerTeam", "func_178850_i", "()Lnet/minecraft/scoreboard/ScorePlayerTeam;", false},
+    {"NetworkPlayerInfo.getDisplayName", NetworkPlayerInfo, "getDisplayName", "func_178854_k", "()Lnet/minecraft/util/IChatComponent;", false},
+    {"NetworkPlayerInfo.setDisplayName", NetworkPlayerInfo, "setDisplayName", "func_178859_a", "(Lnet/minecraft/util/IChatComponent;)V", false},
+    {"ScorePlayerTeam.formatPlayerName", ScorePlayerTeam, "formatPlayerName", "func_96667_a", "(Lnet/minecraft/scoreboard/Team;Ljava/lang/String;)Ljava/lang/String;", true},
+    {"GameProfile.getName", GameProfile, "getName", "getName", "()Ljava/lang/String;", false},
 };
 
 enum Fld { ingameGUI, currentScreen, chatLines, framebufferObject, FldCount };

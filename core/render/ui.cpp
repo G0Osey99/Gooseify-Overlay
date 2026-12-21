@@ -13,6 +13,7 @@
 #include "game/log_watcher.h"
 #include "imgui.h"
 #include "stats/hypixel.h"
+#include "stats/session.h"
 
 namespace goose::ui {
 
@@ -89,6 +90,67 @@ void DrawOverlay(bool menuOpen) {
     ImGui::End();
 }
 
+double Ratio(int a, int b) { return b ? (double)a / b : a; }
+
+// One "label  session (overall)" row; the session value is green when it beats your overall ratio.
+void RatioRow(const char* label, double session, double overall) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(label);
+    ImGui::TableNextColumn();
+    ImVec4 col = session >= overall ? ImVec4(0.4f, 1, 0.4f, 1) : ImVec4(1, 0.5f, 0.4f, 1);
+    ImGui::TextColored(col, "%.2f", session);
+    ImGui::TableNextColumn();
+    ImGui::TextDisabled("%.2f", overall);
+}
+
+void CountRow(const char* label, int a, int b) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(label);
+    ImGui::TableNextColumn();
+    ImGui::Text("%d / %d", a, b);
+    ImGui::TableNextColumn();
+}
+
+void DrawSession(bool menuOpen) {
+    const session::View v = session::Get();
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse;
+    if (!menuOpen) flags |= ImGuiWindowFlags_NoInputs;
+    ImGui::SetNextWindowPos({10, 260}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    if (!ImGui::Begin("Session Stats", nullptr, flags)) {
+        ImGui::End();
+        return;
+    }
+    if (!v.ready) {
+        ImGui::TextDisabled("%s", v.status.c_str());
+        ImGui::End();
+        return;
+    }
+    const auto& d = v.delta;
+    const auto& o = v.overall;
+    ImGui::Text("%lld:%02lld:%02lld   %d games   WS %s", v.seconds / 3600, v.seconds / 60 % 60, v.seconds % 60,
+                d.wins + d.losses, o.winstreak < 0 ? "?" : std::to_string(o.winstreak).c_str());
+    if (ImGui::BeginTable("session", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_PadOuterX)) {
+        ImGui::TableSetupColumn("");
+        ImGui::TableSetupColumn("Session");
+        ImGui::TableSetupColumn("Overall");
+        ImGui::TableHeadersRow();
+        RatioRow("FKDR", Ratio(d.finals, d.finalDeaths), o.Fkdr());
+        RatioRow("WLR", Ratio(d.wins, d.losses), o.Wlr());
+        RatioRow("BBLR", Ratio(d.beds, d.bedsLost), o.Bblr());
+        CountRow("Finals", d.finals, d.finalDeaths);
+        CountRow("Wins", d.wins, d.losses);
+        CountRow("Beds", d.beds, d.bedsLost);
+        ImGui::EndTable();
+    }
+    if (!v.status.empty()) ImGui::TextDisabled("%s", v.status.c_str());
+    else if (v.updatedAgo >= 0) ImGui::TextDisabled("%supdated %llds ago", v.live ? "live from chat, API " : "", v.updatedAgo);
+    if (menuOpen && ImGui::SmallButton("Reset session")) session::Reset();
+    ImGui::End();
+}
+
 void DrawMenu() {
     static char key[128] = {};
     static char logPath[512] = {};
@@ -107,6 +169,8 @@ void DrawMenu() {
     if (ImGui::BeginTabBar("tabs")) {
         if (ImGui::BeginTabItem("Overlay")) {
             if (ImGui::Checkbox("Show Bed Wars overlay", &Cfg().overlayVisible)) SaveConfig();
+            if (ImGui::Checkbox("Stats in the tab list", &Cfg().tabStats)) SaveConfig();
+            if (ImGui::Checkbox("Session Stats", &Cfg().sessionHud)) SaveConfig();
 
             ImGui::SeparatorText("Hypixel API key");
             ImGui::InputText("##key", key, sizeof key, ImGuiInputTextFlags_Password);
@@ -166,6 +230,7 @@ void DrawMenu() {
 
 void Draw(bool menuOpen) {
     if (Cfg().overlayVisible) DrawOverlay(menuOpen);
+    if (Cfg().sessionHud) DrawSession(menuOpen);
     if (menuOpen) DrawMenu();
 }
 

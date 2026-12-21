@@ -23,6 +23,8 @@ void LoadConfig() {
         g_cfg.hypixelApiKey = j.value("hypixelApiKey", "");
         g_cfg.menuKey = j.value("menuKey", g_cfg.menuKey);
         g_cfg.overlayVisible = j.value("overlayVisible", g_cfg.overlayVisible);
+        g_cfg.tabStats = j.value("tabStats", g_cfg.tabStats);
+        g_cfg.sessionHud = j.value("sessionHud", g_cfg.sessionHud);
         g_cfg.logPathOverride = j.value("logPathOverride", "");
     } catch (const std::exception& e) {
         GLOG("config.json is invalid, using defaults: %s", e.what());
@@ -34,6 +36,8 @@ void SaveConfig() {
         {"hypixelApiKey", g_cfg.hypixelApiKey},
         {"menuKey", g_cfg.menuKey},
         {"overlayVisible", g_cfg.overlayVisible},
+        {"tabStats", g_cfg.tabStats},
+        {"sessionHud", g_cfg.sessionHud},
         {"logPathOverride", g_cfg.logPathOverride},
     };
     std::ofstream(ConfigPath()) << j.dump(2);

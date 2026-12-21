@@ -29,6 +29,9 @@ void ClearCache();
 // Call when the key changes. Retries players that failed for lack of a key.
 void SetApiKey(const std::string& key);
 
+// Fetches fresh stats right now, bypassing the cache. Blocking: worker threads only.
+BedwarsStats LookupNow(const std::string& name);
+
 // Bed Wars level from Hypixel's Experience value.
 double BedwarsStar(long long experience);
 

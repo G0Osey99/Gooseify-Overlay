@@ -7,6 +7,7 @@
 #include "game/log_watcher.h"
 #include "render/hook.h"
 #include "stats/hypixel.h"
+#include "stats/session.h"
 #include "util/log.h"
 
 namespace goose {
@@ -26,6 +27,7 @@ void Run(HMODULE self) {
 
     if (!jvm::Init()) GLOG("no JavaVM found; is this really Minecraft?");
     stats::Start();
+    session::Start();
     logwatch::Start();
 
     if (render::Install()) {
@@ -38,7 +40,13 @@ void Run(HMODULE self) {
     }
 
     logwatch::Stop();
+    session::Stop();
     stats::Stop();
+    if (!render::SafeToFree()) {
+        // Something still points at our window hook; freeing our code would crash the game.
+        GLOG("---- Gooseify stopped (kept in memory: window hook still in use) ----");
+        ExitThread(0);
+    }
     GLOG("---- Gooseify unloaded ----");
     FreeLibraryAndExitThread(self, 0);
 }

@@ -1,6 +1,8 @@
 #include "render/hook.h"
 
 #include <windows.h>
+#include <commctrl.h>
+#pragma comment(lib, "comctl32.lib")
 
 #include <GL/gl.h>
 
@@ -26,7 +28,8 @@ namespace goose::render {
 namespace {
 using SwapBuffersFn = BOOL(WINAPI*)(HDC);
 SwapBuffersFn g_origSwap = nullptr;
-WNDPROC g_origWndProc = nullptr;
+bool g_subclassed = false;
+constexpr UINT_PTR kSubclassId = 0x600CE;  // ours among the window's subclasses
 HWND g_wnd = nullptr;
 bool g_imgui = false;
 std::atomic<bool> g_menuOpen{false};
@@ -69,7 +72,9 @@ bool IsInputMessage(UINT msg) {
     return (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) || (msg >= WM_KEYFIRST && msg <= WM_KEYLAST);
 }
 
-LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+// A comctl32 subclass rather than swapping GWLP_WNDPROC: if another tool hooks the window after
+// us, comctl32 can still take ours out of the chain, so nothing calls into us once unloaded.
+LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(l & (1 << 30)) && ResolveVk(w, l) == (UINT)Cfg().menuKey) {
         SetMenu(!g_menuOpen);
         return 0;
@@ -84,7 +89,7 @@ LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         if (msg == WM_INPUT) return DefWindowProcW(hwnd, msg, w, l);  // raw mouse input: keep it from the game
         if (IsInputMessage(msg)) return 0;                              // the menu has focus
     }
-    return CallWindowProcW(g_origWndProc, hwnd, msg, w, l);
+    return DefSubclassProc(hwnd, msg, w, l);
 }
 
 void InitImGui(HDC dc) {
@@ -100,16 +105,20 @@ void InitImGui(HDC dc) {
 
     ImGui_ImplWin32_Init(g_wnd);
     ImGui_ImplOpenGL2_Init();
-    g_origWndProc = reinterpret_cast<WNDPROC>(
-        SetWindowLongPtrW(g_wnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(HookedWndProc)));
+    // comctl32 owns the subclass chain; keep it loaded for the life of the game so the chain
+    // never points into an unloaded module after we go.
+    HMODULE cc = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, L"comctl32.dll", &cc);
+    g_subclassed = SetWindowSubclass(g_wnd, HookedWndProc, kSubclassId, 0) != FALSE;
+    if (!g_subclassed) GLOG("couldn't hook window input (error %lu); the menu key won't work", GetLastError());
     g_imgui = true;
     GLOG("ImGui ready on window %p", (void*)g_wnd);
 }
 
 void ShutdownImGui() {
-    if (g_origWndProc &&
-        GetWindowLongPtrW(g_wnd, GWLP_WNDPROC) == reinterpret_cast<LONG_PTR>(HookedWndProc)) {
-        SetWindowLongPtrW(g_wnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_origWndProc));
+    if (g_subclassed) {
+        if (RemoveWindowSubclass(g_wnd, HookedWndProc, kSubclassId)) g_subclassed = false;
+        else GLOG("couldn't unhook window input (error %lu)", GetLastError());
     }
     ImGui_ImplOpenGL2_Shutdown();
     ImGui_ImplWin32_Shutdown();
@@ -178,6 +187,8 @@ void Uninstall() {
 }
 
 bool ShutdownDone() { return g_shutdownDone; }
+
+bool SafeToFree() { return !g_subclassed; }
 bool MenuOpen() { return g_menuOpen; }
 
 }  // namespace goose::render
