@@ -6,6 +6,7 @@
 #include <mutex>
 #include <regex>
 
+#include "game/autoplay.h"
 #include "game/game.h"
 #include "notify.h"
 #include "stats/encounters.h"
@@ -126,8 +127,10 @@ void OnMessage(const std::string& text, int tick) {
 
     if (msg.find("Protect your bed and destroy the enemy beds.") != std::string::npos) {
         session::GameStarted();
+        autoplay::GameStarted();
         return;
     }
+    if (autoplay::OnLocraw(msg)) return;
     CountForSession(msg);
     NotifyFromChat(msg);
 
@@ -171,10 +174,15 @@ void OnMessage(const std::string& text, int tick) {
     } else if (std::regex_match(msg, m, quit)) {
         std::lock_guard lock(g_mu);
         g_players.erase(std::remove(g_players.begin(), g_players.end(), m[1].str()), g_players.end());
-    } else if (msg.find("1st Killer - ") != std::string::npos || msg == "You have been eliminated!") {
+    } else if (msg == "You have been eliminated!") {
         session::Refresh();  // your result for this game is final
+        autoplay::Eliminated();
+    } else if (msg.find("1st Killer - ") != std::string::npos && msg.find(": ") == std::string::npos) {
+        session::Refresh();
+        autoplay::GameEnded();  // the end-of-game summary
     } else if (msg.rfind("Sending you to ", 0) == 0) {
         session::LeftServer();
+        autoplay::LeftServer();
         session::Refresh();  // you left a server; a game you were in may have just been saved
         g_group = {};        // joins from the old server's tick don't carry over
         // New server: the lobby list and its parties are stale.

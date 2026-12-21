@@ -67,6 +67,10 @@ The log, config and ImGui layout live in `%LOCALAPPDATA%\Gooseify\`.
 
 - **Game HUD:** in Bed Wars games, the diamond and emerald generator timers (tier and seconds to the next spawn, read from the floating text above the generators; the server only sends that text near a generator, so once you walk away the timer keeps counting from the last reading, shown dim with `~`) and your own active potion effects with time left.
 - **Notifications:** pop-ups, set up in the menu's Notifications tab (seconds on screen, which kinds). While the menu is open, drag the Notifications box to where they should appear. Kinds: a party joining your lobby; a player in your lobby with a warning tag from a service (verified reports only, once per server); your bed destroyed; your trap set off, or Mining Fatigue from walking into an enemy trap; Speed, Strength, Jump Boost or Invisibility 5 seconds from running out. Lines in chat about traps are logged while the trap match is tuned to Hypixel's wording.
+- **Automation** (menu tab of the same name; everything is off until you turn it on):
+  - **AutoGG / AutoGL:** says `gg` when a game ends (on the `1st Killer` line of the summary) and `glhf` when it starts, once per game, in all chat (`/ac`). The text can be changed; text that starts with `/` is sent as a command.
+  - **Auto requeue:** `/play`s the same mode again a few seconds after you're eliminated (or only when the game ends). Gooseify learns the mode by sending `/locraw` when you join a Bed Wars server and hides the answer from chat. That needs game chat, so it doesn't work when Gooseify is reading latest.log. Opening the menu cancels a pending requeue.
+  - Gooseify sends at most one line a second.
 - Tab stats, chat tags and Session Stats can be turned off under **Overlay** in the menu.
 
 ## How it reads the game (M3)

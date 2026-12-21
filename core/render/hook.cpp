@@ -13,6 +13,7 @@
 #include "config.h"
 #include "util/crash.h"
 #include "core.h"
+#include "game/autoplay.h"
 #include "game/game.h"
 #include "game/jvm.h"
 #include "imgui.h"
@@ -55,6 +56,7 @@ void SetMenu(bool open) {
     g_menuOpen = open;
     game::SetMenuScreen(open);      // a real game screen frees the mouse on every launcher
     if (open) ClipCursor(nullptr);  // until that screen opens next frame
+    if (open) autoplay::Cancel();   // opening the menu is how you cancel a pending requeue
 }
 
 // Tells left and right Shift / Ctrl / Alt apart so they can be bound separately.

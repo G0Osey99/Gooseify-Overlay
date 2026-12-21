@@ -10,6 +10,7 @@
 
 #include "config.h"
 #include "core.h"
+#include "game/autoplay.h"
 #include "game/chat.h"
 #include "game/game.h"
 #include "game/jvm.h"
@@ -767,6 +768,47 @@ void DrawServices() {
     }
 }
 
+// AutoGG / AutoGL and auto requeue. Every option is off until you turn it on.
+void DrawAutomation() {
+    static char gg[101] = {}, gl[101] = {};
+    static bool loaded = false;
+    if (!loaded) {
+        strncpy_s(gg, Cfg().ggText.c_str(), _TRUNCATE);
+        strncpy_s(gl, Cfg().glText.c_str(), _TRUNCATE);
+        loaded = true;
+    }
+    bool changed = false;
+    ImGui::SeparatorText("Chat");
+    changed |= ImGui::Checkbox("AutoGG at the end of each game", &Cfg().autoGG);
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::InputText("##gg", gg, sizeof gg)) {
+        Cfg().ggText = gg;
+        changed = true;
+    }
+    changed |= ImGui::Checkbox("AutoGL when a game starts", &Cfg().autoGL);
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::InputText("##gl", gl, sizeof gl)) {
+        Cfg().glText = gl;
+        changed = true;
+    }
+    ImGui::TextDisabled("Sent once per game, to all chat. Start with / to send a command instead.");
+
+    ImGui::SeparatorText("Requeue");
+    changed |= ImGui::Checkbox("Requeue into the same mode", &Cfg().autoRequeue);
+    ImGui::BeginDisabled(!Cfg().autoRequeue);
+    changed |= ImGui::Checkbox("As soon as I'm eliminated (otherwise when the game ends)", &Cfg().requeueOnElimination);
+    ImGui::SetNextItemWidth(160);
+    changed |= ImGui::SliderFloat("Delay", &Cfg().requeueDelay, 1.f, 15.f, "%.0f s", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("Opening this menu cancels a pending requeue.");
+    const std::string mode = autoplay::Mode();
+    if (!game::ChatReadable())
+        ImGui::TextDisabled("Needs game chat (see Debug): the mode comes from a hidden /locraw.");
+    else
+        ImGui::TextDisabled("Mode: %s", mode.empty() ? "not known yet (read when you join a game)" : autoplay::ModeName(mode).c_str());
+    if (changed) SaveConfig();
+}
+
 void DrawMenu() {
     static char key[128] = {};
     static char logPath[512] = {};
@@ -847,6 +889,10 @@ void DrawMenu() {
             if (changed) SaveConfig();
             if (ImGui::Button("Show a test notification"))
                 notify::Push(notify::Kind::Party, "Test notification", "This is where they show up.", 0x55FFFF);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Automation")) {
+            DrawAutomation();
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Services")) {

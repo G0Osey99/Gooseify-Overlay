@@ -20,8 +20,8 @@ Features added after M6 use the new design system, so they don't need restyling 
 What's left from M5, minus themes (now in M7) and clips and the backend (now M11 and M12).
 
 - **Trap alerts tuned** to Hypixel's exact chat wording (trap set off, which trap). The trap lines being logged now are the input.
-- **AutoGG / AutoGL**: one line at game end or start, with an optional delay and custom text. One message per game, never repeated.
-- **Auto requeue**: `/play` the same mode after you're eliminated or the game ends. Off by default, with a toggle and a cancel key.
+- *(done, part 3)* **AutoGG / AutoGL**: one line at game end or start, with an optional delay and custom text. One message per game, never repeated.
+- *(done, part 3)* **Auto requeue**: `/play` the same mode after you're eliminated or the game ends. Off by default; opening the menu cancels it.
 - **Quests HUD**: Bed Wars daily and weekly quests and how far along each one is, from the API.
 - *(done, part 2)* **Notch mappings** (left over from M3): vanilla and OptiFine read chat through JNI, not from `latest.log`.
 

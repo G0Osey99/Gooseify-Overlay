@@ -37,7 +37,8 @@ namespace goose::game::map {
     X(Entity, "Entity", "net.minecraft.entity.Entity", "pk") \
     X(EntityArmorStand, "EntityArmorStand", "net.minecraft.entity.item.EntityArmorStand", "um") \
     X(EntityLivingBase, "EntityLivingBase", "net.minecraft.entity.EntityLivingBase", "pr") \
-    X(PotionEffect, "PotionEffect", "net.minecraft.potion.PotionEffect", "pf")
+    X(PotionEffect, "PotionEffect", "net.minecraft.potion.PotionEffect", "pf") \
+    X(EntityPlayerSP, "EntityPlayerSP", "net.minecraft.client.entity.EntityPlayerSP", "bew")
 
 enum Cls {
 #define X(id, ...) id,
@@ -118,7 +119,8 @@ inline constexpr ClassName kClasses[ClsCount] = {
     X(getActivePotionEffects, "EntityLivingBase.getActivePotionEffects", EntityLivingBase, "getActivePotionEffects", "func_70651_bq", "bl", "()Ljava/util/Collection;", false) \
     X(getPotionID, "PotionEffect.getPotionID", PotionEffect, "getPotionID", "func_76456_a", "a", "()I", false) \
     X(getDuration, "PotionEffect.getDuration", PotionEffect, "getDuration", "func_76459_b", "b", "()I", false) \
-    X(getAmplifier, "PotionEffect.getAmplifier", PotionEffect, "getAmplifier", "func_76458_c", "c", "()I", false)
+    X(getAmplifier, "PotionEffect.getAmplifier", PotionEffect, "getAmplifier", "func_76458_c", "c", "()I", false) \
+    X(sendChatMessage, "EntityPlayerSP.sendChatMessage", EntityPlayerSP, "sendChatMessage", "func_71165_d", "e", "(Ljava/lang/String;)V", false)
 
 enum Meth {
 #define X(id, ...) id,

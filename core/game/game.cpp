@@ -19,6 +19,7 @@
 #include <windows.h>
 
 #include "config.h"
+#include "game/autoplay.h"
 #include "game/chat.h"
 #include "game/jvm.h"
 #include "game/mappings.h"
@@ -38,7 +39,7 @@ jclass g_cls[ClsCount]{};
 jmethodID g_meth[MethCount]{};
 jfieldID g_fld[FldCount]{};
 jclass g_list = nullptr;
-jmethodID g_listSize = nullptr, g_listGet = nullptr;
+jmethodID g_listSize = nullptr, g_listGet = nullptr, g_listRemove = nullptr;
 jmethodID g_collToArray = nullptr;
 bool g_resolved = false;
 std::atomic<bool> g_chatReadable{false};
@@ -54,6 +55,8 @@ std::vector<jobject> g_seenAtLast;
 
 std::mutex g_queueMu;
 std::deque<std::string> g_printQueue;
+std::deque<std::string> g_sendQueue;  // lines to send as the player (guarded by g_queueMu)
+ULONGLONG g_lastSend = 0;
 std::atomic<int> g_screenRequest{0};  // 0 none, 1 open, 2 close
 
 // Every JNI call into the game must leave no exception pending, or it would surface in game code.
@@ -125,6 +128,8 @@ void Resolve(JNIEnv* env) {
     g_list = static_cast<jclass>(env->NewGlobalRef(list));
     g_listSize = env->GetMethodID(list, "size", "()I");
     g_listGet = env->GetMethodID(list, "get", "(I)Ljava/lang/Object;");
+    g_listRemove = env->GetMethodID(list, "remove", "(Ljava/lang/Object;)Z");
+    if (Failed(env)) g_listRemove = nullptr;
     env->DeleteLocalRef(list);
     jclass coll = env->FindClass("java/util/Collection");
     g_collToArray = env->GetMethodID(coll, "toArray", "()[Ljava/lang/Object;");
@@ -317,6 +322,7 @@ void PollChat(JNIEnv* env) {
     if (Failed(env) || n <= 0) return;
 
     std::vector<std::pair<std::string, int>> fresh;  // (text, tick), newest first
+    std::vector<jobject> hide;                       // global refs: answers to Gooseify's own /locraw
     int newest = -1;
     for (int i = 0; i < n; ++i) {
         jobject line = env->CallObjectMethod(lines, g_listGet, i);
@@ -333,9 +339,14 @@ void PollChat(JNIEnv* env) {
             if (!Failed(env) && comp) {
                 auto text = static_cast<jstring>(env->CallObjectMethod(comp, g_meth[getUnformattedText]));
                 if (!Failed(env)) {
-                    fresh.emplace_back(JavaString(env, text), counter);
-                    // A tagging failure must never stop chat from being read (/who, kills, game end).
-                    crash::Guard("chat tags", [&] { ConsiderForTag(env, line, fresh.back().first); });
+                    std::string s = JavaString(env, text);
+                    if (g_listRemove && autoplay::OnLocraw(chat::StripColors(s))) {
+                        hide.push_back(env->NewGlobalRef(line));  // Gooseify asked; you didn't
+                    } else {
+                        fresh.emplace_back(std::move(s), counter);
+                        // A tagging failure must never stop chat from being read (/who, kills, game end).
+                        crash::Guard("chat tags", [&] { ConsiderForTag(env, line, fresh.back().first); });
+                    }
                 }
                 if (text) env->DeleteLocalRef(text);
                 env->DeleteLocalRef(comp);
@@ -363,6 +374,18 @@ void PollChat(JNIEnv* env) {
     }
     g_chatPrimed = true;  // lines already in chat when we loaded are history, not news
 
+    if (!hide.empty()) {
+        for (jobject line : hide) {
+            env->CallBooleanMethod(lines, g_listRemove, line);
+            Failed(env);
+            env->DeleteGlobalRef(line);
+        }
+        if (Has(refreshChat)) {  // rebuild the wrapped lines the game draws from
+            env->CallVoidMethod(chatGui, g_meth[refreshChat]);
+            Failed(env);
+        }
+    }
+
     for (auto it = fresh.rbegin(); it != fresh.rend(); ++it) chat::OnMessage(it->first, it->second);  // oldest first
     chat::EndBatch();  // every line of the ticks seen so far is in: close join groups
 }
@@ -387,6 +410,27 @@ void PrintQueued(JNIEnv* env) {
         }
         env->DeleteLocalRef(js);
     }
+}
+
+// Lines Gooseify sends as you (AutoGG, /play, /locraw), one a second at most.
+void SendQueued(JNIEnv* env) {
+    const ULONGLONG now = GetTickCount64();
+    if (now - g_lastSend < 1000 || !Has(sendChatMessage) || !g_fld[thePlayer]) return;
+    std::string msg;
+    {
+        std::lock_guard lock(g_queueMu);
+        if (g_sendQueue.empty()) return;
+        msg = std::move(g_sendQueue.front());
+        g_sendQueue.pop_front();
+    }
+    jobject player = env->GetObjectField(g_mc, g_fld[thePlayer]);
+    if (Failed(env) || !player) return;  // not in a world: dropped
+    jstring js = env->NewStringUTF(msg.c_str());
+    env->CallVoidMethod(player, g_meth[sendChatMessage], js);
+    if (!Failed(env)) GLOG("sent: %s", msg.c_str());
+    env->DeleteLocalRef(js);
+    env->DeleteLocalRef(player);
+    g_lastSend = now;
 }
 
 void HandleScreenRequest(JNIEnv* env) {
@@ -1312,6 +1356,8 @@ void Tick() {
             ApplyTags(env);
         }
         PrintQueued(env);
+        crash::Guard("autoplay", [] { autoplay::Tick(); });
+        SendQueued(env);
         ReadFramebuffer(env);
         UpdateTab(env);
         crash::Guard("tab list", [&] { UpdateCustomTab(env); });
@@ -1361,6 +1407,11 @@ void Shutdown() {
 void PrintChat(const std::string& msg) {
     std::lock_guard lock(g_queueMu);
     g_printQueue.push_back(msg);
+}
+
+void SendChat(const std::string& msg) {
+    std::lock_guard lock(g_queueMu);
+    if (g_sendQueue.size() < 8) g_sendQueue.push_back(msg);
 }
 
 void SetMenuScreen(bool open) { g_screenRequest = open ? 1 : 2; }

@@ -10,6 +10,9 @@ void Tick();      // once per frame, game thread
 void Shutdown();  // game thread, before unloading
 
 void PrintChat(const std::string& msg);  // any thread; shows "[Gooseify] msg" in chat
+// Any thread: sends msg to the server as if you typed it (a chat line or a /command). Queued and
+// sent at most once a second, so Gooseify never trips Hypixel's spam filter.
+void SendChat(const std::string& msg);
 void SetMenuScreen(bool open);           // any thread; opens an empty game screen so the mouse is free
 void WindowClosing();                    // any thread; the game window was asked to close
 

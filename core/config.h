@@ -14,6 +14,15 @@ struct Config {
     float hudScale = 0.85f;  // size of the overlay, Session Stats, Game HUD and notifications
     bool gameHud = true;     // generator timers and your potion effects, in games
 
+    // Automation. All off until you turn them on.
+    bool autoGG = false;             // say ggText at the end of each game
+    std::string ggText = "gg";       // sent to all chat; starts with '/' to send a command instead
+    bool autoGL = false;             // say glText when a game starts
+    std::string glText = "glhf";
+    bool autoRequeue = false;        // /play the same mode again
+    bool requeueOnElimination = true;  // as soon as you're eliminated, not only when the game ends
+    float requeueDelay = 3.0f;       // seconds, so you can cancel (opening the menu cancels)
+
     // Corner notifications. Kinds: see notify::Kind.
     bool notifications = true;
     int notifyCorner = 1;          // where they start before you move them: 0 top left, 1 top right, 2/3 bottom

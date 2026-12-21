@@ -32,6 +32,13 @@ void LoadConfig() {
         g_cfg.chatTags = j.value("chatTags", g_cfg.chatTags);
         g_cfg.hudScale = std::clamp(j.value("hudScale", g_cfg.hudScale), 0.5f, 1.6f);
         g_cfg.gameHud = j.value("gameHud", g_cfg.gameHud);
+        g_cfg.autoGG = j.value("autoGG", g_cfg.autoGG);
+        g_cfg.ggText = j.value("ggText", g_cfg.ggText).substr(0, 100);
+        g_cfg.autoGL = j.value("autoGL", g_cfg.autoGL);
+        g_cfg.glText = j.value("glText", g_cfg.glText).substr(0, 100);
+        g_cfg.autoRequeue = j.value("autoRequeue", g_cfg.autoRequeue);
+        g_cfg.requeueOnElimination = j.value("requeueOnElimination", g_cfg.requeueOnElimination);
+        g_cfg.requeueDelay = std::clamp(j.value("requeueDelay", g_cfg.requeueDelay), 1.0f, 15.0f);
         g_cfg.notifications = j.value("notifications", g_cfg.notifications);
         g_cfg.notifyCorner = std::clamp(j.value("notifyCorner", g_cfg.notifyCorner), 0, 3);
         g_cfg.tabKeyUnboundFrom = j.value("tabKeyUnboundFrom", 0);
@@ -66,6 +73,13 @@ void SaveConfig() {
         {"chatTags", g_cfg.chatTags},
         {"hudScale", g_cfg.hudScale},
         {"gameHud", g_cfg.gameHud},
+        {"autoGG", g_cfg.autoGG},
+        {"ggText", g_cfg.ggText},
+        {"autoGL", g_cfg.autoGL},
+        {"glText", g_cfg.glText},
+        {"autoRequeue", g_cfg.autoRequeue},
+        {"requeueOnElimination", g_cfg.requeueOnElimination},
+        {"requeueDelay", g_cfg.requeueDelay},
         {"notifications", g_cfg.notifications},
         {"notifyCorner", g_cfg.notifyCorner},
         {"notifySeconds", g_cfg.notifySeconds},
