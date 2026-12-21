@@ -107,6 +107,7 @@ struct Config {
 // Global config. Read and written on the render thread; workers copy what they need.
 Config& Cfg();
 void LoadConfig();
-void SaveConfig();
+// False if it couldn't be written; what changed is saved with the next one that works.
+bool SaveConfig();
 
 }  // namespace goose

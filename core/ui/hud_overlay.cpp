@@ -57,7 +57,7 @@ void DrawOverlay(bool menuOpen) {
         r.team = sampled ? sample::TeamOf(s.name) : game::TeamColor(s.name);
         r.letter = sampled ? sample::TeamLetterOf(s.name) : game::TeamLetter(s.name);
         r.self = !self.empty() && s.name == self;
-        r.seen = sampled ? (s.name == "Larkspur_" ? 4 : 0) : encounters::TimesBefore(s.name, server);
+        r.seen = sampled ? (s.name == "Larkspur_" ? 4 : 0) : s.state == stats::State::Nicked ? 0 : encounters::TimesBefore(s.name, s.uuid, server);
         rows.push_back(r);
     }
     columns::Sort(rows, Cfg().overlaySort, now);
@@ -95,7 +95,8 @@ void DrawOverlay(bool menuOpen) {
             const float mouse = ImGui::GetIO().MousePos.y;
             if (menuOpen && !sampled && !r.self && mouse >= top && mouse < bottom && ImGui::IsWindowHovered()) {
                 ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(T().rowStripe));
-                if (ImGui::IsMouseClicked(1)) OpenNoteEditor(r.s->name, r.s->state == stats::State::Ok ? r.s->uuid : "");
+                if (ImGui::IsMouseClicked(1)) 
+                    OpenNoteEditor(r.s->name, r.s->state == stats::State::Ok ? r.s->uuid : "", r.s->state == stats::State::Nicked);
             }
             columns::TeamStripe(r.team);
             if (r.letter) {  // the team's letter as well as its colour, as in the game's tab list

@@ -78,6 +78,7 @@ add_library(gooseify_core SHARED
   core/util/threads.cpp
   core/notify.cpp
   core/util/paths.cpp
+  core/util/files.cpp
   core/util/secret.cpp
   core/config.cpp
   core/net/http.cpp
@@ -170,6 +171,7 @@ if(GOOSE_TESTS)
     tests/state_tests.cpp
     core/config.cpp
     core/util/secret.cpp
+    core/util/files.cpp
     core/game/autoplay.cpp
     core/game/card.cpp
     core/game/lookup.cpp

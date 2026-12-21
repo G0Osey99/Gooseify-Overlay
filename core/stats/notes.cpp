@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cctype>
 #include <ctime>
-#include <fstream>
 #include <mutex>
 #include <nlohmann/json.hpp>
 
+#include <windows.h>
+
+#include "util/files.h"
 #include "util/log.h"
 #include "util/paths.h"
 
@@ -25,43 +27,51 @@ std::filesystem::path File() { return paths::DataDir() / L"notes.json"; }
 
 const char* Id(Mark m) { return m == Mark::Avoid ? "avoid" : m == Mark::Good ? "good" : ""; }
 
-// g_mu held. Notes change rarely and there are few of them, so they're written straight away.
-void Save() {
-    nlohmann::json arr = nlohmann::json::array();
-    for (const Note& n : g_notes)
-        arr.push_back({{"name", n.name}, {"uuid", n.uuid}, {"mark", Id(n.mark)}, {"text", n.text}, {"at", n.at}});
-    // Text that isn't valid UTF-8 is repaired rather than thrown about.
-    if (!paths::WriteAtomic(File(), arr.dump(2, ' ', false, nlohmann::json::error_handler_t::replace)))
-        GLOG("couldn't save notes.json");
-}
+struct Change {
+    enum { Put, Remove, Learn } what = Put;  // Learn: which account, or that it's a nick
+    std::string name, uuid;                  // whose note
+    Note note;                               // Put and Learn: what it becomes
+};
+// Changes not saved yet, because the file couldn't be read or written. notes.json isn't touched until
+// they can be added to what's in it.
+std::vector<Change> g_unsaved;  // guarded by g_mu
+ULONGLONG g_triedAt = 0;
 
-std::vector<Note>::iterator Match(const std::string& name, const std::string& uuid) {  // g_mu held
+std::vector<Note>::iterator Match(const std::string& name, const std::string& uuid, bool nicked = false) {  // g_mu held
     if (!uuid.empty()) {
         const auto it = std::find_if(g_notes.begin(), g_notes.end(), [&](const Note& n) { return n.uuid == uuid; });
         if (it != g_notes.end()) return it;
     }
     const std::string key = Lower(name);
     return std::find_if(g_notes.begin(), g_notes.end(), [&](const Note& n) {
-        return (n.uuid.empty() || uuid.empty()) && Lower(n.name) == key;
+        if (Lower(n.name) != key) return false;
+        return !uuid.empty() ? n.uuid.empty() && !n.nick : nicked ? n.uuid.empty() : true;
     });
 }
-}  // namespace
 
-void Load() {
-    std::ifstream in(File());
-    if (!in) return;
-    const auto arr = nlohmann::json::parse(in, nullptr, false);
-    in.close();
-    if (!arr.is_array()) {
-        // These were typed by hand, so the file is kept for the user to mend.
-        const auto kept = paths::DataDir() / (L"notes.damaged-" + std::to_wstring(std::time(nullptr)) + L".json");
-        std::error_code ec;
-        std::filesystem::rename(File(), kept, ec);
-        GLOG("notes.json is unreadable; %s", ec ? "couldn't set it aside" : "set aside as notes.damaged-*.json");
+void Apply(const Change& c) {  // g_mu held
+    const auto it = Match(c.name, c.uuid, c.note.nick);
+    const bool found = it != g_notes.end();
+    if (c.what == Change::Learn) {
+        if (!found) return;
+        it->name = c.note.name;
+        it->uuid = c.note.uuid;
+        it->nick = c.note.nick;
         return;
     }
-    std::lock_guard lock(g_mu);
-    g_notes.clear();
+    Note note = c.note;
+    if (found) {
+        if (note.uuid.empty()) note.uuid = it->uuid, note.nick |= it->nick;
+        g_notes.erase(it);
+    }
+    if (c.what == Change::Put) g_notes.push_back(std::move(note));
+}
+
+// notes.json's notes, or nothing if it isn't a list.
+std::optional<std::vector<Note>> Parse(const std::string& text) {
+    const auto arr = nlohmann::json::parse(text, nullptr, false);
+    if (!arr.is_array()) return std::nullopt;
+    std::vector<Note> out;
     for (const auto& j : arr) {
         if (!j.is_object()) continue;
         auto str = [&](const char* k) { return j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : std::string(); };
@@ -69,20 +79,76 @@ void Load() {
         const std::string mark = str("mark");
         n.mark = mark == "avoid" ? Mark::Avoid : mark == "good" ? Mark::Good : Mark::None;
         if (j.contains("at") && j["at"].is_number()) n.at = j["at"].get<long long>();
-        if (!n.name.empty() && (n.mark != Mark::None || !n.text.empty())) g_notes.push_back(std::move(n));
+        n.nick = j.contains("nick") && j["nick"].is_boolean() && j["nick"].get<bool>();
+        if (!n.name.empty() && (n.mark != Mark::None || !n.text.empty())) out.push_back(std::move(n));
     }
+    return out;
+}
+
+// Adds the unsaved changes to what's in notes.json now, which another game may have changed. Notes
+// change rarely and there are few of them, so this is done straight away. g_mu held.
+void Save() {
+    g_triedAt = GetTickCount64();
+    const files::Lock lock;
+    std::string text;
+    const auto read = files::ReadAll(File(), text);
+    if (read == files::Read::Busy) return;
+    if (read == files::Read::Ok) {
+        if (auto saved = Parse(text)) {
+            g_notes = std::move(*saved);
+            for (const Change& c : g_unsaved) Apply(c);
+        } else {
+            files::SetAside(File());
+        }
+    }
+    nlohmann::json arr = nlohmann::json::array();
+    for (const Note& n : g_notes) {
+        arr.push_back({{"name", n.name}, {"uuid", n.uuid}, {"mark", Id(n.mark)}, {"text", n.text}, {"at", n.at}});
+        if (n.nick) arr.back()["nick"] = true;
+    }
+    // Text that isn't valid UTF-8 is repaired rather than thrown about.
+    if (paths::WriteAtomic(File(), arr.dump(2, ' ', false, nlohmann::json::error_handler_t::replace))) g_unsaved.clear();
+    else GLOG("couldn't save notes.json; trying again later");
+}
+
+void Do(Change c) {  // g_mu held
+    Apply(c);
+    g_unsaved.push_back(std::move(c));
+    Save();
+}
+}  // namespace
+
+void Load() {
+    std::string text;
+    if (files::ReadAll(File(), text, 2000) != files::Read::Ok) return;
+    auto saved = Parse(text);
+    if (!saved) {
+        files::SetAside(File());  // typed by hand, so it's kept for the user to mend
+        return;
+    }
+    std::lock_guard lock(g_mu);
+    g_notes = std::move(*saved);
     GLOG("notes: %zu players", g_notes.size());
 }
 
-std::optional<Note> Find(const std::string& name, const std::string& uuid) {
+void Flush() {
     std::lock_guard lock(g_mu);
-    const auto it = Match(name, uuid);
+    if (!g_unsaved.empty()) Save();
+}
+
+std::optional<Note> Find(const std::string& name, const std::string& uuid, bool nicked) {
+    std::lock_guard lock(g_mu);
+    if (!g_unsaved.empty() && GetTickCount64() - g_triedAt > 5000) Save();
+    const auto it = Match(name, uuid, nicked);
     if (it == g_notes.end()) return std::nullopt;
-    // Now looked up, or renamed since: remember which account this is.
-    if (!uuid.empty() && (it->uuid != uuid || Lower(it->name) != Lower(name))) {
-        it->uuid = uuid;
-        it->name = name;
-        Save();
+    // Now looked up, or renamed since: remember which account this is, or that it isn't one.
+    if (!uuid.empty() ? it->uuid != uuid || Lower(it->name) != Lower(name) : nicked && !it->nick) {
+        Note now = *it;
+        now.uuid = uuid;
+        now.name = name;
+        now.nick = nicked;
+        Do({Change::Learn, it->name, it->uuid, now});
+        return now;
     }
     return *it;
 }
@@ -95,20 +161,12 @@ void Set(Note note) {
     }
     note.at = (long long)std::time(nullptr);
     std::lock_guard lock(g_mu);
-    if (const auto it = Match(note.name, note.uuid); it != g_notes.end()) {
-        if (note.uuid.empty()) note.uuid = it->uuid;
-        g_notes.erase(it);
-    }
-    g_notes.push_back(std::move(note));
-    Save();
+    Do({Change::Put, note.name, note.uuid, note});
 }
 
 void Remove(const Note& note) {
     std::lock_guard lock(g_mu);
-    const auto it = Match(note.name, note.uuid);
-    if (it == g_notes.end()) return;
-    g_notes.erase(it);
-    Save();
+    if (Match(note.name, note.uuid, note.nick) != g_notes.end()) Do({Change::Remove, note.name, note.uuid, note});
 }
 
 std::vector<Note> All(const std::string& filter) {
@@ -140,8 +198,7 @@ stats::Tag AsTag(const Note& n) {
 }
 
 void AddTag(stats::PlayerStats& s) {
-    // A nick isn't an account: only its name can match.
-    if (const auto n = Find(s.name, s.state == stats::State::Ok ? s.uuid : std::string())) s.tags.insert(s.tags.begin(), AsTag(*n));
+    if (const auto n = Find(s.name, s.state == stats::State::Ok ? s.uuid : std::string(), s.state == stats::State::Nicked)) s.tags.insert(s.tags.begin(), AsTag(*n));
 }
 
 const stats::Tag* OwnTag(const stats::PlayerStats& s) {

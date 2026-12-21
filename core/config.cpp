@@ -6,18 +6,25 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <regex>
 #include <stdexcept>
 #include <vector>
 #include <nlohmann/json.hpp>
 
+#include "util/files.h"
 #include "util/log.h"
 #include "util/paths.h"
 #include "util/secret.h"
+#include "util/text.h"
 
 namespace goose {
 
 namespace {
 Config g_cfg;
+
+// The settings as config.json had them when this game last read or saved it. Only what differs from
+// this is written, so two games running at once don't undo each other's changes. Null: write everything.
+nlohmann::json g_base;
 
 // Bump when a setting is renamed, moved or changes meaning, and add a step to Migrate.
 constexpr int kConfigVersion = 2;
@@ -58,7 +65,10 @@ std::string ReadKey(const nlohmann::json& j, const char* key) {
 
 std::string SavedKey(const std::string& plain) {
     if (plain.empty()) return {};
-    if (auto s = secret::Protect(plain)) return kSecretPrefix + *s;
+    // Encrypting gives something else each time: the same key is written the same way, so it doesn't look changed.
+    static std::map<std::string, std::string> done;
+    if (const auto it = done.find(plain); it != done.end()) return it->second;
+    if (auto s = secret::Protect(plain)) return done[plain] = kSecretPrefix + *s;
     GLOG("couldn't encrypt an API key; saving it as it is");
     return plain;
 }
@@ -84,29 +94,63 @@ void Migrate(nlohmann::json& j) {
 }
 std::filesystem::path ConfigPath() { return paths::DataDir() / L"config.json"; }
 
-// Keeps the file as it was, keys and all, before a save writes over it.
-bool KeepDamagedCopy() {
+// Encrypts API keys that are readable in a config's text, whatever else is wrong with it.
+std::string HidePlainKeys(const std::string& text) {
+    static const std::regex key(R"re(("(?:hypixelApiKey|urchinKey|xadiaKey|watcherKey|bordicKey)"\s*:\s*")([^"\\]*))re");
+    std::string out;
+    auto from = text.cbegin();
+    for (std::sregex_iterator it(text.begin(), text.end(), key), end; it != end; ++it) {
+        const std::string value = (*it)[2];
+        out.append(from, (*it)[0].first);
+        from = (*it)[0].second;
+        out += (*it)[1].str();
+        if (value.empty() || value.rfind(kSecretPrefix, 0) == 0) out += value;
+        else if (const auto s = secret::Protect(value)) out += kSecretPrefix + *s;  // or left out
+    }
+    return out.append(from, text.cend());
+}
+
+// Keeps the file as it was, apart from readable keys, before a save writes over it.
+bool KeepDamagedCopy(const std::string& text) {
     const auto copy = paths::DataDir() / ("config.damaged-" + std::to_string((long long)std::time(nullptr)) + ".json");
+    const bool kept = paths::WriteAtomic(copy, HidePlainKeys(text));
+    GLOG(kept ? "kept the damaged config.json as %s" : "couldn't keep the damaged config.json as %s", copy.filename().string().c_str());
+    return kept;
+}
+
+// Copies made before they were encrypted may have keys in them.
+void HidePlainKeysInCopies() {
     std::error_code ec;
-    std::filesystem::copy_file(ConfigPath(), copy, std::filesystem::copy_options::overwrite_existing, ec);
-    if (ec) GLOG("couldn't keep a copy of the damaged config.json: %s", ec.message().c_str());
-    else GLOG("kept the damaged config.json as %s", copy.filename().string().c_str());
-    return !ec;
+    for (const auto& f : std::filesystem::directory_iterator(paths::DataDir(), ec)) {
+        if (f.path().filename().string().rfind("config.damaged-", 0) != 0) continue;
+        std::string text;
+        if (files::ReadAll(f.path(), text) != files::Read::Ok) continue;
+        if (const auto hidden = HidePlainKeys(text); hidden != text) paths::WriteAtomic(f.path(), hidden);
+    }
 }
 }  // namespace
 
 Config& Cfg() { return g_cfg; }
 
+static nlohmann::json ToJson();
+
 void LoadConfig() {
-    std::ifstream in(ConfigPath());
-    if (!in) return;
+    HidePlainKeysInCopies();
     g_damaged = g_plainKeys = false;
+    std::string text;
+    const auto read = files::ReadAll(ConfigPath(), text, 3000);
+    if (read != files::Read::Ok) {
+        // Busy: this game runs on the defaults, and saves only what's changed from them.
+        g_base = read == files::Read::Busy ? ToJson() : nlohmann::json();
+        return;
+    }
     try {
-        auto j = nlohmann::json::parse(in);
+        auto j = nlohmann::json::parse(text);
         if (!j.is_object()) throw std::runtime_error("not an object");
         Migrate(j);
         g_cfg.hypixelApiKey = ReadKey(j, "hypixelApiKey");
-        g_cfg.menuKey = Value(j, "menuKey", g_cfg.menuKey);
+        // Without a menu key there would be no way in to set one.
+        if (const int key = Value(j, "menuKey", g_cfg.menuKey); key > 0 && key < 0xFF) g_cfg.menuKey = key;
         g_cfg.overlayVisible = Value(j, "overlayVisible", g_cfg.overlayVisible);
         g_cfg.overlayKey = std::clamp(Value(j, "overlayKey", g_cfg.overlayKey), 0, 0xFE);
         g_cfg.overlayHold = Value(j, "overlayHold", g_cfg.overlayHold);
@@ -120,9 +164,9 @@ void LoadConfig() {
         g_cfg.gameHud = Value(j, "gameHud", g_cfg.gameHud);
         g_cfg.questsHud = Value(j, "questsHud", g_cfg.questsHud);
         g_cfg.autoGG = Value(j, "autoGG", g_cfg.autoGG);
-        g_cfg.ggText = Value(j, "ggText", g_cfg.ggText).substr(0, 100);
+        g_cfg.ggText = text::Cut(Value(j, "ggText", g_cfg.ggText), 100);
         g_cfg.autoGL = Value(j, "autoGL", g_cfg.autoGL);
-        g_cfg.glText = Value(j, "glText", g_cfg.glText).substr(0, 100);
+        g_cfg.glText = text::Cut(Value(j, "glText", g_cfg.glText), 100);
         g_cfg.autoRequeue = Value(j, "autoRequeue", g_cfg.autoRequeue);
         g_cfg.requeueOnElimination = Value(j, "requeueOnElimination", g_cfg.requeueOnElimination);
         g_cfg.requeueDelay = std::clamp(Value(j, "requeueDelay", g_cfg.requeueDelay), 1.0f, 15.0f);
@@ -201,7 +245,7 @@ void LoadConfig() {
             for (const auto& e : *p) {
                 if (!e.is_object() || !e.contains("name")) continue;
                 LayoutProfile lp;
-                lp.name = Value(e, "name", "").substr(0, 40);
+                lp.name = text::Cut(Value(e, "name", ""), 40);
                 lp.layouts = readLayouts(Value(e, "layouts", nlohmann::json::object()));
                 if (auto vis = e.find("visible"); vis != e.end() && vis->is_object())
                     for (auto it = vis->begin(); it != vis->end(); ++it)
@@ -219,12 +263,15 @@ void LoadConfig() {
         GLOG("config.json can't be read (%s); what's missing gets its default", e.what());
         g_damaged = true;
     }
-    in.close();
+    g_base = ToJson();
     // Saved at once, so there's one copy rather than one per start, and plain keys get encrypted.
-    if (g_damaged ? KeepDamagedCopy() : g_plainKeys) SaveConfig();
+    if (g_damaged ? KeepDamagedCopy(text) : g_plainKeys) {
+        g_base = nullptr;
+        SaveConfig();
+    }
 }
 
-void SaveConfig() {
+static nlohmann::json ToJson() {
     nlohmann::json j = {
         {"version", kConfigVersion},
         {"hypixelApiKey", SavedKey(g_cfg.hypixelApiKey)},
@@ -302,7 +349,30 @@ void SaveConfig() {
     nlohmann::json colors = nlohmann::json::object();
     for (const auto& [k, v] : g_cfg.themeColors) colors[k] = v;
     j["themeColors"] = colors;
-    if (!paths::WriteAtomic(ConfigPath(), j.dump(2))) GLOG("couldn't save config.json");
+    return j;
+}
+
+bool SaveConfig() {
+    nlohmann::json ours = ToJson(), out = ours;
+    const files::Lock lock;
+    if (g_base.is_object()) {
+        std::string text;
+        const auto read = files::ReadAll(ConfigPath(), text);
+        if (read == files::Read::Busy) return false;  // it isn't ours to overwrite; the next save tries again
+        auto saved = read == files::Read::Ok ? nlohmann::json::parse(text, nullptr, false) : nlohmann::json();
+        if (saved.is_object()) {
+            Migrate(saved);
+            for (const auto& [key, value] : ours.items())
+                if (!saved.contains(key) || !g_base.contains(key) || g_base[key] != value) saved[key] = value;
+            out = std::move(saved);
+        }
+    }
+    if (!paths::WriteAtomic(ConfigPath(), out.dump(2, ' ', false, nlohmann::json::error_handler_t::replace))) {
+        GLOG("couldn't save config.json");
+        return false;
+    }
+    g_base = std::move(ours);
+    return true;
 }
 
 }  // namespace goose

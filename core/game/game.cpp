@@ -94,6 +94,7 @@ std::atomic<bool> g_chatReadable{false};
 jobject g_menuScreen = nullptr;  // global ref to the screen we opened for the menu, if any
 int g_framebuffer = -1;
 bool g_screenOpen = false;
+bool g_chatOpen = false;
 
 std::mutex g_queueMu;
 std::deque<std::string> g_printQueue;
@@ -325,8 +326,9 @@ void Tick() {
     if (g_mc) {
         HandleScreenRequest(env);
         if (Has(currentScreen)) {
-            g_screenOpen = env->GetObjectField(g_mc, g_fld[currentScreen]) != nullptr;
-            if (Failed(env)) g_screenOpen = false;
+            jobject screen = env->GetObjectField(g_mc, g_fld[currentScreen]);
+            g_screenOpen = !Failed(env) && screen;
+            g_chatOpen = g_screenOpen && g_cls[GuiChat] && env->IsInstanceOf(screen, g_cls[GuiChat]);
         }
         if (g_chatReadable) {
             PollChat(env);
@@ -393,6 +395,7 @@ bool TakeEnter() {
 void SetMenuScreen(bool open) { g_screenRequest = open ? 1 : 2; }
 
 bool ScreenOpen() { return g_screenOpen; }
+bool ChatOpen() { return g_chatOpen; }
 
 int GameFramebuffer() { return g_framebuffer; }
 

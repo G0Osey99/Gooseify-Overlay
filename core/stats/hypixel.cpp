@@ -199,7 +199,7 @@ void SaveDiskCache() {
                 players.push_back(ToJson(s));
     }
     g_lastDiskSave = GetTickCount64();
-    if (!paths::WriteAtomic(CacheFile(), nlohmann::json{{"version", 1}, {"players", players}}.dump()))
+    if (!paths::WriteAtomic(CacheFile(), nlohmann::json{{"version", 1}, {"players", players}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)))
         GLOG("couldn't save stats_cache.json");
 }
 

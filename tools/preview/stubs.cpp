@@ -39,7 +39,7 @@ Config& Cfg() {
     }();
     return c;
 }
-void SaveConfig() {}
+bool SaveConfig() { return true; }
 void RequestUnload() {}
 }  // namespace goose
 
@@ -67,13 +67,13 @@ namespace goose::encounters {
 void Clear() {}
 size_t Count() { return 214; }
 std::vector<Entry> Recent(const std::string&, size_t) {
-    return {{"Larkspur_", 5, 1766000000, 1766300000, "m181CJ"}, {"EmberVale", 2, 1765000000, 1766200000, "m77A", stats::GameMode::SkyWars}};
+    return {{"Larkspur_", "", 5, 1766000000, 1766300000, "m181CJ"}, {"EmberVale", "", 2, 1765000000, 1766200000, "m77A", stats::GameMode::SkyWars}};
 }
-int TimesBefore(const std::string& name, const std::string&) { return name == "Larkspur_" ? 4 : name == "EmberVale" ? 1 : 0; }
+int TimesBefore(const std::string& name, const std::string&, const std::string&) { return name == "Larkspur_" ? 4 : name == "EmberVale" ? 1 : 0; }
 }  // namespace goose::encounters
 
 namespace goose::notes {
-std::optional<Note> Find(const std::string& name, const std::string&) {
+std::optional<Note> Find(const std::string& name, const std::string&, bool) {
     for (const auto& n : All())
         if (n.name == name) return n;
     return std::nullopt;

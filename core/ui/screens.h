@@ -13,7 +13,7 @@ void DrawNotifications(bool menuOpen); // hud_notify.cpp
 void CheckTaggedPlayers();             // hud_notify.cpp: tagged-player notifications
 void DrawMenu();                       // menu.cpp
 // notes.cpp: a small window by the mouse for your note on one player, and the menu's Notes page.
-void OpenNoteEditor(const std::string& name, const std::string& uuid);
+void OpenNoteEditor(const std::string& name, const std::string& uuid, bool nick = false);
 bool NoteEditorOpen();
 void CloseNoteEditor();
 void DrawNoteEditor();

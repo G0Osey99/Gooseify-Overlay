@@ -45,7 +45,7 @@ std::filesystem::path SessionFile() { return paths::DataDir() / L"session.json";
 
 void Save() {  // g_mu held
     nlohmann::json j = {{"player", g_self}, {"startedAt", g_startedAt}, {"lastSeen", Now()}, {"base", ToJson(g_base)}};
-    if (!paths::WriteAtomic(SessionFile(), j.dump(2))) GLOG("couldn't save session.json");
+    if (!paths::WriteAtomic(SessionFile(), j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace))) GLOG("couldn't save session.json");
 }
 
 // A session saved by an earlier injection, if it's for this player and recent enough.

@@ -17,20 +17,23 @@ struct Note {
     Mark mark = Mark::None;
     std::string text;
     long long at = 0;  // unix seconds of the last change
+    bool nick = false;  // about a nick: it never belongs to an account, even one with that name
 };
 
 inline constexpr const char* kSource = "You";  // the tag's source
 
 void Load();
 // The note on this player. uuid: their account's, or "" if it isn't known. An account that took over
-// a noted player's old name doesn't get the note.
-std::optional<Note> Find(const std::string& name, const std::string& uuid = {});
+// a noted player's old name doesn't get the note. nicked: they're known to be a nick, so only notes that
+// aren't about an account can match.
+std::optional<Note> Find(const std::string& name, const std::string& uuid = {}, bool nicked = false);
 // Adds or replaces the note on that player. One with no mark and no text removes it.
 void Set(Note note);
 void Remove(const Note& note);
 // Newest first; the ones whose name or text contains `filter` (any case) if it isn't empty.
 std::vector<Note> All(const std::string& filter = {});
 size_t Count();
+void Flush();  // writes changes that couldn't be saved when they were made
 
 stats::Tag AsTag(const Note& note);
 // Puts the note's tag, if there is one, in front of the player's other tags.

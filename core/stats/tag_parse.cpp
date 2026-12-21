@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <regex>
 
+#include "util/text.h"
+
 namespace goose::stats::parse {
 
 namespace {
@@ -171,7 +173,7 @@ std::vector<Tag> BordicTags(const json& arr) {
         }
         tag.label = Str(t, "tooltip");
         if (tag.label.empty()) tag.label = tag.shortText;
-        if (tag.shortText.size() > 12) tag.shortText = tag.shortText.substr(0, 12);
+        tag.shortText = text::Cut(tag.shortText, 12);
 
         // Each Bordic tag is one fact, told apart by its tooltip:
         //   "59ms"  "±7ms"                              ping: the PING column shows it, so dropped

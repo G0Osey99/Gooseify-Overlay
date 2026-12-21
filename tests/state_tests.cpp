@@ -217,6 +217,15 @@ std::vector<std::string> Printed(size_t done, int ms = 4000) {
     return out;
 }
 
+// Runs f while a file can't be read: a folder stands in its place.
+void Block(const fs::path& file, const std::function<void()>& f) {
+    fs::rename(file, file.string() + ".kept");
+    fs::create_directories(file);
+    f();
+    fs::remove(file);
+    fs::rename(file.string() + ".kept", file);
+}
+
 void CardTests() {
     stats::PlayerStats s;
     s.name = "Ace";
@@ -325,11 +334,40 @@ void NoteTests() {
     CHECK(!notes::AsTag({"x", "", Mark::Avoid}).info);
     CHECK(notes::OwnTag(Of("Pal")) != nullptr);  // even before they're looked up
 
+    // A nick's note never moves to the account that really has the name, and the other way round.
+    notes::Set({"Ghost", "", Mark::Avoid, "camps"});
+    CHECK(notes::Find("Ghost", "", true));  // they turn out to be a nick
+    CHECK(!notes::Find("Ghost", "id-ghost"));
+    CHECK(notes::Find("Ghost", "", true)->nick);
+    CHECK(!notes::Find("Pal", "", true));
+    notes::Remove({"Ghost", "", Mark::None, "", 0, true});
+    CHECK(notes::Count() == 2);
+
+    // Another game added one since: both are kept.
+    const auto file = Folder() / "notes.json";
+    json disk = json::parse(std::ifstream(file));
+    disk.push_back({{"name", "Theirs"}, {"uuid", ""}, {"mark", "good"}, {"text", ""}, {"at", 1}});
+    std::ofstream(file) << disk;
+    notes::Set({"Mine", "", Mark::Good});
+    CHECK(notes::Count() == 4 && json::parse(std::ifstream(file)).size() == 4);
+
+    // The file can't be read for a while: nothing in it is lost, and neither is what's written meanwhile.
+    Block(file, [] {
+        notes::Load();
+        notes::Set({"Meanwhile", "", Mark::Avoid});
+        CHECK(notes::Find("Meanwhile"));
+    });
+    CHECK(json::parse(std::ifstream(file)).size() == 4);
+    notes::Flush();
+    CHECK(json::parse(std::ifstream(file)).size() == 5);
+    for (const char* n : {"Theirs", "Mine", "Meanwhile"}) notes::Remove({n});
+
     std::ofstream(Folder() / "notes.json") << "[{\"name\": ";  // cut short: kept, not overwritten
     notes::Load();
     int kept = 0;
     for (const auto& f : fs::directory_iterator(Folder())) kept += f.path().filename().string().rfind("notes.damaged-", 0) == 0;
     CHECK(kept == 1);
+    CHECK(notes::Count() == 2);
 }
 
 void ConfigTests() {
@@ -346,11 +384,20 @@ void ConfigTests() {
         if (f.path().filename().string().rfind("config.damaged-", 0) != 0) continue;
         ++copies;
         std::ifstream in(f.path());
-        CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == text);
+        // As it was, except that keys can't be read in it.
+        const std::string copy(std::istreambuf_iterator<char>(in), {});
+        CHECK(copy.find("\"menuKey\":\"oops\"") != std::string::npos && copy.find("dpapi:") != std::string::npos);
+        CHECK(copy.find("\"abc\"") == std::string::npos && copy.find("\"def\"") == std::string::npos);
     }
     CHECK(copies == 1);
     SaveConfig();
+    std::ofstream(Folder() / "config.damaged-1.json") << R"({"xadiaKey": "old", )";  // from before keys were hidden in copies
     LoadConfig();
+    {
+        std::ifstream in(Folder() / "config.damaged-1.json");
+        const std::string copy(std::istreambuf_iterator<char>(in), {});
+        CHECK(copy.find("old") == std::string::npos && copy.find("\"xadiaKey\": \"dpapi:") != std::string::npos);
+    }
     CHECK(Cfg().urchinKey == "def");
 
     // Keys aren't readable in the file, and one from elsewhere is asked for again.
@@ -380,6 +427,29 @@ void ConfigTests() {
         CHECK(saved()["hypixelApiKey"].get<std::string>().rfind("dpapi:", 0) == 0);
     }
     CHECK(!Config{}.bordicWinstreak);
+
+    // Another game changed a setting: saving this game's keeps it. What both changed is this one's.
+    Cfg() = {};
+    std::ofstream(file) << json{{"version", 2}, {"theme", "One"}, {"compactRows", false}, {"menuKey", 0}, {"later", 5}};
+    LoadConfig();
+    CHECK(Cfg().menuKey == Config{}.menuKey);  // 0: there'd be no way in
+    std::ofstream(file) << json{{"version", 2}, {"theme", "Two"}, {"compactRows", false}, {"later", 5}};
+    Cfg().compactRows = true;
+    CHECK(SaveConfig());
+    CHECK(saved()["theme"] == "Two" && saved()["compactRows"] == true && saved()["later"] == 5);
+    Cfg().theme = "Three";
+    CHECK(SaveConfig());
+    CHECK(saved()["theme"] == "Three");
+
+    // It can't be read at the start: it isn't overwritten, and once it can be, only changes are added.
+    Block(file, [&] {
+        Cfg() = {};
+        LoadConfig();
+        Cfg().hudScale = 1.5f;
+        CHECK(!SaveConfig());
+    });
+    CHECK(SaveConfig());
+    CHECK(saved()["theme"] == "Three" && saved()["compactRows"] == true && saved()["hudScale"] == 1.5);
 
     // Each mode's columns and colour steps are kept; a config from before M8 gets the defaults.
     std::ofstream(Folder() / "config.json") << R"({"overlayColumns": ["fkdr"], "duelsColumns": ["wlr", "best"], "wlrSteps": [4, 1, 2, 3]})";
@@ -521,19 +591,65 @@ void EncounterTests() {
     constexpr auto Bed = stats::GameMode::Bedwars;
     std::ofstream(Folder() / "encounters.json") << R"([{"name": "Old", "games": 3, "first": 1, "last": 2, "server": "mini0"}])";  // before M8
     encounters::Start();
-    encounters::Record({"Me", "Them"}, "mini1", "Me", Bed);
-    encounters::Record({"Me", "Them"}, "mini1", "Me", Bed);  // the same game
-    encounters::Record({"Me", "Them"}, "mini2", "Me", Bed);
-    encounters::Record({"Me", "Them"}, "mini2", "Me", stats::GameMode::Duels);  // the mode came late
+    const std::vector<stats::LobbyPlayer> two = {{"Me", ""}, {"Them", ""}};
+    encounters::Record(two, "mini1", "Me", Bed);
+    encounters::Record(two, "m1", "Me", Bed);  // the same game, by the sidebar's name for it
+    encounters::Record(two, "mini2", "Me", Bed);
+    encounters::Record(two, "mini2", "Me", stats::GameMode::Duels);  // the mode came late
     CHECK(encounters::Count() == 2);
     CHECK(encounters::Recent("old", 9).at(0).mode == Bed);
-    CHECK(encounters::TimesBefore("them", "mini2") == 1);
+    CHECK(encounters::TimesBefore("them", "", "mini2") == 1);
+
+    // An account keeps its history under a new name; whoever has the old name starts without one.
+    encounters::Record({{"Them", "id-1"}}, "mini3", "Me", Bed);
+    encounters::Record({{"Renamed", "id-1"}}, "mini4", "Me", Bed);
+    CHECK(encounters::Count() == 2);
+    CHECK(encounters::TimesBefore("Renamed", "id-1", "m4") == 3);
+    CHECK(encounters::TimesBefore("Them", "id-2", "m4") == 0);
+
+    auto disk = [] { return json::parse(std::ifstream(Folder() / "encounters.json"), nullptr, false); };
+    auto games = [&](const std::string& name) {
+        for (const auto& e : disk())
+            if (e["name"] == name) return e["games"].get<int>();
+        return 0;
+    };
     encounters::Stop();  // saves
-    std::ifstream in(Folder() / "encounters.json");
-    const auto j = json::parse(in, nullptr, false);
-    CHECK(j.is_array() && j.size() == 2);
-    for (const auto& e : j)
-        CHECK(e["name"] == "Old" ? e["games"] == 3 && e["mode"] == "bedwars" : e["games"] == 2 && e["mode"] == "duels");
+    CHECK(disk().is_array() && disk().size() == 2);
+    CHECK(games("Old") == 3 && games("Renamed") == 4);
+
+    // Another game met them too, and someone else: both games' are added up.
+    encounters::Start();
+    auto j = disk();
+    for (auto& e : j)
+        if (e["name"] == "Renamed") e["games"] = 6;
+    j.push_back({{"name", "Other"}, {"uuid", "id-3"}, {"games", 1}, {"first", 5}, {"last", (long long)std::time(nullptr)}, {"server", "m9"}, {"mode", "bedwars"}});
+    std::ofstream(Folder() / "encounters.json") << j;
+    encounters::Record({{"Renamed", "id-1"}}, "mini5", "Me", Bed);
+    encounters::Stop();
+    CHECK(games("Renamed") == 7 && games("Other") == 1);
+    CHECK(encounters::Count() == 3);  // and this game has them now
+    CHECK(encounters::TimesBefore("Renamed", "id-1", "m5") == 6);
+    encounters::Start();
+    encounters::Record({{"Renamed", "id-1"}}, "mini6", "Me", Bed);
+    encounters::Stop();
+    CHECK(games("Renamed") == 8);
+
+    // It can't be read at the start: what's in it stays. Unreadable for good: it's kept aside.
+    Block(Folder() / "encounters.json", [&] {
+        encounters::Start();
+        encounters::Record({{"Late", "id-4"}}, "mini7", "Me", Bed);
+    });
+    encounters::Stop();
+    CHECK(games("Renamed") == 8 && games("Late") == 1);
+    std::ofstream(Folder() / "encounters.json") << "[{";
+    encounters::Start();
+    int kept = 0;
+    for (const auto& f : fs::directory_iterator(Folder())) kept += f.path().filename().string().rfind("encounters.damaged-", 0) == 0;
+    CHECK(kept == 1);
+    encounters::Record({{"\xC3", ""}}, "mini8", "Me", Bed);  // half a character mustn't make the save throw
+    encounters::Clear();
+    encounters::Stop();
+    CHECK(disk().empty());
 }
 
 void StatsTests() {

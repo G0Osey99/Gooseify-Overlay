@@ -181,13 +181,6 @@ void OnMessage(const std::string& text, int tick) {
         }
         GLOG("/who: %d players (from %s)", (int)names.size(), Name(CurrentSource()));
         for (const auto& n : names) stats::Request(n, stats::Priority::Lobby);
-        std::string key;
-        {
-            std::lock_guard lock(g_mu);
-            const bool inGame = g_place == Place::Game || g_place == Place::Pregame || g_server.rfind("mini", 0) == 0;
-            if (inGame) key = GameKey();
-        }
-        if (!key.empty()) encounters::Record(names, key, session::Self(), CurrentMode());
     } else if (std::regex_match(msg, m, quit)) {
         std::lock_guard lock(g_mu);
         g_players.erase(std::remove(g_players.begin(), g_players.end(), m[1].str()), g_players.end());
@@ -272,16 +265,29 @@ void SetPlayersFromTab(const std::vector<stats::LobbyPlayer>& players) {
     static std::vector<stats::LobbyPlayer> last;  // game thread only
     std::vector<std::string> names;
     for (const auto& p : players) names.push_back(p.name);
-    std::string key;
     {
         std::lock_guard lock(g_mu);
         if (names == g_players && players == last) return;
         last = players;
         g_players = names;
-        key = GameKey();
     }
     stats::SetLobby(players);
-    if (!key.empty()) encounters::Record(names, key, session::Self(), CurrentMode());
+}
+
+// Adds the lobby to encounters once each player is known not to be a nick, or can't be looked up at all.
+static void RecordEncounters(const std::vector<std::string>& players) {
+    std::string key;
+    {
+        std::lock_guard lock(g_mu);
+        if (g_place == Place::Game || g_place == Place::Pregame) key = GameKey();
+    }
+    if (key.empty()) return;
+    std::vector<stats::LobbyPlayer> met;
+    for (const auto& s : stats::Snapshot(players)) {
+        if (s.state == stats::State::Pending || s.state == stats::State::Nicked) continue;
+        met.push_back({s.name, s.state == stats::State::Ok ? s.uuid : ""});
+    }
+    encounters::Record(met, key, session::Self(), CurrentMode());
 }
 
 void KeepStatsFresh() {
@@ -289,7 +295,9 @@ void KeepStatsFresh() {
     const ULONGLONG now = GetTickCount64();
     if (now - last < 1000) return;
     last = now;
-    for (const auto& n : Players()) stats::Request(n, stats::Priority::Lobby);
+    const auto players = Players();
+    for (const auto& n : players) stats::Request(n, stats::Priority::Lobby);
+    RecordEncounters(players);
 }
 
 void OnTitle(const std::string& title, const std::string& subtitle) {

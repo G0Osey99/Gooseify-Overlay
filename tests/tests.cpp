@@ -8,6 +8,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "render/menu_key.h"
+#include "util/text.h"
 #include "game/parse.h"
 #include "stats/hypixel.h"
 #include "stats/quests.h"
@@ -514,7 +516,30 @@ void BordicTests() {
 }
 }  // namespace
 
+void TestMenuKey() {
+    using goose::render::MenuKey;
+    using W = MenuKey::Where;
+    MenuKey k;
+    CHECK(k.Down(true, false, W::Playing, 1000) && !k.Up(true, 1100));  // opens on the press, not again on the release
+    CHECK(!k.Down(true, false, W::Typing, 2000) && !k.Up(true, 2100));  // chat: a capital
+    CHECK(!k.Down(true, false, W::Screen, 3000) && k.Up(true, 3100));   // the inventory: tapped
+    CHECK(!k.Down(true, false, W::Screen, 4000));
+    CHECK(!k.Down(false, true, W::Screen, 4050) && !k.Up(false, 4080) && !k.Up(true, 4100));  // Shift+letter on a sign
+    CHECK(!k.Down(true, false, W::Screen, 5000));
+    k.Cancel();
+    CHECK(!k.Up(true, 5100));                                           // Shift+click
+    CHECK(!k.Down(true, false, W::Screen, 6000) && !k.Up(true, 6900));  // held
+    CHECK(!k.Down(true, true, W::Screen, 7000) && !k.Up(true, 7050));   // a letter is typed there
+}
+
+void TestCut() {
+    CHECK(goose::text::Cut("abcdef", 3) == "abc" && goose::text::Cut("ab", 3) == "ab");
+    CHECK(goose::text::Cut("abc\xE2\x9C\xAB", 5) == "abc" && goose::text::Cut("abc\xE2\x9C\xAB", 6) == "abc\xE2\x9C\xAB");
+}
+
 int main() {
+    TestMenuKey();
+    TestCut();
     StripColorsTests();
     ChatSenderTests();
     PartyInviteTests();
