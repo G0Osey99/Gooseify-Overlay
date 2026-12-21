@@ -80,6 +80,13 @@ void LoadConfig() {
         g_cfg.urchinMonthly = j.value("urchinMonthly", g_cfg.urchinMonthly);
         g_cfg.xadiaVerifiedOnly = j.value("xadiaVerifiedOnly", g_cfg.xadiaVerifiedOnly);
         g_cfg.bordicWinstreak = j.value("bordicWinstreak", g_cfg.bordicWinstreak);
+        g_cfg.theme = j.value("theme", g_cfg.theme);
+        g_cfg.accent = j.value("accent", 0u) & 0xFFFFFF;
+        g_cfg.colorblind = j.value("colorblind", false);
+        g_cfg.themeColors.clear();
+        if (auto c = j.find("themeColors"); c != j.end() && c->is_object())
+            for (auto it = c->begin(); it != c->end(); ++it)
+                if (it.value().is_string()) g_cfg.themeColors.emplace_back(it.key(), it.value().get<std::string>());
     } catch (const std::exception& e) {
         GLOG("config.json is invalid, using defaults: %s", e.what());
     }
@@ -120,7 +127,13 @@ void SaveConfig() {
         {"urchinMonthly", g_cfg.urchinMonthly},
         {"xadiaVerifiedOnly", g_cfg.xadiaVerifiedOnly},
         {"bordicWinstreak", g_cfg.bordicWinstreak},
+        {"theme", g_cfg.theme},
+        {"accent", g_cfg.accent},
+        {"colorblind", g_cfg.colorblind},
     };
+    nlohmann::json colors = nlohmann::json::object();
+    for (const auto& [k, v] : g_cfg.themeColors) colors[k] = v;
+    j["themeColors"] = colors;
     if (!paths::WriteAtomic(ConfigPath(), j.dump(2))) GLOG("couldn't save config.json");
 }
 

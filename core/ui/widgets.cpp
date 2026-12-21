@@ -217,7 +217,7 @@ void HudTitle(const char* icon, const char* title, const std::string& detail) {
         ImGui::TextColored(T().textDim, "%s", icon);
         ImGui::SameLine(0, ImGui::GetFontSize() * 0.45f);
     }
-    ImGui::TextColored(T().text, "%s", title);
+    ImGui::TextColored(T().title, "%s", title);
     ImGui::PopFont();
     if (!detail.empty()) {
         ImGui::SameLine(0, ImGui::GetFontSize() * 0.6f);

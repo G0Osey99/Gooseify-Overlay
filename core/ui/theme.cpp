@@ -2,6 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <vector>
 
 #include <windows.h>
 
@@ -12,9 +16,155 @@
 
 namespace goose::ui {
 
-const Theme& T() {
-    static const Theme theme;
-    return theme;
+namespace {
+Theme g_theme;
+
+ImVec4 Hex(unsigned rgb, float a = 1) {
+    return {((rgb >> 16) & 0xFF) / 255.f, ((rgb >> 8) & 0xFF) / 255.f, (rgb & 0xFF) / 255.f, a};
+}
+
+unsigned ToRgb(const ImVec4& c) {
+    auto b = [](float v) { return (unsigned)std::clamp((int)std::lround(v * 255), 0, 255); };
+    return b(c.x) << 16 | b(c.y) << 8 | b(c.z);
+}
+
+// Every colour token by name, for export and import.
+std::vector<std::pair<std::string, ImVec4*>> Tokens(Theme& t) {
+    std::vector<std::pair<std::string, ImVec4*>> v = {
+        {"sidebar", &t.sidebar}, {"window", &t.window}, {"card", &t.card}, {"raised", &t.raised},
+        {"hudPanel", &t.hudPanel}, {"tabPanel", &t.tabPanel}, {"popup", &t.popup}, {"titleBar", &t.titleBar},
+        {"hairline", &t.hairline}, {"hudBorder", &t.hudBorder}, {"rowStripe", &t.rowStripe},
+        {"text", &t.text}, {"textBright", &t.textBright}, {"textSoft", &t.textSoft}, {"textDim", &t.textDim},
+        {"textDisabled", &t.textDisabled}, {"textUnknown", &t.textUnknown}, {"textEstimate", &t.textEstimate},
+        {"title", &t.title}, {"accent", &t.accent}, {"onAccent", &t.onAccent}, {"good", &t.good}, {"bad", &t.bad},
+        {"worse", &t.worse}, {"caution", &t.caution}, {"mild", &t.mild}, {"party", &t.party},
+        {"diamond", &t.diamond}, {"emerald", &t.emerald},
+    };
+    for (int i = 0; i < 5; ++i) {
+        v.push_back({"fkdr" + std::to_string(i), &t.fkdr[i]});
+        v.push_back({"stars" + std::to_string(i), &t.stars[i]});
+    }
+    return v;
+}
+
+std::string ToHex(const ImVec4& c) {
+    char buf[16];
+    snprintf(buf, sizeof buf, "#%06x%02x", ToRgb(c), (unsigned)std::clamp((int)std::lround(c.w * 255), 0, 255));
+    return buf;
+}
+
+bool FromHex(const std::string& s, ImVec4& out) {
+    if ((s.size() != 7 && s.size() != 9) || s[0] != '#') return false;
+    unsigned v = 0;
+    for (size_t i = 1; i < s.size(); ++i) {
+        const char c = s[i];
+        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) return false;
+        v = v << 4 | (unsigned)d;
+    }
+    out = s.size() == 7 ? Hex(v) : Hex(v >> 8, (v & 0xFF) / 255.f);
+    return true;
+}
+
+// Dark text on light accents, light text on dark ones.
+ImVec4 OnAccent(const ImVec4& a) {
+    const float lum = 0.2126f * a.x + 0.7152f * a.y + 0.0722f * a.z;
+    return lum > 0.45f ? ImVec4{0.04f, 0.05f, 0.07f, 1} : ImVec4{1, 1, 1, 1};
+}
+
+Theme Build(const std::string& preset) {
+    Theme t;
+    if (preset == "midnight") {  // OLED black: surfaces drop to true black, hairlines carry the edges
+        t.sidebar = Hex(0x000000);
+        t.window = Hex(0x000000, 0.98f);
+        t.card = Hex(0x0a0a0b);
+        t.raised = Hex(0x161618);
+        t.hudPanel = Hex(0x000000, 0.92f);
+        t.tabPanel = Hex(0x000000);
+        t.popup = Hex(0x0a0a0b, 0.99f);
+        t.titleBar = Hex(0x000000);
+        t.hairline = {0.93f, 0.93f, 0.93f, 0.10f};
+    } else if (preset == "hypixel") {  // Hypixel's aqua for what's selected, its gold for titles
+        t.accent = Hex(0x55ffff);
+        t.title = Hex(0xffaa00);
+        t.party = Hex(0xffaa00);
+    }
+    return t;
+}
+}  // namespace
+
+const Theme& T() { return g_theme; }
+
+const std::vector<Preset>& Presets() {
+    static const std::vector<Preset> presets = {
+        {"dark", "Gooseify Dark", "Graphite panels and a sky-blue accent"},
+        {"midnight", "Midnight", "True black, for OLED screens"},
+        {"hypixel", "Hypixel", "Aqua accents and gold titles"},
+    };
+    return presets;
+}
+
+void ReloadTheme() {
+    const Config& c = Cfg();
+    Theme t = Build(c.theme);
+    for (const auto& [name, hex] : c.themeColors)
+        for (auto& [token, color] : Tokens(t))
+            if (token == name) FromHex(hex, *color);
+    if (c.accent) t.accent = Hex(c.accent);
+    if (c.colorblind) {
+        // Okabe-Ito colours: good and bad differ in hue and lightness without red against green.
+        t.good = Hex(0x56b4e9);
+        t.bad = Hex(0xd55e00);
+        t.worse = Hex(0xe69f00);
+        t.caution = Hex(0xe69f00);
+        t.mild = Hex(0xf0e442);
+        t.fkdr[2] = Hex(0xf0e442);
+        t.fkdr[3] = Hex(0xe69f00);
+        t.fkdr[4] = Hex(0xd55e00);
+    }
+    t.accentRgb = ToRgb(t.accent);
+    t.onAccent = OnAccent(t.accent);
+    g_theme = t;
+    ApplyTheme(Font().uiScale);
+}
+
+std::string ExportTheme() {
+    nlohmann::json colors = nlohmann::json::object();
+    for (auto& [token, color] : Tokens(g_theme)) colors[token] = ToHex(*color);
+    return nlohmann::json{{"gooseifyTheme", 1}, {"base", Cfg().theme}, {"colors", colors}}.dump(2);
+}
+
+bool ImportTheme(const std::string& text, std::string& error) {
+    const auto j = nlohmann::json::parse(text, nullptr, false);
+    if (!j.is_object() || !j.contains("gooseifyTheme")) {
+        error = "That isn't a Gooseify theme";
+        return false;
+    }
+    const auto colors = j.find("colors");
+    if (colors == j.end() || !colors->is_object()) {
+        error = "The theme has no colours";
+        return false;
+    }
+    std::vector<std::pair<std::string, std::string>> imported;
+    Theme probe;
+    const auto tokens = Tokens(probe);
+    for (auto it = colors->begin(); it != colors->end(); ++it) {
+        ImVec4 c;
+        const bool known = std::any_of(tokens.begin(), tokens.end(), [&](const auto& t) { return t.first == it.key(); });
+        if (known && it.value().is_string() && FromHex(it.value().get<std::string>(), c))
+            imported.emplace_back(it.key(), it.value().get<std::string>());
+    }
+    if (imported.empty()) {
+        error = "None of the theme's colours could be read";
+        return false;
+    }
+    const std::string base = j.value("base", "dark");
+    const bool knownBase = std::any_of(Presets().begin(), Presets().end(), [&](const Preset& p) { return base == p.id; });
+    Cfg().theme = knownBase ? base : "dark";
+    Cfg().accent = 0;  // the imported colours include its accent
+    Cfg().themeColors = std::move(imported);
+    ReloadTheme();
+    return true;
 }
 
 Fonts& Font() {
@@ -163,7 +313,7 @@ void InitFonts(int screenHeight) {
     f.tabStrong = AddFont(kInterSemiBold, kInterSemiBoldSize, tab);
     f.tabSmall = AddFont(kInterMedium, kInterMediumSize, std::round(tab * 0.8f));
     io.FontDefault = f.menu;
-    ApplyTheme(ui);
+    ReloadTheme();
 }
 
 }  // namespace goose::ui

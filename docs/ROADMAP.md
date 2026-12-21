@@ -74,9 +74,9 @@ Goal: Gooseify should look like a designed product, not a styled ImGui demo, on 
 - Clearer loading, nicked and error states than plain text: skeleton rows, a nick badge, a retry button.
 
 ### 7.6 Themes
-- Presets, all in the same clean dark style: *Gooseify Dark* (the default), *Midnight* (OLED black), *Hypixel* (aqua and gold accents).
-- Custom accent colour, plus export and import of a theme as JSON to share.
-- **Colourblind-safe** option for the stats colours (FKDR's red → green scale is the hardest case).
+- *(done, part 2)* Presets, all in the same clean dark style: *Gooseify Dark* (the default), *Midnight* (OLED black), *Hypixel* (aqua and gold accents).
+- *(done, part 2)* Custom accent colour, plus export and import of a theme as JSON to share.
+- *(done, part 2)* **Colourblind-safe** option for the stats colours (FKDR's red → green scale is the hardest case).
 
 **Done when** every screen uses the shared components and theme, the HUD editor works, and it has been checked on Lunar, Forge and vanilla at 1080p and 1440p, at 100% and 150% Windows scaling.
 

@@ -1,4 +1,7 @@
 #pragma once
+#include <string>
+#include <vector>
+
 #include "imgui.h"
 
 // Every colour, size and spacing Gooseify's UI uses (docs/DESIGN.md explains the choices). Changing
@@ -12,7 +15,7 @@ struct Theme {
     ImVec4 window{0.078f, 0.078f, 0.082f, 0.98f};  // #141415, the menu
     ImVec4 card{0.098f, 0.098f, 0.106f, 1};      // #19191b, groups inside the menu
     ImVec4 raised{0.137f, 0.137f, 0.145f, 1};    // #232325, inputs, hovered rows, the selected nav item
-    ImVec4 hudPanel{0.078f, 0.078f, 0.082f, 0.86f};
+    ImVec4 hudPanel{0.078f, 0.078f, 0.082f, 0.88f};
     ImVec4 tabPanel{0.078f, 0.078f, 0.082f, 1};  // Gooseify's tab list: opaque, it covers the game's own
     ImVec4 popup{0.098f, 0.098f, 0.106f, 0.99f};
     ImVec4 titleBar{0.059f, 0.059f, 0.063f, 1};
@@ -31,6 +34,7 @@ struct Theme {
     ImVec4 textEstimate{0.66f, 0.72f, 0.84f, 1};  // a figure from another service, or an estimate
 
     // Accent and status. The accent marks what's selected or on; it's never decoration.
+    ImVec4 title{0.929f, 0.929f, 0.929f, 1};  // HUD titles
     ImVec4 accent{0.42f, 0.71f, 1.0f, 1};    // #6cb4ff, a clear sky blue
     unsigned accentRgb = 0x6CB4FF;           // the same, for notifications
     ImVec4 onAccent{0.04f, 0.07f, 0.12f, 1};  // text and knobs on an accent fill
@@ -61,11 +65,26 @@ struct Theme {
     float scrollbarSize = 10;
 };
 
-const Theme& T();
+const Theme& T();  // the theme in use
 
+// Presets, all in the same graphite style. Index 0 is the default.
+struct Preset {
+    const char* id;    // as stored in config.json
+    const char* name;  // as shown in the menu
+    const char* about;
+};
+const std::vector<Preset>& Presets();
+
+// Rebuilds the theme from the config (preset, accent, colourblind option, imported colours) and
+// applies it. Call after changing any of those.
+void ReloadTheme();
 // Applies the theme to ImGui's style (the menu), scaled for the window. HUD windows push their own
 // panel colours on top.
 void ApplyTheme(float scale);
+
+// The current theme as JSON to share, and back. Import keeps the config untouched on failure.
+std::string ExportTheme();
+bool ImportTheme(const std::string& json, std::string& error);
 
 // Fonts, all Inter (medium for text, semibold for titles and names) with the Lucide icons merged in.
 // Each is rasterised at the size it's drawn at, and rebuilt when that changes (see FontsNeedRebuild),

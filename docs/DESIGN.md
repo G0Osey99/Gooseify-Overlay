@@ -28,6 +28,14 @@ can be checked without the game: `tools/preview` draws them with sample data int
 - The stats ramps (FKDR, stars) keep Hypixel's familiar order (grey, white, gold, orange or aqua,
   red or pink) but toned to sit together.
 
+## Themes
+
+Three presets share the same structure: *Gooseify Dark* (the default), *Midnight* (true black for
+OLED screens, HUDs more opaque) and *Hypixel* (aqua accent, gold HUD titles). On top of a preset:
+a custom accent, and a colourblind-safe option that swaps good/bad and the top of the FKDR scale
+for Okabe-Ito colours (sky blue, orange, vermillion), which differ in lightness as well as hue. A
+theme can be copied as JSON (every colour token by name) and pasted on another PC.
+
 ## Type
 
 - Inter, carried inside the DLL, so it looks the same on every PC. Medium for text, SemiBold for

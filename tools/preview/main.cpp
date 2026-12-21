@@ -12,6 +12,7 @@
 
 #include "config.h"
 #include "imgui.h"
+#include "ui/theme.h"
 #include "ui/ui.h"
 
 extern unsigned long long g_previewNow;
@@ -195,6 +196,10 @@ int main(int argc, char** argv) {
         {"hud", [] { Cfg().tabMode = 0; }, false},
         {"tab", [] { Cfg().tabMode = 2; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = false; }, false},
         {"menu", [] { Cfg().tabMode = 0; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = true; }, true},
+        // Themes, on the HUDs.
+        {"theme-midnight", [] { Cfg().theme = "midnight"; goose::ui::ReloadTheme(); }, false},
+        {"theme-hypixel", [] { Cfg().theme = "hypixel"; goose::ui::ReloadTheme(); }, false},
+        {"theme-colorblind", [] { Cfg().theme = "dark"; Cfg().colorblind = true; goose::ui::ReloadTheme(); }, false},
     };
     for (const Scene& s : scenes) {
         s.setup();

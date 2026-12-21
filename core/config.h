@@ -1,5 +1,7 @@
 #pragma once
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace goose {
 
@@ -34,6 +36,13 @@ struct Config {
     // ever saved the unbound key, the next load puts this back.
     int tabKeyUnboundFrom = 0;
     std::string logPathOverride;  // empty = auto-detect latest.log
+
+    // Appearance (core/ui/theme.cpp).
+    std::string theme = "dark";  // preset: "dark", "midnight", "hypixel"
+    unsigned accent = 0;         // 0xRRGGBB to replace the preset's accent; 0 keeps it
+    bool colorblind = false;     // stats and status colours that don't rely on telling red from green
+    // Colours from an imported theme, as (token, "#rrggbbaa"), applied over the preset.
+    std::vector<std::pair<std::string, std::string>> themeColors;
 
     // Extra stats and blacklist services. Keys are personal: each comes from that service's Discord bot.
     std::string urchinKey;   // Urchin (Coral): tags and monthly stats

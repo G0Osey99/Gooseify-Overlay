@@ -129,6 +129,63 @@ void DrawAutomation() {
     if (changed) SaveConfig();
 }
 
+// Theme preset, accent, colourblind-safe colours, and sharing a theme as JSON.
+void DrawAppearance() {
+    bool changed = false;
+    ImGui::SeparatorText("Theme");
+    for (const auto& p : Presets()) {
+        if (ImGui::RadioButton(p.name, Cfg().theme == p.id && Cfg().themeColors.empty())) {
+            Cfg().theme = p.id;
+            Cfg().themeColors.clear();
+            changed = true;
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", p.about);
+    }
+    if (!Cfg().themeColors.empty()) ImGui::TextDisabled("Using an imported theme");
+
+    ImGui::SeparatorText("Accent");
+    ImVec4 accent = T().accent;
+    if (ImGui::ColorEdit3("##accent", &accent.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) {
+        Cfg().accent = (unsigned)std::lround(accent.x * 255) << 16 | (unsigned)std::lround(accent.y * 255) << 8 |
+                       (unsigned)std::lround(accent.z * 255);
+        changed = true;
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(Cfg().accent == 0);
+    if (ImGui::Button("Use the theme's accent")) {
+        Cfg().accent = 0;
+        changed = true;
+    }
+    ImGui::EndDisabled();
+
+    ImGui::SeparatorText("Colour vision");
+    changed |= ImGui::Checkbox("Colourblind-safe stats colours", &Cfg().colorblind);
+    ImGui::TextDisabled("Good and bad, and the FKDR scale, no longer rely on telling red from green");
+
+    ImGui::SeparatorText("Share");
+    static std::string message;
+    if (ImGui::Button("Copy theme")) {
+        ImGui::SetClipboardText(ExportTheme().c_str());
+        message = "Copied as JSON";
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Paste theme")) {
+        const char* clip = ImGui::GetClipboardText();
+        std::string error;
+        message = ImportTheme(clip ? clip : "", error) ? "Theme applied" : error;
+        if (message == "Theme applied") SaveConfig();
+    }
+    if (!message.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", message.c_str());
+    }
+    if (changed) {
+        ReloadTheme();
+        SaveConfig();
+    }
+}
+
 }  // namespace
 
 void DrawMenu() {
@@ -262,6 +319,10 @@ void DrawMenu() {
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Keep")) confirm = false;
             }
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Appearance")) {
+            DrawAppearance();
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Debug")) {
