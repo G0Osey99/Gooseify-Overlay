@@ -6,6 +6,8 @@
 #include <mutex>
 #include <regex>
 
+#include "game/game.h"
+#include "stats/encounters.h"
 #include "stats/hypixel.h"
 #include "stats/session.h"
 #include "util/log.h"
@@ -15,7 +17,31 @@ namespace goose::chat {
 namespace {
 std::mutex g_mu;
 std::vector<std::string> g_players;
+std::string g_server;
+std::vector<PartyJoin> g_parties;
 std::atomic<Source> g_source{Source::Log};
+
+// Join lines seen so far in the current tick. Only touched on the thread that feeds chat.
+struct JoinGroup {
+    int tick = -1;
+    PartyJoin join;
+} g_group;
+
+void FlushJoinGroup() {
+    const PartyJoin j = g_group.join;
+    g_group = {};
+    if (j.size < 2) return;  // one player: not a party
+    {
+        std::lock_guard lock(g_mu);
+        g_parties.push_back(j);
+    }
+    char msg[128];
+    snprintf(msg, sizeof msg, "%s\xC2\xA7" "e%d\xC2\xA7" "r joined (%d/%d)", j.includesYou ? "Your party of " : "Party of ",
+             j.size, j.lobbyCount, j.lobbyMax);
+    game::PrintChat(msg);
+    GLOG("party detected: %d joined together%s (%d/%d)", j.size, j.includesYou ? ", you included" : "", j.lobbyCount,
+         j.lobbyMax);
+}
 
 bool NameChar(char ch) { return std::isalnum((unsigned char)ch) || ch == '_'; }
 
@@ -63,8 +89,9 @@ std::string StripColors(const std::string& s) {
     return out;
 }
 
-void OnMessage(const std::string& text) {
+void OnMessage(const std::string& text, int tick) {
     static const std::regex quit(R"(^(\w{1,16}) has quit!$)");
+    static const std::regex joined(R"(^(\w{1,16}) has joined \((\d+)/(\d+)\)!$)");
     std::string msg = StripColors(text);
     while (!msg.empty() && (msg.back() == '\r' || msg.back() == '\n' || msg.back() == ' ')) msg.pop_back();
     std::smatch m;
@@ -74,6 +101,18 @@ void OnMessage(const std::string& text) {
         return;
     }
     CountForSession(msg);
+
+    // A party is moved into the pregame lobby together, so its members' join lines share a tick.
+    // The names are scrambled by Hypixel here, but the count is all we need.
+    if (tick >= 0 && std::regex_match(msg, m, joined)) {
+        if (g_group.tick != tick) FlushJoinGroup();
+        g_group.tick = tick;
+        ++g_group.join.size;
+        g_group.join.lobbyCount = std::stoi(m[2].str());
+        g_group.join.lobbyMax = std::stoi(m[3].str());
+        if (m[1].str() == session::Self()) g_group.join.includesYou = true;  // your own line isn't scrambled
+        return;
+    }
 
     // Only /who gives real names. Hypixel scrambles names in pregame "X has joined (n/m)!" lines,
     // so looking those up would mark everyone as nicked.
@@ -93,6 +132,7 @@ void OnMessage(const std::string& text) {
         }
         GLOG("/who: %d players (from %s)", (int)names.size(), Name(CurrentSource()));
         for (const auto& n : names) stats::Request(n);
+        encounters::Record(names, Server(), session::Self());
     } else if (std::regex_match(msg, m, quit)) {
         std::lock_guard lock(g_mu);
         g_players.erase(std::remove(g_players.begin(), g_players.end(), m[1].str()), g_players.end());
@@ -100,16 +140,34 @@ void OnMessage(const std::string& text) {
         session::Refresh();  // your result for this game is final
     } else if (msg.rfind("Sending you to ", 0) == 0) {
         session::LeftServer();
-        session::Refresh();  // you left a server; a game you were in may have just been saved  // new server: the lobby list is stale
+        session::Refresh();  // you left a server; a game you were in may have just been saved
+        g_group = {};        // joins from the old server's tick don't carry over
+        // New server: the lobby list and its parties are stale.
+        std::string server = msg.substr(15);
+        while (!server.empty() && (server.back() == '!' || server.back() == ' ')) server.pop_back();
         std::lock_guard lock(g_mu);
         g_players.clear();
-        GLOG("new server, lobby cleared");
+        g_parties.clear();
+        g_server = server;
+        GLOG("new server %s, lobby cleared", server.c_str());
     }
 }
+
+void EndBatch() { FlushJoinGroup(); }
 
 std::vector<std::string> Players() {
     std::lock_guard lock(g_mu);
     return g_players;
+}
+
+std::string Server() {
+    std::lock_guard lock(g_mu);
+    return g_server;
+}
+
+std::vector<PartyJoin> Parties() {
+    std::lock_guard lock(g_mu);
+    return g_parties;
 }
 
 void SetSource(Source s) {

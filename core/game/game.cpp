@@ -272,7 +272,7 @@ void PollChat(JNIEnv* env) {
     const int n = env->CallIntMethod(lines, g_listSize);
     if (Failed(env) || n <= 0) return;
 
-    std::vector<std::string> fresh;  // newest first
+    std::vector<std::pair<std::string, int>> fresh;  // (text, tick), newest first
     int newest = -1;
     for (int i = 0; i < n; ++i) {
         jobject line = env->CallObjectMethod(lines, g_listGet, i);
@@ -289,9 +289,9 @@ void PollChat(JNIEnv* env) {
             if (!Failed(env) && comp) {
                 auto text = static_cast<jstring>(env->CallObjectMethod(comp, g_meth[getUnformattedText]));
                 if (!Failed(env)) {
-                    fresh.push_back(JavaString(env, text));
+                    fresh.emplace_back(JavaString(env, text), counter);
                     // A tagging failure must never stop chat from being read (/who, kills, game end).
-                    crash::Guard("chat tags", [&] { ConsiderForTag(env, line, fresh.back()); });
+                    crash::Guard("chat tags", [&] { ConsiderForTag(env, line, fresh.back().first); });
                 }
                 if (text) env->DeleteLocalRef(text);
                 env->DeleteLocalRef(comp);
@@ -319,7 +319,8 @@ void PollChat(JNIEnv* env) {
     }
     g_chatPrimed = true;  // lines already in chat when we loaded are history, not news
 
-    for (auto it = fresh.rbegin(); it != fresh.rend(); ++it) chat::OnMessage(*it);  // oldest first
+    for (auto it = fresh.rbegin(); it != fresh.rend(); ++it) chat::OnMessage(it->first, it->second);  // oldest first
+    chat::EndBatch();  // every line of the ticks seen so far is in: close join groups
 }
 
 void PrintQueued(JNIEnv* env) {

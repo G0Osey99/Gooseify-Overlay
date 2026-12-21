@@ -8,8 +8,21 @@ namespace goose::chat {
 
 enum class Source { Log, Game };
 
-void OnMessage(const std::string& text);  // colour codes are stripped here
+// Colour codes are stripped here. `tick` is the game tick the line arrived on (game chat only;
+// -1 from latest.log). Lines that share a tick arrived together, which is how parties show up.
+void OnMessage(const std::string& text, int tick = -1);
+// End of one poll of game chat: every line of a tick has been seen, so join groups are complete.
+void EndBatch();
 std::vector<std::string> Players();        // current lobby, in /who order
+std::string Server();                      // e.g. "mini115K", from "Sending you to ..."; "" if unknown
+
+// Groups of players who joined the pregame lobby at the same moment: parties.
+struct PartyJoin {
+    int size = 0;
+    int lobbyCount = 0, lobbyMax = 0;  // the "(n/m)" after the last of them joined
+    bool includesYou = false;
+};
+std::vector<PartyJoin> Parties();  // this server's, oldest first
 
 void SetSource(Source s);
 Source CurrentSource();

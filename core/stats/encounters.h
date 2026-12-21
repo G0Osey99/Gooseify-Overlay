@@ -1,0 +1,26 @@
+#pragma once
+#include <string>
+#include <vector>
+
+// Players you've been in games with, from /who, saved to encounters.json.
+namespace goose::encounters {
+
+struct Entry {
+    std::string name;
+    int games = 0;          // games together, counting the current one
+    long long first = 0;    // unix seconds
+    long long last = 0;
+    std::string lastServer;
+};
+
+void Load();  // once at startup
+// One /who on `server`: counts each player once per server. Only game servers ("mini...") count.
+void Record(const std::vector<std::string>& names, const std::string& server, const std::string& self);
+// Games together before the one on `currentServer`.
+int TimesBefore(const std::string& name, const std::string& currentServer);
+// Most recent first; names containing `filter` (any case) if it isn't empty.
+std::vector<Entry> Recent(const std::string& filter, size_t max);
+size_t Count();
+void Clear();
+
+}  // namespace goose::encounters

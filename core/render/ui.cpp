@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <vector>
 
@@ -12,12 +13,21 @@
 #include "game/jvm.h"
 #include "game/log_watcher.h"
 #include "imgui.h"
+#include "stats/encounters.h"
 #include "stats/hypixel.h"
 #include "stats/session.h"
 
 namespace goose::ui {
 
 namespace {
+std::string Ago(long long unixSeconds) {
+    const long long s = (long long)std::time(nullptr) - unixSeconds;
+    if (s < 60) return "just now";
+    if (s < 3600) return std::to_string(s / 60) + "m ago";
+    if (s < 86400) return std::to_string(s / 3600) + "h ago";
+    return std::to_string(s / 86400) + "d ago";
+}
+
 ImVec4 FkdrColor(double v) {
     if (v < 1) return {0.67f, 0.67f, 0.67f, 1};
     if (v < 3) return {1, 1, 1, 1};
@@ -36,7 +46,7 @@ ImVec4 StarColor(double stars) {
 
 void DrawOverlay(bool menuOpen) {
     std::vector<std::string> players = chat::Players();
-    if (players.empty() && !menuOpen) return;
+    if (players.empty() && chat::Parties().empty() && !menuOpen) return;
 
     auto rows = stats::Snapshot(players);
     std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
@@ -54,14 +64,26 @@ void DrawOverlay(bool menuOpen) {
     }
     if (rows.empty()) ImGui::TextDisabled("No players yet. Type /who in a lobby.");
 
+    const auto parties = chat::Parties();
+    if (!parties.empty()) {
+        std::string line = "Parties:";
+        for (const auto& p : parties) line += " " + std::to_string(p.size) + (p.includesYou ? " (you)" : "");
+        ImGui::TextColored({1, 0.85f, 0.3f, 1}, "%s", line.c_str());
+    }
+
+    const std::string server = chat::Server();
     if (!rows.empty() &&
-        ImGui::BeginTable("bw", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_PadOuterX)) {
-        for (const char* h : {"Player", "Stars", "FKDR", "WLR", "Finals", "Wins", "WS"}) ImGui::TableSetupColumn(h);
+        ImGui::BeginTable("bw", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_PadOuterX)) {
+        for (const char* h : {"Player", "Seen", "Stars", "FKDR", "WLR", "Finals", "Wins", "WS"}) ImGui::TableSetupColumn(h);
         ImGui::TableHeadersRow();
         for (const auto& r : rows) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(r.name.c_str());
+            ImGui::TableNextColumn();
+            // Earlier games together; blank for someone new.
+            if (const int seen = encounters::TimesBefore(r.name, server); seen > 0)
+                ImGui::TextColored(seen >= 3 ? ImVec4(1, 0.6f, 0.2f, 1) : ImVec4(0.8f, 0.8f, 0.8f, 1), "%dx", seen);
             ImGui::TableNextColumn();
             switch (r.state) {
                 case stats::State::Pending: ImGui::TextDisabled("..."); continue;
@@ -199,6 +221,48 @@ void DrawMenu() {
             if (ImGui::Button("Unload Gooseify")) RequestUnload();
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Encounters")) {
+            static char filter[32] = "";
+            ImGui::SetNextItemWidth(180);
+            ImGui::InputTextWithHint("##filter", "search names", filter, sizeof filter);
+            ImGui::SameLine();
+            ImGui::TextDisabled("%zu players", encounters::Count());
+            const auto list = encounters::Recent(filter, 300);
+            if (list.empty()) ImGui::TextDisabled("Nobody yet. Players are added when you /who in a game.");
+            if (!list.empty() && ImGui::BeginTable("enc", 4,
+                                                   ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+                                                       ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_PadOuterX,
+                                                   {0, 220})) {
+                ImGui::TableSetupScrollFreeze(0, 1);
+                for (const char* h : {"Player", "Games", "Last seen", "First seen"}) ImGui::TableSetupColumn(h);
+                ImGui::TableHeadersRow();
+                for (const auto& e : list) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(e.name.c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%d", e.games);
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(Ago(e.last).c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::TextDisabled("%s", Ago(e.first).c_str());
+                }
+                ImGui::EndTable();
+            }
+            static bool confirm = false;
+            if (!confirm && ImGui::SmallButton("Clear history")) confirm = true;
+            if (confirm) {
+                ImGui::TextColored({1, 0.5f, 0.4f, 1}, "Delete all %zu encounters?", encounters::Count());
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Delete")) {
+                    encounters::Clear();
+                    confirm = false;
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Keep")) confirm = false;
+            }
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Debug")) {
             const auto& p = jvm::Probe();
             ImGui::Text("JavaVM:    %s", p.vmFound ? "found" : "not found");
@@ -207,7 +271,9 @@ void DrawMenu() {
             ImGui::Text("Probe:     %s", p.detail.c_str());
             std::string log = logwatch::ActivePath();
             ImGui::TextWrapped("Log:       %s", log.empty() ? "(none found)" : log.c_str());
-            ImGui::Text("Lobby:     %d players", (int)chat::Players().size());
+            const std::string srv = chat::Server();
+            ImGui::Text("Server:    %s", srv.empty() ? "(unknown)" : srv.c_str());
+            ImGui::Text("Lobby:     %d players, %d parties", (int)chat::Players().size(), (int)chat::Parties().size());
             ImGui::Text("Chat from: %s", chat::Name(chat::CurrentSource()));
             ImGui::Text("Game FBO:  %d", game::GameFramebuffer());
             ImGui::Text("FPS:       %.0f", ImGui::GetIO().Framerate);

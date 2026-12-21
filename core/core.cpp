@@ -7,6 +7,7 @@
 #include "game/log_watcher.h"
 #include "render/hook.h"
 #include "stats/hypixel.h"
+#include "stats/encounters.h"
 #include "stats/session.h"
 #include "util/crash.h"
 #include "util/log.h"
@@ -25,6 +26,7 @@ void Run(HMODULE self) {
     GLOG("---- Gooseify loaded ----");
     LoadConfig();
     stats::SetApiKey(Cfg().hypixelApiKey);
+    encounters::Load();
     logwatch::SetPathOverride(Cfg().logPathOverride);
 
     if (!jvm::Init()) GLOG("no JavaVM found; is this really Minecraft?");
