@@ -320,6 +320,7 @@ void InitFonts(int screenHeight) {
     f.menu = AddFont(kInterMedium, kInterMediumSize, px(14 * ui, 12));  // first: the default font
     f.menuStrong = AddFont(kInterSemiBold, kInterSemiBoldSize, px(14 * ui, 12));
     f.menuTitle = AddFont(kInterSemiBold, kInterSemiBoldSize, px(20 * ui, 16));
+    f.menuBrand = AddFont(kInterSemiBold, kInterSemiBoldSize, px(24 * ui, 18));
     f.menuSmall = AddFont(kInterMedium, kInterMediumSize, px(12 * ui, 11));
     f.hud = AddFont(kInterMedium, kInterMediumSize, hud);
     f.hudStrong = AddFont(kInterSemiBold, kInterSemiBoldSize, hud);

@@ -537,6 +537,7 @@ void ShowMenuPage(const char* title, const char* query) {
 
 void DrawMenu() {
     static ImVec2 pos{-1, -1};
+    static ImVec2 lastSize{0, 0};
     static int lastFrame = -10;
     const int frame = ImGui::GetFrameCount();
     const bool opened = frame > lastFrame + 1;  // not drawn last frame: the menu just opened
@@ -545,8 +546,17 @@ void DrawMenu() {
 
     const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 size{c::Px(880), c::Px(600)};
-    if (pos.x < 0 || pos.x > io.DisplaySize.x - 40 || pos.y > io.DisplaySize.y - 40)
+    if (pos.x < 0) {  // first time: centred
         pos = {std::round((io.DisplaySize.x - size.x) * 0.5f), std::round((io.DisplaySize.y - size.y) * 0.5f)};
+    } else if (lastSize.x > 0 && (lastSize.x != size.x || lastSize.y != size.y)) {
+        // A new size (Menu size, or the window changed): grow or shrink around the menu's centre.
+        pos.x = std::round(pos.x + (lastSize.x - size.x) * 0.5f);
+        pos.y = std::round(pos.y + (lastSize.y - size.y) * 0.5f);
+    }
+    lastSize = size;
+    // Always wholly on screen, so it can't be dragged or grown out of reach.
+    pos.x = std::clamp(pos.x, 0.f, (std::max)(0.f, io.DisplaySize.x - size.x));
+    pos.y = std::clamp(pos.y, 0.f, (std::max)(0.f, io.DisplaySize.y - size.y));
     // Opening: a short fade and rise.
     ImGuiStorage* st = ImGui::GetStateStorage();
     const ImGuiID openId = ImHashStr("gooseify_menu_open");
@@ -580,20 +590,26 @@ void DrawMenu() {
         // NavFlattened: Tab and the arrows move between controls across the sidebar, the page and its cards.
         ImGui::BeginChild("nav", {navW, 0}, ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
         {
-            // The mark and wordmark; dragging here moves the menu.
-            const ImVec2 hp = ImGui::GetCursorScreenPos();
-            ImGui::PushFont(Font().menuTitle);
-            ImGui::TextColored(T().text, ICON_BIRD);
-            ImGui::SameLine(0, c::Px(8));
-            ImGui::TextColored(T().text, "Gooseify");
+            // The mark and wordmark, centred in a header band and lined up with the nav icons below;
+            // dragging the band moves the menu.
+            const ImVec2 cp = ImGui::GetCursorScreenPos();
+            const float bandTop = wp.y, bandH = c::Px(64);
+            ImGui::PushFont(Font().menuBrand);
+            const float fs = ImGui::GetFontSize();
+            const float x = cp.x + c::Px(10);  // the nav items' icon column
+            const float y = std::round(bandTop + (bandH - fs) * 0.5f);
+            ImDrawList* nav = ImGui::GetWindowDrawList();
+            nav->AddText({x, y}, ImGui::GetColorU32(T().text), ICON_BIRD);
+            const float markW = ImGui::CalcTextSize(ICON_BIRD).x;
+            nav->AddText({x + markW + c::Px(10), y}, ImGui::GetColorU32(T().text), "Gooseify");
             ImGui::PopFont();
-            ImGui::SetCursorScreenPos(hp);
-            ImGui::InvisibleButton("##drag", {ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeight() + c::Px(4)});
+            ImGui::SetCursorScreenPos({cp.x, bandTop});
+            ImGui::InvisibleButton("##drag", {ImGui::GetContentRegionAvail().x, bandH});
             if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0, 0)) {
                 pos.x += io.MouseDelta.x;
                 pos.y += io.MouseDelta.y;
             }
-            ImGui::Dummy({0, c::Px(4)});
+            ImGui::SetCursorScreenPos({cp.x, bandTop + bandH});
 
             ImGui::SetNextItemWidth(-FLT_MIN);
             ImGui::PushStyleColor(ImGuiCol_FrameBg, T().card);

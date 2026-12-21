@@ -94,6 +94,7 @@ struct Fonts {
     ImFont* menu = nullptr;  // the default font
     ImFont* menuStrong = nullptr;
     ImFont* menuTitle = nullptr;  // page titles
+    ImFont* menuBrand = nullptr;  // the mark and wordmark in the menu header
     ImFont* menuSmall = nullptr;  // descriptions under settings
     ImFont* hud = nullptr;
     ImFont* hudStrong = nullptr;  // HUD titles

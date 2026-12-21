@@ -206,6 +206,7 @@ int main(int argc, char** argv) {
         {"menu-about", [] { goose::ui::ShowMenuPage("About"); }, true},
         {"menu-search", [] { goose::ui::ShowMenuPage("Overlay", "key"); }, true},
         {"menu-large", [] { goose::ui::ShowMenuPage("Appearance"); Cfg().menuScale = 1.3f; }, true},
+        {"menu-larger", [] { Cfg().menuScale = 1.5f; }, true},
         {"menu-small", [] { Cfg().menuScale = 0.8f; }, true},
         // Keyboard: Tab moves focus through the page; the focused switch shows the focus ring.
         {"menu-keyboard", [] { Cfg().menuScale = 1.0f; goose::ui::ShowMenuPage("Overlay");
