@@ -238,6 +238,11 @@ void CardTests() {
     CHECK(text({stats::GameMode::Duels}).find("WLR 2.00  KDR 2.00|Wins 60  Kills 100  WS ?  Best 12|") != std::string::npos);
     s.tags[0].reason = "two\nlines \xF0\x9F\x98\x80!";
     CHECK(text({}).find("- two lines ?!|") != std::string::npos);
+    // An invite has what you wrote about them, but not the services' reasons.
+    s.tags.insert(s.tags.begin(), notes::AsTag({"Ace", "", notes::Mark::None, "guild mate"}));
+    const std::string invite = chat::StripColors(game::card::InviteLine(s, "invited you"));
+    CHECK(invite.find("Your note (guild mate)  Sniper (unverified)") != std::string::npos && invite.find("two") == std::string::npos);
+    s.tags.erase(s.tags.begin());
     s.state = State::Error;
     s.error = "Hypixel is down";
     CHECK(text({}).rfind("Ace couldn't be looked up (Hypixel is down)|", 0) == 0);

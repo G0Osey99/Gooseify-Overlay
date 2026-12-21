@@ -125,7 +125,10 @@ std::string InviteLine(const stats::PlayerStats& s, const std::string& what) {
     std::string line = SS "b" + s.name + " " + kDim + what + "  ";
     if (s.state == State::Ok) line += Headline(s, {});
     else line += s.state == State::Nicked ? SS "c" "nicked" : "no stats";
-    for (const stats::Tag& t : s.tags) line += std::string("  " SS) + TagColor(t.color) + OneLine(t.label) + (t.verified ? "" : " (unverified)");
+    for (const stats::Tag& t : s.tags) {
+        line += std::string("  " SS) + TagColor(t.color) + OneLine(t.label) + (t.verified ? "" : " (unverified)");
+        if (t.source == notes::kSource && !t.reason.empty()) line += kDim + " (" + OneLine(t.reason) + ")";  // what you wrote
+    }
     if (s.state == State::Ok && (s.tagsFailed || s.tagsPending)) line += "  " + kDim + "not every tag service answered";
     return line;
 }
