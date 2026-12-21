@@ -24,6 +24,7 @@ bool g_cardOpen = false;
 int g_rowsInCard = 0;
 int* g_capture = nullptr;                  // KeyBind waiting for a key
 int g_captured = -1;
+int g_captureFrame = 0;                    // when it was last on screen
 int g_shown = 0;                           // rows shown since SetSearch
 std::string g_bindError;                   // why the last key pressed for a KeyBind was refused
 const int* g_bindErrorFor = nullptr;       // which KeyBind that was
@@ -434,13 +435,16 @@ void Keycap(const char* text) {
     ImGui::PopFont();
 }
 
-bool CapturingKey() { return g_capture != nullptr; }
+// Only while its row is being drawn: leaving the page or closing the menu gives the keyboard back.
+bool CapturingKey() { return g_capture && ImGui::GetFrameCount() - g_captureFrame <= 1; }
 void KeyCaptured(int vk) {
     g_captured = vk == 0x1B ? 0 : vk;  // Esc cancels
 }
 
 bool KeyBind(const char* label, const char* desc, int* vk, bool optional) {
     if (!Visible(label, desc)) return false;
+    if (g_capture && !CapturingKey()) g_capture = nullptr;
+    if (g_capture == vk) g_captureFrame = ImGui::GetFrameCount();
     const float w = Px(160);
     const bool refused = !g_bindError.empty() && g_bindErrorFor == vk && g_capture == nullptr;
     RowStart(label, refused ? nullptr : desc, w);  // the reason replaces the description, below
@@ -470,6 +474,7 @@ bool KeyBind(const char* label, const char* desc, int* vk, bool optional) {
     ImGui::PushStyleColor(ImGuiCol_Text, g_capture == vk ? T().accent : T().text);
     if (ImGui::Button((std::string(ICON_KEYBOARD "  ") + text + "##bind").c_str(), {w, 0})) {
         g_capture = g_capture == vk ? nullptr : vk;
+        g_captureFrame = ImGui::GetFrameCount();
         g_captured = -1;
         g_bindError.clear();
     }

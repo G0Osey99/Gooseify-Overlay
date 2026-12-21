@@ -34,6 +34,7 @@ std::atomic<bool> g_teamMode{false};
 // Guarded by g_mu:
 std::string g_sidebarServer;  // the sidebar's id for the server you're on; "" until it shows one
 std::string g_leftServer;     // its id for the last one: still shown for a moment after you've moved
+ULONGLONG g_movedAt = 0;
 std::string g_newServer;      // an id that doesn't fit where you should be, seen once
 GameRoster g_roster;
 bool g_pregameHere = false, g_gameHere = false;  // this server has been one
@@ -105,6 +106,7 @@ void MovedTo(const std::string& server, const char* how) {
     g_roster.Clear();
     g_server = server;
     if (!g_sidebarServer.empty()) g_leftServer = g_sidebarServer;
+    g_movedAt = GetTickCount64();
     g_sidebarServer.clear();
     g_newServer.clear();
     g_pregameHere = g_gameHere = false;
@@ -253,6 +255,16 @@ std::vector<PartyJoin> Parties() {
     return g_parties;
 }
 
+// Until the new server's sidebar arrives, the game still shows the old one's, and its tab list. g_mu held.
+static bool ArrivingLocked() {
+    if (GetTickCount64() - g_movedAt > 15'000) g_leftServer.clear();  // back on it, then
+    return g_sidebarServer.empty() && !g_leftServer.empty();
+}
+bool Arriving() {
+    std::lock_guard lock(g_mu);
+    return ArrivingLocked();
+}
+
 // Follows moves chat didn't announce: a disconnect, Limbo, or a line Gooseify never saw. True if you're
 // somewhere else now.
 static bool MovedUnannounced(Place p, const std::string& id) {
@@ -290,6 +302,10 @@ void SetPlace(Place p, const std::string& serverId, stats::GameMode mode, int du
         std::lock_guard lock(g_mu);
         g_sidebarServer = serverId;
         if (serverId.empty()) g_leftServer.clear();
+    }
+    {
+        std::lock_guard lock(g_mu);
+        if (ArrivingLocked() && serverId == g_leftServer) return;  // it says nothing about where you are now
     }
     if (p != Place::Unknown) {  // no sidebar for a moment says nothing about the mode
         const bool sameMode = g_mode.exchange(mode) == mode, sameDuel = g_duel.exchange(duel) == duel;
@@ -354,6 +370,7 @@ void SetPlayersFromTab(const std::vector<stats::LobbyPlayer>& players) {
     std::vector<stats::LobbyPlayer> everyone;
     {
         std::lock_guard lock(g_mu);
+        if (ArrivingLocked()) return;  // the lobby you left
         everyone = g_roster.See(players);
         std::vector<std::string> names;
         for (const auto& p : everyone) names.push_back(p.name);

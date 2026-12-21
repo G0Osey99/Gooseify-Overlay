@@ -398,12 +398,12 @@ void End() {
             g_selected = id;
             g_dragStart = st.pos;
         }
-        if (held && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0)) {
+        if (held && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {  // past a click's wobble: a click only selects
             const ImVec2 delta = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0);
             const ImVec2 p = Snap(id, {g_dragStart.x + delta.x, g_dragStart.y + delta.y}, st.size);
             Layout(id) = FromRect(p, st.size, Layout(id));
             g_dirty = true;
-            g_moving |= ImGui::IsMouseDragging(ImGuiMouseButton_Left);  // past a click's wobble
+            g_moving = true;
         }
         if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         if (hovered && g_selected != id)

@@ -153,7 +153,7 @@ Last on purpose: these need someone at the computer, on Hypixel. Do them in this
 
 **1. It starts** (each of Lunar, Forge, vanilla, OptiFine)
 - Inject, open the menu, unload, inject again. Debug → Mappings has no MISS.
-- Double-click `Gooseify.exe` with no game, a newer Minecraft and a game already loaded: the window stays open with the reason. Inject while the game is still starting.
+- Double-click `Gooseify.exe` with no game, a newer Minecraft and a game already loaded: the window stays open with the reason. Inject while the game is still starting, on Forge during its loading screen too.
 - Save a wrong key and a good one in *Get started*. *Open page* opens the browser without a hitch.
 - F11 in the menu, in a lobby and in a game. Alt-tab and back.
 - Hold W, open the menu, let go, close it, press W. Type capitals with Right Shift in chat.

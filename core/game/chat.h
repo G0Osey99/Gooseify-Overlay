@@ -42,6 +42,7 @@ bool Away(const std::string& name);  // in your game but not in its tab list now
 stats::GameMode CurrentMode();
 int CurrentDuel();  // 0 outside Duels too
 inline stats::Playing NowPlaying() { return {CurrentMode(), CurrentDuel()}; }
+bool Arriving();  // you've moved, and the game still shows the server you left
 std::string CurrentGameKey();  // what encounters counts this game under ("" outside games)
 const char* Name(Place p);
 void SetPlayersFromTab(const std::vector<stats::LobbyPlayer>& players);  // game thread, only while in a game

@@ -5,6 +5,9 @@
 
 #include <windows.h>
 #include <conio.h>
+#include <fcntl.h>
+#include <io.h>
+#include <cstdio>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -186,6 +189,9 @@ static int Launch() {
 }
 
 int wmain() {
+    // Window titles can be in any language; without this, one such letter ends all output.
+    _setmode(_fileno(stdout), _O_U16TEXT);
+    _setmode(_fileno(stderr), _O_U16TEXT);
     const int code = Launch();
     // Started with a double-click, this window is ours alone and would close before anyone could read it.
     DWORD pids[2];

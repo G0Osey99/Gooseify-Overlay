@@ -190,8 +190,10 @@ void LobbyFollowsYou() {
     Say("Sending you to mini3C!");
     chat::SetPlace(Place::Game, "m77B");
     chat::SetPlace(Place::Game, "m77B");
-    CHECK(chat::CurrentGameKey() == "mini3C");
+    chat::SetPlayersFromTab(two);  // so does the old tab list
+    CHECK(chat::CurrentGameKey() == "mini3C" && !chat::GameHere() && chat::Players().empty());
     chat::SetPlace(Place::Pregame, "m3C");
+    CHECK(chat::Players().empty());
     chat::SetPlace(Place::Game, "m3C");
     CHECK(chat::CurrentGameKey() == "mini3C" && chat::GameHere());
 
@@ -251,6 +253,13 @@ void GreetingTests() {
     Say("             WINNER! Goose   Bob");
     CHECK(Within("send /ac gg", 1300));
     CHECK(std::count(g_did.begin(), g_did.end(), "send /ac gg") == 1);
+    // Straight from one game to the next, with the old sidebar read once more in between.
+    Say("Sending you to mini5F!");
+    chat::SetPlace(Place::Game, "m5D", GameMode::Duels, 1);
+    chat::SetPlace(Place::Pregame, "m5F", GameMode::SkyWars);
+    g_did.clear();
+    chat::SetPlace(Place::Game, "m5F", GameMode::SkyWars);
+    CHECK(Within("send /ac glhf", 1300));
     // Back in a game that was already going: not the start.
     Go("mini5E", Place::Game, "m5E", GameMode::SkyWars);
     CHECK(!Within("send /ac glhf", 1300));
@@ -267,6 +276,15 @@ void RequeueTests() {
     CHECK(Within("send /play bedwars_eight_one", 600));
     // A game Gooseify doesn't cover ends: its sidebar reads as a hub.
     Go("mini6B", Place::Hub, "m6B");
+    Say(kKiller);
+    CHECK(!Within("send /play bedwars_eight_one", 600));
+    // The same, with the Bed Wars game's sidebar read once more after leaving it.
+    Go("mini6E", Place::Game, "m6E");
+    Say("Sending you to mini6F!");
+    g_did.clear();
+    chat::SetPlace(Place::Game, "m6E");
+    CHECK(!Within("send /locraw", 2500));  // the server you left would answer
+    chat::SetPlace(Place::Hub, "m6F");
     Say(kKiller);
     CHECK(!Within("send /play bedwars_eight_one", 600));
     // A Bed Wars game whose mode never came back mustn't send you to the last one's.

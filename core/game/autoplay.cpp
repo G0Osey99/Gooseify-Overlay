@@ -122,12 +122,14 @@ void Tick() {
         // Ask the server which mode this is once per pregame or game server, so requeue knows what
         // to /play. Only when game chat is readable, so the answer can be hidden.
         // Waits 2 s after arriving, since an early ask can be answered by the server you came from.
-        if (place != g_lastPlace) {
+        static std::string lastServer;
+        const std::string server = chat::CurrentGameKey();
+        if (place != g_lastPlace || server != lastServer || chat::Arriving()) {
             g_lastPlace = place;
+            lastServer = server;
             g_placeSince = now;
         }
         const bool inBedWars = chat::CurrentMode() == stats::GameMode::Bedwars && (place == chat::Place::Pregame || place == chat::Place::Game);
-        const std::string server = chat::CurrentGameKey();
         if (Cfg().autoRequeue && inBedWars && game::ChatReadable() && !server.empty() && server != g_locrawServer &&
             now - g_placeSince >= 2000) {
             g_locrawServer = server;
