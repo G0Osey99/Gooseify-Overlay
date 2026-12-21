@@ -195,9 +195,17 @@ std::string Lower(std::string s) {
 
 constexpr const char* kBadKey = "invalid API key";
 
-void Store(BedwarsStats s) {
+// Publishes a finished lookup made with apiKey. One lock for all of it, so a key change comes either
+// before (false: that answer was the old key's; the player is queued again) or after, never between.
+bool Store(BedwarsStats s, const std::string& apiKey) {
     std::lock_guard lock(g_mu);
+    if ((s.state == State::Error || s.state == State::NoKey) && g_apiKey != apiKey) {
+        g_queue.push_back(s.name);
+        return false;
+    }
     const std::string key = Lower(s.name);
+    g_inFlight.erase(key);
+    if (s.state == State::Ok && !s.uuid.empty()) g_tagsAsked[key] = GetTickCount64();  // the worker asks them next
     auto it = g_cache.find(key);
     if (s.state == State::Error || s.state == State::NoKey) {
         RetryState& r = g_retry[key];
@@ -212,7 +220,7 @@ void Store(BedwarsStats s) {
     // A refresh that didn't work out: stats that are a bit old beat none.
     if ((s.state == State::Error || s.state == State::NoKey) && it != g_cache.end() &&
         (it->second.state == State::Ok || it->second.state == State::Nicked))
-        return;
+        return true;
     if (it != g_cache.end() && it->second.uuid == s.uuid && !s.uuid.empty()) {
         // A fresh Hypixel lookup of the same player keeps what the other providers found.
         s.tags = it->second.tags;
@@ -232,6 +240,7 @@ void Store(BedwarsStats s) {
     }
     g_cache[key] = std::move(s);
     g_dirty = true;
+    return true;
 }
 
 // Queues a lookup unless one is already on its way. g_mu held.
@@ -346,24 +355,12 @@ void WorkerLoop() {
             g_queue.push_back(name);  // try again later
             continue;
         }
-        if (s.state == State::Error || s.state == State::NoKey) {
-            std::lock_guard lock(g_mu);
-            if (g_apiKey != apiKey) {  // the key changed meanwhile: that answer was the old one's
-                g_queue.push_back(name);
-                continue;
-            }
-        }
         GLOG("stats %s: %s%s%s", name.c_str(),
              s.state == State::Ok ? "ok" : s.state == State::Nicked ? "nick" : s.state == State::NoKey ? "no key" : "error",
              s.error.empty() ? "" : " - ", s.error.c_str());
         const bool resolved = s.state == State::Ok && !s.uuid.empty();
         const std::string uuid = s.uuid;
-        Store(std::move(s));
-        {
-            std::lock_guard lock(g_mu);
-            g_inFlight.erase(Lower(name));
-            if (resolved) g_tagsAsked[Lower(name)] = GetTickCount64();
-        }
+        if (!Store(std::move(s), apiKey)) continue;
         if (resolved) providers::Enqueue(name, uuid);  // tags, monthly stats, winstreak estimate
         std::this_thread::sleep_for(std::chrono::milliseconds(120));  // stay well under Hypixel's rate limit
     }
@@ -418,7 +415,7 @@ void Request(const std::string& name) {
             const BedwarsStats& s = it->second;
             const auto asked = g_tagsAsked.find(key);
             if (asked == g_tagsAsked.end()) services = ~0u;
-            else if (s.tagsFailed && !s.tagsPending && GetTickCount64() - asked->second >= kTagsAgainMs) services = s.tagsFailed;
+            else if (GetTickCount64() - asked->second >= kTagsAgainMs) services = s.tagsFailed & ~s.tagsPending;
             if (services) {
                 g_tagsAsked[key] = GetTickCount64();
                 uuid = s.uuid;
