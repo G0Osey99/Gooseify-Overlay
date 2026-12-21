@@ -26,6 +26,24 @@ int g_rowsInCard = 0;
 int* g_capture = nullptr;                  // KeyBind waiting for a key
 int g_captured = -1;
 int g_shown = 0;                           // rows shown since SetSearch
+std::string g_bindError;                   // why the last key pressed for a KeyBind was refused
+
+// Keys Minecraft (and Bed Wars) needs: binding the menu to one would take it from the game.
+bool IsGameKey(int vk) {
+    if (vk >= '1' && vk <= '9') return true;
+    switch (vk) {
+        case 'W': case 'A': case 'S': case 'D': case 'E': case 'Q': case 'T': case 'F':
+        case 0x20:  // Space: jump
+        case 0xA0:  // Left Shift: sneak
+        case 0xA2:  // Left Ctrl: sprint
+        case 0x09:  // Tab: player list
+        case 0x0D:  // Enter: send chat
+        case 0xBF:  // /: commands
+        case 0x70: case 0x71: case 0x72: case 0x74: case 0x7A:  // F1, F2, F3, F5, F11
+            return true;
+        default: return false;
+    }
+}
 
 struct Row {
     ImVec2 start;
@@ -72,7 +90,8 @@ void Flush() {
         ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1);
         ImGui::PushStyleColor(ImGuiCol_Border, T().hairline);
         ImGui::BeginChild(ImGui::GetID(g_sectionTitle ? g_sectionTitle : "card"), {0, 0},
-                          ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_Borders);
+                          ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_Borders |
+                              ImGuiChildFlags_NavFlattened);
         ImGui::PopStyleVar(3);
         ImGui::PopStyleColor(2);
         g_cardOpen = true;
@@ -227,8 +246,9 @@ bool Switch(const char* label, const char* desc, bool* v) {
     ImGui::PushID(label);
     // Centre the switch on the frame line RowStart aimed for.
     ImGui::SetCursorScreenPos({ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + (ImGui::GetFrameHeight() - h) * 0.5f});
-    const bool clicked = ImGui::InvisibleButton("##switch", {w, h});
+    const bool clicked = ImGui::InvisibleButton("##switch", {w, h}, ImGuiButtonFlags_EnableNav);
     if (clicked) *v = !*v;
+    ImGui::RenderNavCursor({ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}, ImGui::GetItemID());
     const bool hovered = ImGui::IsItemHovered();
     const float t = EaseOut(Approach(ImGui::GetID("##anim"), *v ? 1.f : 0.f, 0.14f));
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
@@ -271,10 +291,11 @@ bool Segmented(const char* label, const char* desc, int* v, std::initializer_lis
     for (const char* o : options) {
         ImGui::SetCursorScreenPos({origin.x + inset + w * i, origin.y});
         ImGui::PushID(i);
-        if (ImGui::InvisibleButton("##opt", {w, h}) && *v != i) {
+        if (ImGui::InvisibleButton("##opt", {w, h}, ImGuiButtonFlags_EnableNav) && *v != i) {
             *v = i;
             changed = true;
         }
+        ImGui::RenderNavCursor({ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}, ImGui::GetItemID());
         const bool hovered = ImGui::IsItemHovered();
         ImGui::PopID();
         const ImVec2 ts = ImGui::CalcTextSize(o);
@@ -344,6 +365,7 @@ std::string KeyName(int vk) {
         case 0xA4: return "Left Alt";
         case 0xA5: return "Right Alt";
         case 0x09: return "Tab";
+        case 0x0D: return "Enter";
         case 0x14: return "Caps Lock";
         case 0x20: return "Space";
         case 0x2D: return "Insert";
@@ -397,12 +419,16 @@ void KeyCaptured(int vk) {
 bool KeyBind(const char* label, const char* desc, int* vk) {
     if (!Visible(label, desc)) return false;
     const float w = Px(160);
-    RowStart(label, desc, w);
+    const bool refused = !g_bindError.empty() && g_capture == nullptr;
+    RowStart(label, refused ? nullptr : desc, w);  // the reason replaces the description, below
     ImGui::PushID(label);
     bool changed = false;
     const bool waiting = g_capture == vk;
     if (waiting && g_captured >= 0) {
-        if (g_captured > 0 && g_captured != *vk) {
+        g_bindError.clear();
+        if (g_captured > 0 && IsGameKey(g_captured)) {
+            g_bindError = KeyName(g_captured) + " is one of the game's keys. Pick another";
+        } else if (g_captured > 0 && g_captured != *vk) {
             *vk = g_captured;
             changed = true;
         }
@@ -414,10 +440,16 @@ bool KeyBind(const char* label, const char* desc, int* vk) {
     if (ImGui::Button((std::string(ICON_KEYBOARD "  ") + text + "##bind").c_str(), {w, 0})) {
         g_capture = g_capture == vk ? nullptr : vk;
         g_captured = -1;
+        g_bindError.clear();
     }
     ImGui::PopStyleColor();
     ImGui::PopID();
     RowEnd();
+    if (!g_bindError.empty()) {
+        ImGui::PushFont(Font().menuSmall);
+        ImGui::TextColored(T().bad, "%s", g_bindError.c_str());
+        ImGui::PopFont();
+    }
     return changed;
 }
 
@@ -435,10 +467,11 @@ bool Swatches(const char* label, const char* desc, unsigned* rgb, std::initializ
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const ImVec2 at{p.x, p.y + (ImGui::GetFrameHeight() - d) * 0.5f};
         ImGui::SetCursorScreenPos(at);
-        if (ImGui::InvisibleButton("##sw", {d, d})) {
+        if (ImGui::InvisibleButton("##sw", {d, d}, ImGuiButtonFlags_EnableNav)) {
             *rgb = c == themeDefault ? 0 : c;
             changed = true;
         }
+        ImGui::RenderNavCursor({ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}, ImGui::GetItemID());
         const ImVec2 mid{at.x + d * 0.5f, at.y + d * 0.5f};
         const ImVec4 col{((c >> 16) & 0xFF) / 255.f, ((c >> 8) & 0xFF) / 255.f, (c & 0xFF) / 255.f, 1};
         if (c == current) dl->AddCircle(mid, d * 0.5f, ImGui::GetColorU32(T().text), 0, 1.5f);

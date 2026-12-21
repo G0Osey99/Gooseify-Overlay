@@ -80,7 +80,7 @@ Theme Build(const std::string& preset) {
         t.window = Hex(0x000000, 0.98f);
         t.card = Hex(0x0a0a0b);
         t.raised = Hex(0x161618);
-        t.hudPanel = Hex(0x000000, 0.92f);
+        t.hudPanel = Hex(0x000000, 0.95f);
         t.tabPanel = Hex(0x000000);
         t.popup = Hex(0x0a0a0b, 0.99f);
         t.titleBar = Hex(0x000000);
@@ -117,13 +117,13 @@ void ReloadTheme() {
     if (c.colorblind) {
         // Okabe-Ito colours: good and bad differ in hue and lightness without red against green.
         t.good = Hex(0x56b4e9);
-        t.bad = Hex(0xd55e00);
+        t.bad = Hex(0xec6f1c);  // Okabe-Ito vermillion, lightened to read on a HUD over snow
         t.worse = Hex(0xe69f00);
         t.caution = Hex(0xe69f00);
         t.mild = Hex(0xf0e442);
         t.fkdr[2] = Hex(0xf0e442);
         t.fkdr[3] = Hex(0xe69f00);
-        t.fkdr[4] = Hex(0xd55e00);
+        t.fkdr[4] = Hex(0xec6f1c);
     }
     t.accentRgb = ToRgb(t.accent);
     t.onAccent = OnAccent(t.accent);
@@ -313,18 +313,20 @@ void InitFonts(int screenHeight) {
     // HUD text follows the game's GUI size (the window height / 56); the menu has its own size.
     f.uiScale = MenuScale(screenHeight);
     const float ui = f.uiScale;
-    const float hud = std::round(std::clamp(screenHeight / 56.f, 12.f, 40.f) * f.hudRaster);
-    const float tab = std::round(std::clamp(screenHeight / 56.f, 12.f, 40.f) * Cfg().tabScale);
-    f.menu = AddFont(kInterMedium, kInterMediumSize, std::round(14 * ui));  // first: the default font
-    f.menuStrong = AddFont(kInterSemiBold, kInterSemiBoldSize, std::round(14 * ui));
-    f.menuTitle = AddFont(kInterSemiBold, kInterSemiBoldSize, std::round(20 * ui));
-    f.menuSmall = AddFont(kInterMedium, kInterMediumSize, std::round(12 * ui));
+    // Floors keep text readable in small windows: 12 px for body text, 11 px for captions.
+    auto px = [](float size, float floor) { return (std::max)(floor, std::round(size)); };
+    const float hud = px(std::clamp(screenHeight / 56.f, 12.f, 40.f) * f.hudRaster, 12);
+    const float tab = px(std::clamp(screenHeight / 56.f, 12.f, 40.f) * Cfg().tabScale, 12);
+    f.menu = AddFont(kInterMedium, kInterMediumSize, px(14 * ui, 12));  // first: the default font
+    f.menuStrong = AddFont(kInterSemiBold, kInterSemiBoldSize, px(14 * ui, 12));
+    f.menuTitle = AddFont(kInterSemiBold, kInterSemiBoldSize, px(20 * ui, 16));
+    f.menuSmall = AddFont(kInterMedium, kInterMediumSize, px(12 * ui, 11));
     f.hud = AddFont(kInterMedium, kInterMediumSize, hud);
     f.hudStrong = AddFont(kInterSemiBold, kInterSemiBoldSize, hud);
-    f.hudSmall = AddFont(kInterMedium, kInterMediumSize, std::round(hud * 0.8f));
+    f.hudSmall = AddFont(kInterMedium, kInterMediumSize, px(hud * 0.85f, 11));
     f.tab = AddFont(kInterMedium, kInterMediumSize, tab);
     f.tabStrong = AddFont(kInterSemiBold, kInterSemiBoldSize, tab);
-    f.tabSmall = AddFont(kInterMedium, kInterMediumSize, std::round(tab * 0.8f));
+    f.tabSmall = AddFont(kInterMedium, kInterMediumSize, px(tab * 0.85f, 11));
     io.FontDefault = f.menu;
     ReloadTheme();
 }

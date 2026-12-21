@@ -17,6 +17,8 @@ Place ClassifySidebar(const std::vector<std::string>& lines, std::string& server
 
 // The colour code of a team-formatted name ("§c§lR §cName" -> 'c'): its first colour code, or 0.
 char TeamColorCode(const std::string& formatted);
+// Its team letter ("§c§lR §cName" -> 'R'), so the team doesn't rest on colour alone; 0 if none.
+char TeamLetter(const std::string& formatted);
 
 // Trap announcements, given the line or title in lower case. Buying a trap mentions it too; only
 // "set off" / "triggered" mean it went off.

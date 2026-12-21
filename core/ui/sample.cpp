@@ -32,6 +32,12 @@ std::vector<std::string> LobbyNames() {
 
 std::string Self() { return kRows[0].name; }
 
+char TeamLetterOf(const std::string& name) {
+    for (const auto& r : kRows)
+        if (name == r.name) return r.team[3];
+    return 0;
+}
+
 char TeamOf(const std::string& name) {
     for (const auto& r : kRows)
         if (name == r.name) return r.team[2];

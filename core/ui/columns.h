@@ -28,6 +28,7 @@ struct Row {
     const stats::BedwarsStats* s;
     const game::TabPlayer* tab = nullptr;
     char team = 0;     // section-sign colour code, 0 when unknown
+    char letter = 0;   // the team's letter, drawn before the name so the team isn't colour alone
     bool self = false;
     int seen = 0;      // earlier games together
 };
@@ -36,6 +37,7 @@ struct Row {
 void DrawCells(const Row& r, const std::vector<const Column*>& cols, bool menuOpen);
 // The team stripe at the start of the current row, inside the panel's left padding.
 void TeamStripe(char team);
+ImVec4 TeamColor(char team);  // Minecraft's colour for a section-sign code
 // Sorts by the configured order (team, FKDR, stars, tagged first); players without stats last.
 void Sort(std::vector<Row>& rows);
 float RowPaddingY();  // compact or comfortable

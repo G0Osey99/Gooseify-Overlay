@@ -78,6 +78,7 @@ const TabList& CurrentTab() {
 }
 int GameFramebuffer() { return 0; }
 char TeamColor(const std::string& name) { return ui::sample::TeamOf(name); }
+char TeamLetter(const std::string& name) { return ui::sample::TeamLetterOf(name); }
 std::vector<MappingStatus> Mappings() { return {{"Minecraft", true}, {"GuiIngame", true}}; }
 void PrintChat(const std::string&) {}
 }  // namespace goose::game

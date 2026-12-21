@@ -61,10 +61,12 @@ void KeepCursorUsable() {
     ImGuiIO& io = ImGui::GetIO();
     if (!g_menuOpen) {
         io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;  // the game's cursor is the game's business
+        io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
         io.MouseDrawCursor = false;
         return;
     }
     io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;  // Tab, arrows, Space and Enter work in the menu
     CURSORINFO info{sizeof info};
     const bool osShowing = GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING);
     if (io.MouseDrawCursor != !osShowing) {
@@ -116,7 +118,7 @@ LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR
         return 0;
     }
     if (g_menuOpen && msg == WM_KEYDOWN && w == VK_ESCAPE) {
-        SetMenu(false);
+        if (!ui::HandleEscape()) SetMenu(false);  // a field, the search or the HUD editor gets it first
         return 0;
     }
 

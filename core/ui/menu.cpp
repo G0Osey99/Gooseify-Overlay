@@ -98,7 +98,8 @@ void DrawOverlayPage() {
     changed |= c::Segmented("Order", "Teams together with their colour, or the biggest threat first", &Cfg().overlaySort,
                             {"Team", "FKDR", "Stars", "Tagged"});
     changed |= c::Switch("Compact rows", "Tighter rows here and in the tab list", &Cfg().compactRows);
-    if (c::Block("Columns", "Click to show or hide, drag to reorder")) changed |= columns::Chooser("overlay", Cfg().overlayColumns, false);
+    if (c::Block("Columns", "Click to show or hide, drag to reorder. Windows under 720p leave out Finals, Wins, Beds and BBLR"))
+        changed |= columns::Chooser("overlay", Cfg().overlayColumns, false);
     changed |= c::Switch("FKDR in chat", "A coloured [FKDR] before each player's chat line", &Cfg().chatTags);
 
     c::Section("Tab list");
@@ -305,7 +306,19 @@ void DrawHistoryPage() {
         ImGui::InputTextWithHint("##filter", ICON_SEARCH "  Find a player", filter, sizeof filter);
         ImGui::SameLine();
         ImGui::TextColored(T().textDim, "%zu players", encounters::Count());
-        const auto list = encounters::Recent(filter, 300);
+        // Copying and sorting every encounter is too much for every frame: refresh when the search or
+        // the count changes, or every couple of seconds.
+        static std::vector<encounters::Entry> list;
+        static std::string lastFilter = "\x01";
+        static size_t lastCount = 0;
+        static double lastTime = -10;
+        const size_t count = encounters::Count();
+        if (lastFilter != filter || lastCount != count || ImGui::GetTime() - lastTime > 2) {
+            list = encounters::Recent(filter, 300);
+            lastFilter = filter;
+            lastCount = count;
+            lastTime = ImGui::GetTime();
+        }
         if (list.empty()) ImGui::TextColored(T().textDim, "Nobody yet. Players are added when a game starts");
         if (!list.empty() && ImGui::BeginTable("enc", 4,
                                                ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
@@ -485,7 +498,8 @@ bool NavItem(const char* icon, const char* label, bool active) {
     const float h = c::Px(32);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float w = ImGui::GetContentRegionAvail().x;
-    const bool clicked = ImGui::InvisibleButton(label, {w, h});
+    const bool clicked = ImGui::InvisibleButton(label, {w, h}, ImGuiButtonFlags_EnableNav);  // invisible buttons skip Tab unless asked
+    ImGui::RenderNavCursor({ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}, ImGui::GetItemID());
     const bool hovered = ImGui::IsItemHovered();
     const float t = c::EaseOut(c::Approach(ImGui::GetID("##hover"), hovered || active ? 1.f : 0.f, 0.12f));
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -512,6 +526,9 @@ Page page = Page::Overlay;
 char search[64] = "";
 }  // namespace
 
+bool MenuSearching() { return search[0] != 0; }
+void ClearMenuSearch() { search[0] = 0; }
+
 void ShowMenuPage(const char* title, const char* query) {
     for (int i = 0; i < (int)Page::Count; ++i)
         if (strcmp(kPages[i].title, title) == 0) page = (Page)i;
@@ -537,6 +554,7 @@ void DrawMenu() {
     const float open = c::EaseOut(c::Approach(openId, 1, 0.18f));
     ImGui::SetNextWindowPos({pos.x, pos.y + (1 - open) * c::Px(8)}, ImGuiCond_Always);
     ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+    if (opened) ImGui::SetNextWindowFocus();  // so the keyboard works in it straight away
 
     ImGui::PushFont(Font().menu);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f + open);
@@ -559,7 +577,8 @@ void DrawMenu() {
         // Sidebar.
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {c::Px(12), c::Px(16)});
         ImGui::PushStyleColor(ImGuiCol_ChildBg, T().none);
-        ImGui::BeginChild("nav", {navW, 0}, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
+        // NavFlattened: Tab and the arrows move between controls across the sidebar, the page and its cards.
+        ImGui::BeginChild("nav", {navW, 0}, ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
         {
             // The mark and wordmark; dragging here moves the menu.
             const ImVec2 hp = ImGui::GetCursorScreenPos();
@@ -620,7 +639,7 @@ void DrawMenu() {
         // The page, or every page's matches while searching.
         ImGui::SameLine(0, 0);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {c::Px(28), c::Px(24)});
-        ImGui::BeginChild("page", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding);
+        ImGui::BeginChild("page", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened);
         c::SetSearch(search);
         if (c::Searching()) {
             for (int i = 0; i < (int)Page::Count; ++i)

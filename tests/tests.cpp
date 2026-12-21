@@ -83,6 +83,10 @@ void TeamColorTests() {
     CHECK_EQ(chat::TeamColorCode(S + "lB " + S + "9Name"), '9');  // bold isn't a colour
     CHECK_EQ(chat::TeamColorCode("Plain"), (char)0);
     CHECK_EQ(chat::TeamColorCode(S + "A" + "x"), 'a');
+    CHECK_EQ(chat::TeamLetter(S + "c" + S + "lR " + S + "cGooseling"), 'R');
+    CHECK_EQ(chat::TeamLetter(S + "7Gooseling"), (char)0);           // no team prefix
+    CHECK_EQ(chat::TeamLetter(S + "6[MVP+] Gooseling"), (char)0);    // a rank isn't a team
+    CHECK_EQ(chat::TeamLetter("B Name"), 'B');
 }
 
 void StarTests() {

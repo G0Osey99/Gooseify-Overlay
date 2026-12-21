@@ -21,10 +21,10 @@ can be checked without the game: `tools/preview` draws them with sample data int
   panels), `#19191b` (groups), `#232325` (inputs, hovered and selected rows). HUD panels are
   slightly transparent; the tab list is opaque because it covers the game's own.
 - Borders are hairlines: primary text at 8%.
-- Three text roles: primary `#ededed`, secondary `#a1a1a6`, muted `#85858b` (headers, captions,
+- Three text roles: primary `#ededed`, secondary `#a1a1a6`, muted `#909096` (headers, captions,
   units). White is kept for the one value that matters in a row.
 - One accent, sky blue `#6cb4ff`, for what's selected or switched on. Never decoration.
-- Status colours carry meaning only: good `#4cc38a`, bad `#e5484d`, caution `#f5a524`.
+- Status colours carry meaning only: good `#4cc38a`, bad `#f0625f`, caution `#f5a524`.
 - The stats ramps (FKDR, stars) keep Hypixel's familiar order (grey, white, gold, orange or aqua,
   red or pink) but toned to sit together.
 
@@ -74,6 +74,17 @@ Every HUD is one component (`core/ui/hud.cpp`): panel, header (muted icon, title
 rows, empty state. Default places keep clear of the chat (bottom left) and the hotbar (bottom
 centre): overlay top left, notifications and quests top right, Session Stats above the chat, Game
 HUD bottom right. Positions are stored as distances from the nearest corner in 1080p pixels.
+
+## Legibility floors
+
+- HUD panels are 94% opaque (95% in Midnight), so muted text, "no data" dashes and red values keep
+  4.5:1 even over snow or a white sky. The values above were chosen against that worst case.
+- Text never drops below 12 px (11 px for captions), whatever the window, HUD or menu size.
+- Below 720p the overlay leaves out Finals, Wins, Beds and BBLR and uses compact rows.
+- A team is its stripe and its letter (R, B, G...), never colour alone.
+- The menu works from the keyboard: Tab and the arrows move a visible focus ring through every
+  control; Space or Enter uses it. Esc leaves a text field, then clears the search, then leaves the
+  HUD editor, and only then closes the menu.
 
 ## Player tables
 

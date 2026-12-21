@@ -207,6 +207,13 @@ int main(int argc, char** argv) {
         {"menu-search", [] { goose::ui::ShowMenuPage("Overlay", "key"); }, true},
         {"menu-large", [] { goose::ui::ShowMenuPage("Appearance"); Cfg().menuScale = 1.3f; }, true},
         {"menu-small", [] { Cfg().menuScale = 0.8f; }, true},
+        // Keyboard: Tab moves focus through the page; the focused switch shows the focus ring.
+        {"menu-keyboard", [] { Cfg().menuScale = 1.0f; goose::ui::ShowMenuPage("Overlay");
+                               ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard; }, true,
+         [](int frame, ImGuiIO& io) {
+             if (frame >= 2 && frame <= 9) io.AddKeyEvent(ImGuiKey_Tab, frame % 2 == 0);  // four presses
+         },
+         14},
         {"editor", [] { Cfg().theme = "dark"; Cfg().colorblind = false; goose::ui::ReloadTheme(); goose::ui::hud::SetEditing(true); }, true},
         // Drags the Game HUD from the bottom-right corner to just off the screen's centre: it should snap
         // to the centre line (with a guide) and be selected, showing its own settings.

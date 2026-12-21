@@ -63,11 +63,15 @@ std::vector<std::string> SidebarLines(JNIEnv* env) {
 }
 
 // Player names in the tab list (real Minecraft names only).
-std::unordered_map<std::string, char> g_teamColors;  // name -> team colour code, from the last TabNames
+struct TeamMark {
+    char color = 0;   // section-sign colour code
+    char letter = 0;  // the letter Hypixel puts before the name (R, B, G, Y...)
+};
+std::unordered_map<std::string, TeamMark> g_teams;  // name -> team, from the last TabNames
 
 std::vector<std::string> TabNames(JNIEnv* env) {
     std::vector<std::string> names;
-    g_teamColors.clear();
+    g_teams.clear();
     if (!Has(getNetHandler) || !Has(getPlayerInfoMap) || !Has(getGameProfile) || !Has(profileName)) return names;
     jobject net = env->CallObjectMethod(g_mc, g_meth[getNetHandler]);
     if (Failed(env) || !net) return names;
@@ -94,13 +98,16 @@ std::vector<std::string> TabNames(JNIEnv* env) {
             if (valid && Has(getPlayerTeam)) {
                 jobject team = env->CallObjectMethod(info, g_meth[getPlayerTeam]);
                 if (Failed(env)) team = nullptr;
-                char code = 0;
+                TeamMark mark;
                 if (team) {
                     auto f = static_cast<jstring>(
                         env->CallStaticObjectMethod(g_cls[ScorePlayerTeam], g_meth[formatPlayerName], team, jname));
-                    if (!Failed(env) && f) code = chat::TeamColorCode(JavaString(env, f));
+                    if (!Failed(env) && f) {
+                        const std::string formatted = JavaString(env, f);
+                        mark = {chat::TeamColorCode(formatted), chat::TeamLetter(formatted)};
+                    }
                 }
-                g_teamColors[s] = code;
+                g_teams[s] = mark;
             }
             if (valid) names.push_back(std::move(s));
         }
@@ -152,7 +159,11 @@ void UpdatePlace(JNIEnv* env) {
 
 namespace goose::game {
 char TeamColor(const std::string& name) {
-    const auto it = detail::g_teamColors.find(name);
-    return it == detail::g_teamColors.end() ? 0 : it->second;
+    const auto it = detail::g_teams.find(name);
+    return it == detail::g_teams.end() ? 0 : it->second.color;
+}
+char TeamLetter(const std::string& name) {
+    const auto it = detail::g_teams.find(name);
+    return it == detail::g_teams.end() ? 0 : it->second.letter;
 }
 }  // namespace goose::game

@@ -42,16 +42,19 @@ std::vector<const Column*> Visible(const std::vector<std::string>& configured, b
     const Config& c = Cfg();
     const bool monthly = !c.urchinKey.empty() && c.urchinMonthly;
     const bool tags = !c.urchinKey.empty() || !c.xadiaKey.empty() || !c.watcherKey.empty() || !c.bordicKey.empty();
+    // Below 720p the overlay would cover half the screen: leave out the totals, keep the ratios.
+    const bool small = !tab && Font().height > 0 && Font().height < 720;
     std::vector<const Column*> out;
     for (const auto& id : configured) {
         const Column* col = Find(id);
         if (!col || (col->tabOnly && !tab) || (id == "mfkdr" && !monthly) || (id == "tags" && !tags)) continue;
+        if (small && (id == "finals" || id == "wins" || id == "beds" || id == "bblr")) continue;
         out.push_back(col);
     }
     return out;
 }
 
-float RowPaddingY() { return Cfg().compactRows ? 1.f : 4.f; }
+float RowPaddingY() { return Cfg().compactRows || (Font().height > 0 && Font().height < 720) ? 1.f : 4.f; }
 
 namespace {
 
@@ -81,6 +84,11 @@ void Badge(const char* text, const ImVec4& color) {
 void Ratio(double v, const ImVec4& color) { ImGui::TextColored(color, "%.2f", v); }
 
 }  // namespace
+
+ImVec4 TeamColor(char team) {
+    const int idx = team >= '0' && team <= '9' ? team - '0' : team - 'a' + 10;
+    return idx < 0 || idx > 15 ? T().text : Rgb(T().mcPalette[idx]);
+}
 
 void TeamStripe(char team) {
     if (!team) return;

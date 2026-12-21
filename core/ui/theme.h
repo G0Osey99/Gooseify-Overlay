@@ -15,7 +15,7 @@ struct Theme {
     ImVec4 window{0.078f, 0.078f, 0.082f, 0.98f};  // #141415, the menu
     ImVec4 card{0.098f, 0.098f, 0.106f, 1};      // #19191b, groups inside the menu
     ImVec4 raised{0.137f, 0.137f, 0.145f, 1};    // #232325, inputs, hovered rows, the selected nav item
-    ImVec4 hudPanel{0.078f, 0.078f, 0.082f, 0.88f};
+    ImVec4 hudPanel{0.078f, 0.078f, 0.082f, 0.94f};  // opaque enough for muted text to hold 4.5:1 over snow
     ImVec4 tabPanel{0.078f, 0.078f, 0.082f, 1};  // Gooseify's tab list: opaque, it covers the game's own
     ImVec4 popup{0.098f, 0.098f, 0.106f, 0.99f};
     ImVec4 titleBar{0.059f, 0.059f, 0.063f, 1};
@@ -28,9 +28,9 @@ struct Theme {
     ImVec4 text{0.929f, 0.929f, 0.929f, 1};       // #ededed primary
     ImVec4 textBright{1, 1, 1, 1};                // the one value that matters in a row
     ImVec4 textSoft{0.631f, 0.631f, 0.651f, 1};   // #a1a1a6 secondary
-    ImVec4 textDim{0.522f, 0.522f, 0.545f, 1};    // #85858b muted: headers, captions, units
-    ImVec4 textDisabled{0.42f, 0.42f, 0.44f, 1};
-    ImVec4 textUnknown{0.42f, 0.42f, 0.44f, 1};   // no data
+    ImVec4 textDim{0.565f, 0.565f, 0.588f, 1};    // #909096 muted: headers, captions, units (4.5:1 on a HUD over white)
+    ImVec4 textDisabled{0.467f, 0.467f, 0.486f, 1};
+    ImVec4 textUnknown{0.565f, 0.565f, 0.588f, 1};  // no data: as muted as text can be and still be read
     ImVec4 textEstimate{0.66f, 0.72f, 0.84f, 1};  // a figure from another service, or an estimate
 
     // Accent and status. The accent marks what's selected or on; it's never decoration.
@@ -39,7 +39,7 @@ struct Theme {
     unsigned accentRgb = 0x6CB4FF;           // the same, for notifications
     ImVec4 onAccent{0.04f, 0.07f, 0.12f, 1};  // text and knobs on an accent fill
     ImVec4 good{0.298f, 0.765f, 0.541f, 1};  // #4cc38a
-    ImVec4 bad{0.898f, 0.282f, 0.302f, 1};   // #e5484d
+    ImVec4 bad{0.941f, 0.384f, 0.373f, 1};   // #f0625f
     ImVec4 worse{0.94f, 0.52f, 0.45f, 1};    // below your usual; a button that deletes
     ImVec4 caution{0.96f, 0.65f, 0.14f, 1};  // #f5a524
     ImVec4 mild{0.91f, 0.83f, 0.30f, 1};

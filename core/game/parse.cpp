@@ -61,6 +61,12 @@ char TeamColorCode(const std::string& formatted) {
     return 0;
 }
 
+char TeamLetter(const std::string& formatted) {
+    const std::string s = StripColors(formatted);
+    if (s.size() >= 3 && std::isupper((unsigned char)s[0]) && s[1] == ' ') return s[0];
+    return 0;
+}
+
 bool TrapWentOff(const std::string& lower) {
     return lower.find("trap") != std::string::npos &&
            (lower.find("triggered") != std::string::npos || lower.find("set off") != std::string::npos) &&

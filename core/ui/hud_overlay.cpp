@@ -54,6 +54,7 @@ void DrawOverlay(bool menuOpen) {
     for (const auto& s : stats) {
         columns::Row r{&s};
         r.team = sampled ? sample::TeamOf(s.name) : game::TeamColor(s.name);
+        r.letter = sampled ? sample::TeamLetterOf(s.name) : game::TeamLetter(s.name);
         r.self = !self.empty() && s.name == self;
         r.seen = sampled ? (s.name == "Larkspur_" ? 4 : 0) : encounters::TimesBefore(s.name, server);
         rows.push_back(r);
@@ -80,6 +81,12 @@ void DrawOverlay(bool menuOpen) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             columns::TeamStripe(r.team);
+            if (r.letter) {  // the team's letter as well as its colour, as in the game's tab list
+                ImGui::PushFont(FontFor(Font().hudStrong));
+                ImGui::TextColored(columns::TeamColor(r.team), "%c", r.letter);
+                ImGui::PopFont();
+                ImGui::SameLine(0, ImGui::GetFontSize() * 0.4f);
+            }
             if (r.self) ImGui::PushFont(Font().hudStrong);
             ImGui::TextColored(r.self ? T().textBright : T().text, "%s", r.s->name.c_str());
             if (r.self) ImGui::PopFont();
