@@ -96,7 +96,16 @@ add_library(gooseify_core SHARED
   core/game/hud.cpp
   core/game/log_watcher.cpp
   core/render/hook.cpp
-  core/render/ui.cpp)
+  core/ui/theme.cpp
+  core/ui/widgets.cpp
+  core/ui/tablist.cpp
+  core/ui/hud_overlay.cpp
+  core/ui/hud_session.cpp
+  core/ui/hud_game.cpp
+  core/ui/hud_quests.cpp
+  core/ui/hud_notify.cpp
+  core/ui/menu.cpp
+  core/ui/ui.cpp)
 set_target_properties(gooseify_core PROPERTIES OUTPUT_NAME gooseify)
 target_include_directories(gooseify_core PRIVATE core "${GOOSE_JDK}/include" "${GOOSE_JDK}/include/win32")
 target_compile_definitions(gooseify_core PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)

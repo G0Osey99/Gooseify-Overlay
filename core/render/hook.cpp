@@ -19,7 +19,7 @@
 #include "imgui.h"
 #include "imgui_impl_opengl2.h"
 #include "imgui_impl_win32.h"
-#include "render/ui.h"
+#include "ui/ui.h"
 #include "util/log.h"
 #include "util/paths.h"
 
