@@ -87,3 +87,7 @@ The log, config and ImGui layout live in `%LOCALAPPDATA%\Gooseify\`.
 
   Windows' own crash record (Event Viewer → Application, event 1000) gives a "Fault offset" that works the same way.
 - Unload logs each step (`unload: game layer`, `… window hook`, `… JVM`, `… render hook`, `… stopping threads`), so the last step logged is where it stopped.
+
+## License
+
+MIT; see [LICENSE](LICENSE). Dear ImGui, MinHook and nlohmann/json are fetched at build time under their own licenses.
