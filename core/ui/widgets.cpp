@@ -179,37 +179,6 @@ ImVec4 PingColor(int ms) {
     return ms <= 0 ? t.textUnknown : ms < 75 ? t.good : ms < 150 ? t.mild : ms < 300 ? t.caution : t.bad;
 }
 
-// ---- HUD windows: the tab list's look (its font, dark panel, dim capital headers) ----------------
-// Without a title bar; while the menu is open they take input, so they can be dragged anywhere.
-bool BeginHud(const char* name, const ImVec2* defaultPos, bool menuOpen, ImGuiWindowFlags extra) {
-    const Theme& t = T();
-    if (defaultPos) ImGui::SetNextWindowPos(*defaultPos, ImGuiCond_FirstUseEver);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, t.hudPanel);
-    ImGui::PushStyleColor(ImGuiCol_Border, t.hudBorder);
-    ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, t.none);
-    ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, t.rowStripe);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, t.hudRounding);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, t.hudPadding);
-    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, t.hudCellPadding);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, menuOpen ? 1.f : 0.f);  // edges show while arranging
-    ImGui::PushFont(Font().hud);
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar |
-                             ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | extra;
-    if (!menuOpen) flags |= ImGuiWindowFlags_NoInputs;  // click-through while you play
-    const bool open = ImGui::Begin(name, nullptr, flags);
-    // Until the fonts are rebuilt for a new HUD size, scale the old ones.
-    if (open) ImGui::SetWindowFontScale(Cfg().hudScale / Font().hudRaster);
-    return open;
-}
-
-void EndHud() {
-    ImGui::End();
-    ImGui::PopFont();
-    ImGui::PopStyleVar(4);
-    ImGui::PopStyleColor(4);
-}
-
 // The panel's top line: an icon, the title in the strong face, and an optional muted detail.
 void HudTitle(const char* icon, const char* title, const std::string& detail) {
     ImGui::PushFont(FontFor(Font().hudStrong));

@@ -1,4 +1,6 @@
 // The menu (Right Shift): settings, services, automation, encounters and debug.
+#include "ui/hud.h"
+#include "ui/icons.h"
 #include "ui/screens.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
@@ -186,6 +188,33 @@ void DrawAppearance() {
     }
 }
 
+// Saved HUD arrangements: built-in ones and your own.
+void DrawProfiles() {
+    static char name[41] = "";
+    ImGui::SetNextItemWidth(180);
+    if (ImGui::BeginCombo("##profiles", "Layout profile")) {
+        for (const auto& n : hud::ProfileNames()) {
+            if (ImGui::Selectable(n.c_str())) hud::ApplyProfile(n);
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(140);
+    ImGui::InputTextWithHint("##profilename", "Name", name, sizeof name);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!name[0] || hud::IsBuiltInProfile(name));
+    if (ImGui::Button("Save current")) hud::SaveProfile(name);
+    ImGui::EndDisabled();
+    for (const auto& n : hud::ProfileNames()) {
+        if (hud::IsBuiltInProfile(n)) continue;
+        ImGui::PushID(n.c_str());
+        ImGui::TextDisabled("%s", n.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Delete")) hud::DeleteProfile(n);
+        ImGui::PopID();
+    }
+}
+
 }  // namespace
 
 void DrawMenu() {
@@ -225,7 +254,10 @@ void DrawMenu() {
             if (ImGui::Checkbox("Quests (in lobbies)", &Cfg().questsHud)) SaveConfig();
             ImGui::SetNextItemWidth(220);
             if (ImGui::SliderFloat("HUD size", &Cfg().hudScale, 0.5f, 1.6f, "%.2fx", ImGuiSliderFlags_AlwaysClamp)) SaveConfig();
-            ImGui::TextDisabled("While this menu is open, drag the HUDs to move them.");
+            if (ImGui::Button(ICON_LAYOUT_TEMPLATE "  Edit HUD layout")) hud::SetEditing(true);
+            ImGui::SameLine();
+            ImGui::TextDisabled("Drag, snap, and size each HUD");
+            DrawProfiles();
 
             ImGui::SeparatorText("Hypixel API key");
             ImGui::InputText("##key", key, sizeof key, ImGuiInputTextFlags_Password);
@@ -255,12 +287,7 @@ void DrawMenu() {
         }
         if (ImGui::BeginTabItem("Notifications")) {
             bool changed = ImGui::Checkbox("Show notifications", &Cfg().notifications);
-            ImGui::TextDisabled("While this menu is open, drag the Notifications box to move them.");
-            if (ImGui::SmallButton("Back to the top-right corner")) {
-                Cfg().notifyX = Cfg().notifyY = -1;
-                Cfg().notifyCorner = 1;
-                changed = true;
-            }
+            ImGui::TextDisabled("Move them in the HUD editor (Overlay tab)");
             ImGui::SetNextItemWidth(160);
             changed |= ImGui::SliderFloat("Seconds on screen", &Cfg().notifySeconds, 2.f, 15.f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
             ImGui::SeparatorText("Notify me about");

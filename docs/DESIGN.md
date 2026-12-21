@@ -58,6 +58,13 @@ Lucide, merged into every font, drawn in the muted text colour. Only the icons l
 - Radii nest: windows 12, controls 8, small badges 4. HUD panels 8.
 - Depth comes from surface steps and hairlines, not shadows or glows.
 
+## HUDs
+
+Every HUD is one component (`core/ui/hud.cpp`): panel, header (muted icon, title, muted detail),
+rows, empty state. Default places keep clear of the chat (bottom left) and the hotbar (bottom
+centre): overlay top left, notifications and quests top right, Session Stats above the chat, Game
+HUD bottom right. Positions are stored as distances from the nearest corner in 1080p pixels.
+
 ## Motion
 
 Short and purposeful: 120 to 200 ms, one ease-out curve. Hover and press change colour; the menu

@@ -12,6 +12,7 @@
 
 #include "config.h"
 #include "imgui.h"
+#include "ui/hud.h"
 #include "ui/theme.h"
 #include "ui/ui.h"
 
@@ -175,6 +176,8 @@ struct Scene {
     const char* name;
     std::function<void()> setup;
     bool menuOpen;
+    std::function<void(int frame, ImGuiIO& io)> input = nullptr;  // mouse moves, for the editor
+    int frames = 6;
 };
 
 int main(int argc, char** argv) {
@@ -196,16 +199,29 @@ int main(int argc, char** argv) {
         {"hud", [] { Cfg().tabMode = 0; }, false},
         {"tab", [] { Cfg().tabMode = 2; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = false; }, false},
         {"menu", [] { Cfg().tabMode = 0; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = true; }, true},
+        {"editor", [] { Cfg().theme = "dark"; Cfg().colorblind = false; goose::ui::ReloadTheme(); goose::ui::hud::SetEditing(true); }, true},
+        // Drags the Game HUD from the bottom-right corner to just off the screen's centre: it should snap
+        // to the centre line (with a guide) and be selected, showing its own settings.
+        {"editor-drag", [] { goose::ui::hud::SetEditing(true); }, true,
+         [](int frame, ImGuiIO& io) {
+             const ImVec2 start = io.DisplaySize.x > 0 ? ImVec2{io.DisplaySize.x - 80, io.DisplaySize.y - 60} : ImVec2{};
+             const ImVec2 end{io.DisplaySize.x * 0.5f + 26, io.DisplaySize.y * 0.62f};  // within snapping reach of centred
+             const float t = std::clamp((frame - 3) / 6.f, 0.f, 1.f);
+             io.AddMousePosEvent(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t);
+             io.AddMouseButtonEvent(0, frame >= 2);  // still held on the last frame, so the guide shows
+         },
+         13},
         // Themes, on the HUDs.
-        {"theme-midnight", [] { Cfg().theme = "midnight"; goose::ui::ReloadTheme(); }, false},
+        {"theme-midnight", [] { goose::ui::hud::SetEditing(false); Cfg().theme = "midnight"; goose::ui::ReloadTheme(); }, false},
         {"theme-hypixel", [] { Cfg().theme = "hypixel"; goose::ui::ReloadTheme(); }, false},
         {"theme-colorblind", [] { Cfg().theme = "dark"; Cfg().colorblind = true; goose::ui::ReloadTheme(); }, false},
     };
     for (const Scene& s : scenes) {
         s.setup();
-        io.MousePos = {-1, -1};
-        for (int frame = 0; frame < 6; ++frame) {
+        io.AddMousePosEvent(-1, -1);
+        for (int frame = 0; frame < s.frames; ++frame) {
             io.DeltaTime = 1 / 60.f;
+            if (s.input) s.input(frame, io);
             g_previewNow += 16;
             ImGui::NewFrame();
             goose::ui::Draw(s.menuOpen);
@@ -218,6 +234,10 @@ int main(int argc, char** argv) {
         Rasterise(img, ImGui::GetDrawData(), font);
         WritePng(out + "/" + s.name + ".png", img);
         std::printf("%s/%s.png\n", out.c_str(), s.name);
+        if (s.input) {
+            const auto& l = Cfg().hudLayouts["game"];
+            std::printf("  game HUD now: anchor %d, x %.1f, y %.1f\n", l.anchor, l.x, l.y);
+        }
     }
     ImGui::DestroyContext();
 }

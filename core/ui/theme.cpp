@@ -11,6 +11,7 @@
 
 #include "config.h"
 #include "ui/fonts_data.h"
+#include "ui/hud.h"
 #include "ui/icons.h"
 #include "ui/ui.h"
 
@@ -277,7 +278,7 @@ ImFont* AddFont(const unsigned char* data, unsigned size, float px) {
 bool FontsNeedRebuild(int screenHeight) {
     const Fonts& f = Font();
     const bool changed = screenHeight > 0 &&
-                         (screenHeight != f.height || std::fabs(Cfg().hudScale - f.hudRaster) > 0.001f ||
+                         (screenHeight != f.height || std::fabs(Cfg().hudScale * hud::MaxScale() - f.hudRaster) > 0.001f ||
                           std::fabs(Cfg().tabScale - f.tabRaster) > 0.001f);
     if (!changed) {
         g_pendingSince = -1;
@@ -295,12 +296,12 @@ void InitFonts(int screenHeight) {
     io.Fonts->Clear();
     Fonts& f = Font();
     f.height = screenHeight;
-    f.hudRaster = Cfg().hudScale;
+    f.hudRaster = Cfg().hudScale * hud::MaxScale();  // the biggest HUD; smaller ones scale down
     f.tabRaster = Cfg().tabScale;
     // The menu is designed at 1080p; HUD text follows the game's GUI size (the window height / 56).
     f.uiScale = std::clamp(screenHeight / 1080.f, 0.85f, 2.0f);
     const float ui = f.uiScale;
-    const float hud = std::round(std::clamp(screenHeight / 56.f, 12.f, 40.f) * Cfg().hudScale);
+    const float hud = std::round(std::clamp(screenHeight / 56.f, 12.f, 40.f) * f.hudRaster);
     const float tab = std::round(std::clamp(screenHeight / 56.f, 12.f, 40.f) * Cfg().tabScale);
     f.menu = AddFont(kInterMedium, kInterMediumSize, std::round(14 * ui));  // first: the default font
     f.menuStrong = AddFont(kInterSemiBold, kInterSemiBoldSize, std::round(14 * ui));

@@ -80,6 +80,37 @@ void LoadConfig() {
         g_cfg.urchinMonthly = j.value("urchinMonthly", g_cfg.urchinMonthly);
         g_cfg.xadiaVerifiedOnly = j.value("xadiaVerifiedOnly", g_cfg.xadiaVerifiedOnly);
         g_cfg.bordicWinstreak = j.value("bordicWinstreak", g_cfg.bordicWinstreak);
+        g_cfg.snapHuds = j.value("snapHuds", true);
+        g_cfg.reduceMotion = j.value("reduceMotion", false);
+        auto readLayouts = [](const nlohmann::json& o) {
+            std::map<std::string, HudLayout> out;
+            if (!o.is_object()) return out;
+            for (auto it = o.begin(); it != o.end(); ++it) {
+                const auto& v = it.value();
+                if (!v.is_object()) continue;
+                HudLayout l;
+                l.anchor = std::clamp(v.value("anchor", 0), 0, 3);
+                l.x = std::clamp(v.value("x", 12.f), -4000.f, 4000.f);
+                l.y = std::clamp(v.value("y", 12.f), -4000.f, 4000.f);
+                l.scale = std::clamp(v.value("scale", 1.f), 0.5f, 2.f);
+                l.opacity = std::clamp(v.value("opacity", 1.f), 0.2f, 1.f);
+                out[it.key()] = l;
+            }
+            return out;
+        };
+        g_cfg.hudLayouts = readLayouts(j.value("hudLayouts", nlohmann::json::object()));
+        g_cfg.layoutProfiles.clear();
+        if (auto p = j.find("layoutProfiles"); p != j.end() && p->is_array())
+            for (const auto& e : *p) {
+                if (!e.is_object() || !e.contains("name")) continue;
+                LayoutProfile lp;
+                lp.name = e.value("name", "").substr(0, 40);
+                lp.layouts = readLayouts(e.value("layouts", nlohmann::json::object()));
+                if (auto vis = e.find("visible"); vis != e.end() && vis->is_object())
+                    for (auto it = vis->begin(); it != vis->end(); ++it)
+                        if (it.value().is_boolean()) lp.visible[it.key()] = it.value().get<bool>();
+                if (!lp.name.empty()) g_cfg.layoutProfiles.push_back(std::move(lp));
+            }
         g_cfg.theme = j.value("theme", g_cfg.theme);
         g_cfg.accent = j.value("accent", 0u) & 0xFFFFFF;
         g_cfg.colorblind = j.value("colorblind", false);
@@ -131,6 +162,19 @@ void SaveConfig() {
         {"accent", g_cfg.accent},
         {"colorblind", g_cfg.colorblind},
     };
+    auto writeLayouts = [](const std::map<std::string, HudLayout>& m) {
+        nlohmann::json o = nlohmann::json::object();
+        for (const auto& [k, l] : m)
+            o[k] = {{"anchor", l.anchor}, {"x", l.x}, {"y", l.y}, {"scale", l.scale}, {"opacity", l.opacity}};
+        return o;
+    };
+    j["snapHuds"] = g_cfg.snapHuds;
+    j["reduceMotion"] = g_cfg.reduceMotion;
+    j["hudLayouts"] = writeLayouts(g_cfg.hudLayouts);
+    nlohmann::json profiles = nlohmann::json::array();
+    for (const auto& p : g_cfg.layoutProfiles)
+        profiles.push_back({{"name", p.name}, {"layouts", writeLayouts(p.layouts)}, {"visible", p.visible}});
+    j["layoutProfiles"] = profiles;
     nlohmann::json colors = nlohmann::json::object();
     for (const auto& [k, v] : g_cfg.themeColors) colors[k] = v;
     j["themeColors"] = colors;

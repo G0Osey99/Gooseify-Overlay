@@ -1,6 +1,8 @@
 // The Bed Wars overlay: the lobby with stats, encounters and parties.
 #include "ui/screens.h"
+#include "ui/hud.h"
 #include "ui/icons.h"
+#include "ui/sample.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -31,26 +33,28 @@ namespace goose::ui {
 
 void DrawOverlay(bool menuOpen) {
     std::vector<std::string> players = chat::Players();
-    if (players.empty() && chat::Parties().empty() && !menuOpen) return;
-
-    auto rows = stats::Snapshot(players);
+    auto parties = chat::Parties();
+    const bool live = !players.empty() || !parties.empty();
+    if (!live && !menuOpen) return;
+    if (!hud::Begin(hud::Overlay, menuOpen, live)) {
+        hud::End();
+        return;
+    }
+    if (hud::Sample()) {
+        players = sample::LobbyNames();
+        parties.clear();
+    }
+    auto rows = hud::Sample() ? sample::Lobby() : stats::Snapshot(players);
     std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
         if ((a.state == stats::State::Ok) != (b.state == stats::State::Ok)) return a.state == stats::State::Ok;
         return a.Fkdr() > b.Fkdr();
     });
 
-    const ImVec2 pos{10, 10};
-    if (!BeginHud("Bed Wars", &pos, menuOpen)) {
-        EndHud();
-        return;
-    }
-    HudTitle(ICON_SWORDS, "Bed Wars", players.empty() ? std::string() : std::to_string(players.size()) + " players");
+    hud::Header(players.empty() ? std::string() : std::to_string(players.size()) + " players");
     if (rows.empty())
-        ImGui::TextDisabled(chat::CurrentPlace() == chat::Place::Pregame
-                                ? "Players fill in when the game starts, or type /who"
-                                : "Players fill in when a Bed Wars game starts");
+        hud::Empty(chat::CurrentPlace() == chat::Place::Pregame ? "Players fill in when the game starts, or type /who"
+                                                                : "Players fill in when a Bed Wars game starts");
 
-    const auto parties = chat::Parties();
     if (!parties.empty()) {
         std::string line = "Parties:";
         for (const auto& p : parties) line += " " + std::to_string(p.size) + (p.includesYou ? " (you)" : "");
@@ -110,7 +114,7 @@ void DrawOverlay(bool menuOpen) {
         }
         ImGui::EndTable();
     }
-    EndHud();
+    hud::End();
 }
 
 }  // namespace goose::ui

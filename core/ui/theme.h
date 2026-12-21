@@ -101,7 +101,7 @@ struct Fonts {
     ImFont* tabStrong = nullptr;
     ImFont* tabSmall = nullptr;
     float uiScale = 1;           // the menu's scale: window height / 1080, within limits
-    float hudRaster = 1;         // the HUD size (Cfg().hudScale) the HUD fonts were made for
+    float hudRaster = 1;         // the HUD size the HUD fonts were made for (global size x largest per-HUD size)
     float tabRaster = 1;         // the same for the tab list
     int height = 0;              // the window height they were made for
 };

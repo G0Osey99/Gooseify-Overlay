@@ -1,6 +1,8 @@
 // Session Stats: your numbers since the session started, against your overall.
 #include "ui/screens.h"
+#include "ui/hud.h"
 #include "ui/icons.h"
+#include "ui/sample.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -56,16 +58,16 @@ void CountRow(const char* label, int a, int b) {
 }  // namespace
 
 void DrawSession(bool menuOpen) {
-    const session::View v = session::Get();
-    const ImVec2 pos{10, 260};
-    if (!BeginHud("Session Stats", &pos, menuOpen)) {
-        EndHud();
+    session::View v = session::Get();
+    if (!hud::Begin(hud::Session, menuOpen, v.ready)) {
+        hud::End();
         return;
     }
+    if (hud::Sample()) v = sample::Session();
     if (!v.ready) {
-        HudTitle(ICON_TROPHY, "Session");
-        ImGui::TextDisabled("%s", v.status.c_str());
-        EndHud();
+        hud::Header();
+        hud::Empty(v.status.c_str());
+        hud::End();
         return;
     }
     const auto& d = v.delta;
@@ -74,7 +76,7 @@ void DrawSession(bool menuOpen) {
     snprintf(detail, sizeof detail, "%lld:%02lld:%02lld  \xC2\xB7  %d games  \xC2\xB7  WS %s", v.seconds / 3600,
              v.seconds / 60 % 60, v.seconds % 60, d.wins + d.losses,
              o.winstreak < 0 ? "?" : std::to_string(o.winstreak).c_str());
-    HudTitle(ICON_TROPHY, "Session", detail);
+    hud::Header(detail);
     if (ImGui::BeginTable("session", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn("");
         ImGui::TableSetupColumn("Session");
@@ -90,8 +92,8 @@ void DrawSession(bool menuOpen) {
     }
     if (!v.status.empty()) ImGui::TextDisabled("%s", v.status.c_str());
     else if (v.updatedAgo >= 0) ImGui::TextDisabled("%supdated %llds ago", v.live ? "live from chat, API " : "", v.updatedAgo);
-    if (menuOpen && ImGui::SmallButton("Reset session")) session::Reset();
-    EndHud();
+    if (menuOpen && !hud::Sample() && !hud::Editing() && ImGui::SmallButton("Reset session")) session::Reset();
+    hud::End();
 }
 
 }  // namespace goose::ui

@@ -58,14 +58,14 @@ Goal: Gooseify should look like a designed product, not a styled ImGui demo, on 
 - **Sidebar navigation** replaces the tab bar, with icons and groups: *Overlay*, *HUDs*, *Alerts*, *Services*, *History*, *Appearance*, *About*. Debug moves behind a developer toggle.
 - **Real controls**: switches instead of checkboxes, segmented controls for modes (tab-list mode), a key binder, colour swatches, and a short description under each setting.
 - **Settings search** at the top.
-- **Live previews**: changing a HUD setting shows the HUD with sample data right away, even outside a game.
+- *(done, part 3)* **Live previews**: changing a HUD setting shows the HUD with sample data right away, even outside a game.
 - **Motion**: the menu fades and slides open, hover and press states ease in and out, and notifications slide in. Everything is short (120–200 ms), and a *Reduce motion* setting turns it off.
 - **First-run setup**: a guide for the API key (paste, test, explain what it's for), the optional services and the menu key. It replaces the bare key field.
 
 ### 7.4 HUD system
-- **One HUD component** that every HUD uses: a header (icon, title, detail), rows and an empty state. The overlay, Session Stats, Game HUD, notifications and tab list then look alike without copying code.
-- **HUD editor mode**: a button in the menu dims the game and shows every HUD with sample data. HUDs snap to screen edges, the centre and each other, show alignment guides, and are anchored to the nearest corner so they stay in place when the window size changes. Each HUD has its own scale, opacity and *Reset position*.
-- **Layout profiles** (e.g. *Streaming*, *Minimal*).
+- *(done, part 3; the tab list shares the fonts, header style and colours but stays its own centred window)* **One HUD component** that every HUD uses: a header (icon, title, detail), rows and an empty state. The overlay, Session Stats, Game HUD, notifications and tab list then look alike without copying code.
+- *(done, part 3)* **HUD editor mode**: a button in the menu dims the game and shows every HUD with sample data. HUDs snap to screen edges, the centre and each other, show alignment guides, and are anchored to the nearest corner so they stay in place when the window size changes. Each HUD has its own scale, opacity and *Reset position*.
+- *(done, part 3)* **Layout profiles** (e.g. *Streaming*, *Minimal*).
 
 ### 7.5 Stats overlay and tab list
 - **Column chooser and order** (from the spec): pick and drag columns. Stats colours follow configurable thresholds.

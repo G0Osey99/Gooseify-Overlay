@@ -25,10 +25,6 @@ std::string McPlain(const std::string& s);  // codes removed
 void McText(const std::string& s, unsigned defaultColor = T().mcPalette[15]);
 void McCentered(const std::string& text);   // each line centred in the window
 
-// HUD windows: no title bar, the HUD font and panel, draggable while the menu is open.
-// Always call EndHud, whatever BeginHud returned.
-bool BeginHud(const char* name, const ImVec2* defaultPos, bool menuOpen, ImGuiWindowFlags extra = 0);
-void EndHud();
 // The top line of a HUD: an icon (icons.h, or null), the title, and a muted detail.
 void HudTitle(const char* icon, const char* title, const std::string& detail = {});
 void HeadersRow();  // a table's header row: small and muted

@@ -1,6 +1,8 @@
 // Corner notifications, and the check that raises one for tagged players.
 #include "ui/screens.h"
+#include "ui/hud.h"
 #include "ui/icons.h"
+#include "ui/sample.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -30,92 +32,66 @@
 namespace goose::ui {
 
 namespace {
-// Notifications stack out from a box you can drag while the menu is open: down from it in the top
-// half of the screen, up from it in the bottom half, right-aligned on the right half. Each fades
-// out over its last 0.4 s.
-ImVec2 g_notifyBox{280, 56};  // the drag box's size, which is also where the stack starts
+// The drag box's size at 1080p before it has been drawn once; the stack starts from it.
+constexpr ImVec2 kBoxSize{280, 56};
 
+float EaseOut(float t) {  // cubic-bezier(0.22, 1, 0.36, 1), near enough
+    t = std::clamp(t, 0.f, 1.f);
+    return 1 - std::pow(1 - t, 4.f);
+}
 }  // namespace
 
+// Notifications stack out from a box placed like any HUD: down from it in the top half of the
+// screen, up from it in the bottom half, right-aligned on the right half. The box shows while the
+// menu is open, so it can be moved in the HUD editor. Each slides in and fades out over its last 0.4 s.
 void DrawNotifications(bool menuOpen) {
-    const ImVec2 display = ImGui::GetIO().DisplaySize;
     if (!Cfg().notifications) return;
-    ImVec2 pos;
-    if (Cfg().notifyX >= 0) {
-        // Whole pixels: ImGui truncates window positions, and a fraction would read as a drag.
-        pos = {std::floor(Cfg().notifyX * display.x + 0.5f), std::floor(Cfg().notifyY * display.y + 0.5f)};
-    } else {  // not moved yet: the chosen corner
-        const bool r = Cfg().notifyCorner & 1, b = Cfg().notifyCorner >= 2;
-        pos = {r ? display.x - 12 - g_notifyBox.x : 12, b ? display.y - 12 - g_notifyBox.y : 12};
-    }
-
-    // The box is put where the config says whenever that changes (menu opened, reset, corner moved
-    // because the box resized); any other difference from that spot is the user dragging it.
-    static bool wasOpen = false, dirty = false;
-    static ImVec2 placed{-1e9f, -1e9f};
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    const float k = display.y / 1080.f;
+    ImVec2 box = hud::LastSize(hud::Notify);
+    if (box.x <= 0) box = {kBoxSize.x * k, kBoxSize.y * k};
     if (menuOpen) {
-        if (!wasOpen || std::abs(pos.x - placed.x) > 0.5f || std::abs(pos.y - placed.y) > 0.5f)
-            ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
-        if (BeginHud("Notifications", nullptr, true, ImGuiWindowFlags_NoSavedSettings)) {
-            HudTitle(ICON_BELL, "Notifications");
-            ImGui::TextDisabled("Drag this box to move where they appear");
-            const ImVec2 p = ImGui::GetWindowPos();
-            g_notifyBox = ImGui::GetWindowSize();
-            const bool dragged = wasOpen && std::abs(pos.x - placed.x) <= 0.5f && std::abs(pos.y - placed.y) <= 0.5f &&
-                                 (std::abs(p.x - pos.x) > 1.f || std::abs(p.y - pos.y) > 1.f);
-            if (dragged && display.x > 0 && display.y > 0) {
-                Cfg().notifyX = std::clamp(p.x / display.x, 0.f, 1.f);
-                Cfg().notifyY = std::clamp(p.y / display.y, 0.f, 1.f);
-                // What the config gives back next frame, so a box dragged past an edge isn't snapped back mid-drag.
-                pos = {std::floor(Cfg().notifyX * display.x + 0.5f), std::floor(Cfg().notifyY * display.y + 0.5f)};
-                dirty = true;
-            }
+        if (hud::Begin(hud::Notify, true, true)) {
+            hud::Header();
+            hud::Empty("They appear here");
         }
-        EndHud();
-        placed = pos;
-        if (dirty && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {  // drag finished: keep it
-            SaveConfig();
-            dirty = false;
-        }
-    } else if (dirty) {
-        SaveConfig();
-        dirty = false;
+        hud::End();
+        box = hud::LastSize(hud::Notify);
     }
-    wasOpen = menuOpen;
-
-    // Keep the stack on screen even if the box was dragged mostly past an edge.
-    pos.x = std::clamp(pos.x, 0.f, (std::max)(0.f, display.x - g_notifyBox.x));
-    pos.y = std::clamp(pos.y, 0.f, (std::max)(0.f, display.y - g_notifyBox.y));
+    const ImVec2 pos = menuOpen ? hud::LastPos(hud::Notify) : hud::PlacedPos(hud::Notify, box);
 
     const unsigned long long now = GetTickCount64();
     const unsigned long long life = (unsigned long long)(Cfg().notifySeconds * 1000);
-    const auto items = notify::Active(now, life);
+    const auto items = hud::Editing() ? sample::Notifications(now) : notify::Active(now, life);
     if (items.empty()) return;
-    const bool right = pos.x + g_notifyBox.x * 0.5f > display.x * 0.5f;
-    const bool bottom = pos.y + g_notifyBox.y * 0.5f > display.y * 0.5f;
-    const float x = right ? pos.x + g_notifyBox.x : pos.x;
-    float y = bottom ? pos.y + g_notifyBox.y : pos.y;
-    if (menuOpen) y += bottom ? -(g_notifyBox.y + 6) : g_notifyBox.y + 6;  // past the drag box
+    const int anchor = hud::Layout(hud::Notify).anchor;
+    const bool right = anchor & 1, bottom = anchor & 2;
+    const float gap = 8 * k;
+    const float x = right ? pos.x + box.x : pos.x;
+    float y = bottom ? pos.y + box.y : pos.y;
+    if (menuOpen) y += bottom ? -(box.y + gap) : box.y + gap;  // past the drag box
+    const bool still = Cfg().reduceMotion || hud::Editing();
     for (auto it = items.rbegin(); it != items.rend(); ++it) {
         const unsigned long long age = it->at > now ? 0 : now - it->at;
-        const float alpha = (std::min)(1.f, (std::min)(age / 150.f, (life - (std::min)(age, life)) / 400.f));
-        ImGui::SetNextWindowPos({x, y}, ImGuiCond_Always, {right ? 1.f : 0.f, bottom ? 1.f : 0.f});
-        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, (std::max)(0.f, alpha));
+        const float in = still ? 1 : EaseOut(age / 180.f);
+        const float out = still ? 1 : (std::min)(1.f, (life - (std::min)(age, life)) / 400.f);
+        const float slide = (1 - in) * 24 * k * (right ? 1 : -1);  // in from the nearer screen edge
         char id[48];
         snprintf(id, sizeof id, "##notify%d", (int)(it->seq % 8));  // at most 6 on screen: slots never clash
-        if (BeginHud(id, nullptr, false, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) {
-            const float wrap = ImGui::GetFontSize() * 18;
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap);
+        if (hud::BeginExtra(hud::Notify, id, {x + slide, y}, {right ? 1.f : 0.f, bottom ? 1.f : 0.f}, (std::max)(0.f, in * out))) {
+            const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 18);
+            ImGui::PushFont(Font().hudStrong);
             ImGui::TextColored(Rgb(it->color), "%s", it->title.c_str());
+            ImGui::PopFont();
             if (!it->body.empty()) ImGui::TextColored(T().textSoft, "%s", it->body.c_str());
             ImGui::PopTextWrapPos();
-            const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize();
-            ImGui::GetWindowDrawList()->AddRectFilled(p, {p.x + 3, p.y + s.y}, ImGui::GetColorU32(Rgb(it->color)), 4,
-                                                      ImDrawFlags_RoundCornersLeft);
-            y += (bottom ? -1 : 1) * (s.y + 6);
+            // The kind's colour as a stripe on the leading edge, inside the rounded corner.
+            const float r = T().hudRounding;
+            ImGui::GetWindowDrawList()->AddRectFilled({p.x, p.y + r}, {p.x + 3 * k, p.y + s.y - r}, ImGui::GetColorU32(Rgb(it->color)));
+            y += (bottom ? -1 : 1) * (s.y + gap);
         }
-        EndHud();
-        ImGui::PopStyleVar();
+        hud::EndExtra();
     }
 }
 

@@ -1,6 +1,8 @@
 // The Game HUD: generator timers and your potion effects.
 #include "ui/screens.h"
+#include "ui/hud.h"
 #include "ui/icons.h"
+#include "ui/sample.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -31,17 +33,20 @@ namespace goose::ui {
 
 // Generator timers and your potion effects, in games.
 void DrawGameHud(bool menuOpen) {
-    const game::GameHud& h = game::CurrentHud();
-    const bool any = h.inGame && (h.diamond.count || h.diamond.estimated || h.emerald.count || h.emerald.estimated ||
-                                  !h.effects.empty());
-    if (!any && !menuOpen) return;
-    const ImVec2 pos{10, 440};
-    if (!BeginHud("Game", &pos, menuOpen)) {
-        EndHud();
+    auto anyIn = [](const game::GameHud& h) {
+        return h.inGame &&
+               (h.diamond.count || h.diamond.estimated || h.emerald.count || h.emerald.estimated || !h.effects.empty());
+    };
+    const bool live = anyIn(game::CurrentHud());
+    if (!live && !menuOpen) return;
+    if (!hud::Begin(hud::Game, menuOpen, live)) {
+        hud::End();
         return;
     }
-    HudTitle(ICON_TIMER, "Game");
-    if (!any) ImGui::TextDisabled("Generator timers and your potions show here in games");
+    const game::GameHud h = hud::Sample() ? sample::GameHud(GetTickCount64()) : game::CurrentHud();
+    const bool any = anyIn(h);
+    hud::Header();
+    if (!any) hud::Empty("Generator timers and your potions show here in games");
     if (any && ImGui::BeginTable("game", 3, ImGuiTableFlags_SizingFixedFit)) {
         auto gen = [](const char* name, const ImVec4& color, const game::Generator& g) {
             if (!g.count && !g.estimated) return;
@@ -71,7 +76,7 @@ void DrawGameHud(bool menuOpen) {
         }
         ImGui::EndTable();
     }
-    EndHud();
+    hud::End();
 }
 
 }  // namespace goose::ui

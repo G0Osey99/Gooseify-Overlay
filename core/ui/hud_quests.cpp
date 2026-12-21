@@ -1,6 +1,8 @@
 // Your Bed Wars quests, in lobbies.
 #include "ui/screens.h"
+#include "ui/hud.h"
 #include "ui/icons.h"
+#include "ui/sample.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -33,18 +35,18 @@ namespace goose::ui {
 void DrawQuests(bool menuOpen) {
     const auto place = chat::CurrentPlace();
     if (place == chat::Place::Game && !menuOpen) return;
-    const quests::View v = quests::Get();
-    const ImVec2 pos{10, 560};
-    if (!BeginHud("Quests", &pos, menuOpen)) {
-        EndHud();
+    quests::View v = quests::Get();
+    if (!hud::Begin(hud::Quests, menuOpen, v.ready)) {
+        hud::End();
         return;
     }
+    if (hud::Sample()) v = sample::Quests();
     int done = 0;
     for (const auto& q : v.quests) done += q.status == quests::Quest::Status::Done;
-    HudTitle(ICON_LIST_CHECKS, "Quests", v.ready ? std::to_string(done) + " / " + std::to_string(v.quests.size()) + " done" : std::string());
+    hud::Header(v.ready ? std::to_string(done) + " of " + std::to_string(v.quests.size()) + " done" : std::string());
     if (!v.ready) {
-        ImGui::TextDisabled("%s", v.status.empty() ? "Loads with Session Stats" : v.status.c_str());
-        EndHud();
+        hud::Empty(v.status.empty() ? "Loads with Session Stats" : v.status.c_str());
+        hud::End();
         return;
     }
     if (ImGui::BeginTable("quests", 2, ImGuiTableFlags_SizingFixedFit)) {
@@ -74,7 +76,7 @@ void DrawQuests(bool menuOpen) {
         }
         ImGui::EndTable();
     }
-    EndHud();
+    hud::End();
 }
 
 }  // namespace goose::ui

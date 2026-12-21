@@ -1,9 +1,26 @@
 #pragma once
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace goose {
+
+// Where a HUD sits: its distance from the screen corner it's anchored to, in pixels at 1080p (so it
+// keeps its place when the window size changes), plus its own size and opacity.
+struct HudLayout {
+    int anchor = 0;         // 0 top left, 1 top right, 2 bottom left, 3 bottom right
+    float x = 12, y = 12;   // from that corner to the HUD's nearest corner
+    float scale = 1;        // times the global HUD size
+    float opacity = 1;      // of its panel
+};
+
+// A saved arrangement: every HUD's layout and which HUDs are shown.
+struct LayoutProfile {
+    std::string name;
+    std::map<std::string, HudLayout> layouts;
+    std::map<std::string, bool> visible;
+};
 
 struct Config {
     std::string hypixelApiKey;  // stored in plain text, same as Zeachify's key file
@@ -36,6 +53,12 @@ struct Config {
     // ever saved the unbound key, the next load puts this back.
     int tabKeyUnboundFrom = 0;
     std::string logPathOverride;  // empty = auto-detect latest.log
+
+    // HUD layout (core/ui/hud.cpp), keyed by HUD: "overlay", "session", "game", "quests", "notify".
+    std::map<std::string, HudLayout> hudLayouts;
+    std::vector<LayoutProfile> layoutProfiles;  // the user's own; built-in ones live in the code
+    bool snapHuds = true;                       // snap to edges, the centre and other HUDs while dragging
+    bool reduceMotion = false;                  // no slides or fades
 
     // Appearance (core/ui/theme.cpp).
     std::string theme = "dark";  // preset: "dark", "midnight", "hypixel"
