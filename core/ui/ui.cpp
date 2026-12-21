@@ -18,7 +18,7 @@ bool g_escape = false;  // Esc pressed and claimed by HandleEscape, for the next
 }
 
 bool HandleEscape() {
-    const bool claimed = ImGui::GetIO().WantTextInput || hud::Editing() || MenuSearching();
+    const bool claimed = ImGui::GetIO().WantTextInput || NoteEditorOpen() || hud::Editing() || MenuSearching();
     if (claimed) g_escape = true;
     return claimed;
 }
@@ -26,7 +26,9 @@ bool HandleEscape() {
 void Draw(bool menuOpen, bool overlayKeyDown) {
     if (g_escape) {
         g_escape = false;
-        if (ImGui::GetIO().WantTextInput)
+        if (NoteEditorOpen())
+            CloseNoteEditor();
+        else if (ImGui::GetIO().WantTextInput)
             ImGui::ClearActiveID();  // leave the field; what was typed stays (keys still need Save)
         else if (hud::Editing())
             hud::SetEditing(false);
@@ -34,7 +36,10 @@ void Draw(bool menuOpen, bool overlayKeyDown) {
             ClearMenuSearch();
     }
     if (!menuOpen && hud::Editing()) hud::SetEditing(false);  // closing the menu ends editing
-    if (!menuOpen) columns::ShowPlayed();
+    if (!menuOpen) {
+        columns::ShowPlayed();
+        CloseNoteEditor();
+    }
     const bool editing = hud::Editing();
     if (editing) hud::EditorBackdrop();
     if (Cfg().tabMode == 2 && !editing) DrawTabList();
@@ -52,6 +57,7 @@ void Draw(bool menuOpen, bool overlayKeyDown) {
         hud::EditorChrome();
     else if (menuOpen)
         DrawMenu();
+    if (menuOpen && !editing) DrawNoteEditor();
 }
 
 }  // namespace goose::ui

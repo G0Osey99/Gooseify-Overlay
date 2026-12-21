@@ -5,7 +5,7 @@
 // Corner notifications. Push from any thread; the UI draws them.
 namespace goose::notify {
 
-enum class Kind { Party, Tagged, Bed, Trap, Potion, Count };
+enum class Kind { Party, Tagged, Bed, Trap, Potion, Invite, Count };
 const char* Name(Kind k);  // for the menu
 
 struct Item {

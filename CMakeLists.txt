@@ -89,9 +89,12 @@ add_library(gooseify_core SHARED
   core/stats/modes.cpp
   core/stats/tag_parse.cpp
   core/stats/encounters.cpp
+  core/stats/notes.cpp
   core/game/jvm.cpp
   core/game/chat.cpp
   core/game/parse.cpp
+  core/game/card.cpp
+  core/game/lookup.cpp
   core/game/autoplay.cpp
   core/game/game.cpp
   core/game/chat_reader.cpp
@@ -114,6 +117,7 @@ add_library(gooseify_core SHARED
   core/ui/hud_quests.cpp
   core/ui/hud_notify.cpp
   core/ui/menu.cpp
+  core/ui/notes.cpp
   core/ui/ui.cpp)
 set_target_properties(gooseify_core PROPERTIES OUTPUT_NAME gooseify)
 
@@ -167,9 +171,13 @@ if(GOOSE_TESTS)
     core/config.cpp
     core/util/secret.cpp
     core/game/autoplay.cpp
+    core/game/card.cpp
+    core/game/lookup.cpp
+    core/game/parse.cpp
     core/stats/hypixel.cpp
     core/stats/providers.cpp
     core/stats/encounters.cpp
+    core/stats/notes.cpp
     core/stats/calc.cpp
     core/stats/modes.cpp
     core/stats/tag_parse.cpp)

@@ -86,7 +86,7 @@ void LeaveLobby();  // drops lookups that were still waiting for that lobby
 // Whether lookups can work at all. While they can't, nothing is asked and players' state is NoKey.
 enum class KeyState { Ok, Missing, Refused };
 KeyState Key();
-// Copy of the cached stats for these names, in the same order.
+// Copy of the cached stats for these names, in the same order, with your own notes as tags (notes.h).
 std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names);
 void ClearCache();
 // Looks a player up again (after an error), dropping what's cached for them.

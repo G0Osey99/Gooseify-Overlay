@@ -25,6 +25,7 @@
 #include <windows.h>
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
+#include "stats/notes.h"
 #include "stats/providers.h"
 #include "stats/quests.h"
 #include "stats/session.h"
@@ -42,6 +43,7 @@ void DrawTagLegend(const std::vector<stats::PlayerStats>& players, float width) 
     std::vector<Entry> entries;
     for (const auto& p : players) {
         for (const auto& t : p.tags) {
+            if (t.source == notes::kSource) continue;  // your own say what they mean
             std::string text = t.legendText.empty() ? t.label : t.legendText;
             if (const size_t paren = text.find(" ("); paren != std::string::npos) text.resize(paren);
             text = t.source + ": " + text;

@@ -38,7 +38,7 @@ namespace c = controls;
 
 namespace {
 
-enum class Page { Overlay, Huds, Alerts, Automation, Services, History, Appearance, About, Debug, Count };
+enum class Page { Overlay, Huds, Alerts, Automation, Services, Notes, History, Appearance, About, Debug, Count };
 
 struct PageInfo {
     const char* icon;
@@ -51,6 +51,7 @@ const PageInfo kPages[] = {
     {ICON_BELL, "Alerts", nullptr},
     {ICON_REPEAT, "Automation", nullptr},
     {ICON_PLUG, "Services", "Data"},
+    {ICON_USER, "Notes", nullptr},
     {ICON_HISTORY, "History", nullptr},
     {ICON_PALETTE, "Appearance", "Gooseify"},
     {ICON_INFO, "About", nullptr},
@@ -104,8 +105,11 @@ void DrawOverlayPage() {
     const GameMode shown = columns::Shown().mode;
     changed |= c::Segmented("Order", "Teams together with their colour, or the biggest threat first", &Cfg().overlaySort,
                             {"Team", stats::RatioName(shown), shown == GameMode::Duels ? "Wins" : "Stars", "Tagged"});
+    changed |= c::Switch("Lobby summary", "The lobby's averages, and how many players are tagged or nicked. You aren't counted", &Cfg().lobbySummary);
     changed |= c::Switch("Compact rows", "Tighter rows here and in the tab list", &Cfg().compactRows);
-    changed |= c::Switch("Stats in chat", "A coloured [FKDR] before each player's chat line. KDR in SkyWars, WLR in Duels", &Cfg().chatTags);
+    changed |= c::Switch("Stats in chat", "A coloured [FKDR] before each player's chat line, and your own note on them. KDR in SkyWars, WLR in Duels", &Cfg().chatTags);
+
+    c::Note("Type /gs and a name in chat for anyone's stats. Only you see them");
 
     c::Section("Tab list");
     int mode = 2 - Cfg().tabMode;
@@ -208,14 +212,23 @@ void DrawAlertsPage() {
 
     static const char* kAbout[] = {
         "A party joining your lobby",
-        "A player with a warning tag from a service, once per server",
+        "A player with a warning tag from a service, or one you marked Avoid. Once per server",
         "Your bed destroyed",
         "Your trap set off, or Mining Fatigue from an enemy trap",
         "Speed, Strength, Jump Boost or Invisibility 5 seconds from running out",
+        "Someone inviting you to their party, with their stats",
     };
     c::Section("Notify me about");
     for (int i = 0; i < (int)notify::Kind::Count; ++i)
-        changed |= c::Switch(notify::Name((notify::Kind)i), i < 5 ? kAbout[i] : nullptr, &Cfg().notifyKinds[i]);
+        changed |= c::Switch(notify::Name((notify::Kind)i), i < (int)std::size(kAbout) ? kAbout[i] : nullptr, &Cfg().notifyKinds[i]);
+
+    c::Section("Party invites");
+    changed |= c::Switch("Look up who invited you", "Their Bed Wars stats, tags and your note, in your chat. You still accept or ignore the invite yourself",
+                         &Cfg().inviteStats);
+    if (Cfg().inviteStats) {
+        changed |= c::Slider("Minimum FKDR", "No notification for anyone under it. 0 for no minimum", &Cfg().inviteMinFkdr, 0.f, 20.f, "%.1f");
+        changed |= c::Slider("Minimum stars", "The same for stars. With both set, both count", &Cfg().inviteMinStars, 0.f, 1000.f, "%.0f");
+    }
     if (changed) SaveConfig();
     c::EndPage();
 }
@@ -513,6 +526,7 @@ void DrawPage(Page p) {
         case Page::Alerts: DrawAlertsPage(); break;
         case Page::Automation: DrawAutomationPage(); break;
         case Page::Services: DrawServicesPage(); break;
+        case Page::Notes: DrawNotesPage(); break;
         case Page::History: DrawHistoryPage(); break;
         case Page::Appearance: DrawAppearancePage(); break;
         case Page::About: DrawAboutPage(); break;

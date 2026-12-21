@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -24,10 +25,14 @@
 #include "core.h"
 #include "game/autoplay.h"
 #include "game/chat.h"
+#include "game/card.h"
 #include "game/game.h"
+#include "game/lookup.h"
 #include "net/http.h"
+#include "notify.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
+#include "stats/notes.h"
 #include "stats/providers.h"
 #include "util/crash.h"
 #include "util/log.h"
@@ -60,6 +65,8 @@ std::map<std::string, std::string> g_mojang;   // name -> UUID, for names whose 
 std::atomic<goose::chat::Place> g_place{goose::chat::Place::Hub};
 std::atomic<goose::stats::GameMode> g_gameMode{goose::stats::GameMode::Bedwars};
 std::vector<std::string> g_sent;  // chat lines sent by autoplay
+std::vector<std::string> g_notified;
+std::vector<std::string> g_printed;  // lines Gooseify put in chat
 
 fs::path Folder() {
     static const fs::path dir = [] {
@@ -98,8 +105,11 @@ std::string CurrentGameKey() { return "m1A"; }
 }
 namespace goose::game {
 bool ChatReadable() { return true; }
-void PrintChat(const std::string&) {}
+void PrintChat(const std::string& msg) { g_printed.push_back(msg); }
 void SendChat(const std::string& msg) { g_sent.push_back(msg); }
+}
+namespace goose::notify {
+void Push(Kind, const std::string& title, const std::string& body, unsigned) { g_notified.push_back(title + " | " + body); }
 }
 namespace goose {
 bool UnloadRequested() { return g_unload; }
@@ -194,6 +204,133 @@ bool Until(const std::string& name, const std::function<bool(const stats::Player
     return false;
 }
 bool Ok(const stats::PlayerStats& s) { return s.state == State::Ok; }
+
+// Everything printed since the last call, colour codes removed, once `done` lines are there.
+std::vector<std::string> Printed(size_t done, int ms = 4000) {
+    const auto end = GetTickCount64() + ms;
+    while (g_printed.size() < done && GetTickCount64() < end) {
+        lookup::Tick();
+        Sleep(20);
+    }
+    std::vector<std::string> out;
+    for (const auto& line : std::exchange(g_printed, {})) out.push_back(chat::StripColors(line));
+    return out;
+}
+
+void CardTests() {
+    stats::PlayerStats s;
+    s.name = "Ace";
+    s.state = State::Ok;
+    s.stars = 1184.7;
+    s.finals = 51200;
+    s.finalDeaths = 3920;
+    s.wins = 9640;
+    s.losses = 2210;
+    s.duels.types[0] = {60, 30, 100, 50, -1, 12};
+    s.tags.push_back({"Xadia", "S", "Sniper", "queues", 0xFFAA00, false});
+    auto text = [&](stats::Playing now, int seen = 0) {
+        std::string out;
+        for (const auto& line : game::card::Lines(s, now, seen)) out += chat::StripColors(line) + "|";
+        return out;
+    };
+    CHECK(text({}, 1) == "Ace in Bed Wars|1184\xE2\x9C\xAB  FKDR 13.06  WLR 4.36|Finals 51,200  Wins 9,640  BBLR 0.00  WS ?|"
+                         "Sniper from Xadia (unverified) - queues|Played together 1 time before|");
+    CHECK(text({stats::GameMode::Duels}).find("WLR 2.00  KDR 2.00|Wins 60  Kills 100  WS ?  Best 12|") != std::string::npos);
+    s.tags[0].reason = "two\nlines \xF0\x9F\x98\x80!";
+    CHECK(text({}).find("- two lines ?!|") != std::string::npos);
+    // An invite has what you wrote about them, but not the services' reasons.
+    s.tags.insert(s.tags.begin(), notes::AsTag({"Ace", "", notes::Mark::None, "guild mate"}));
+    const std::string invite = chat::StripColors(game::card::InviteLine(s, "invited you"));
+    CHECK(invite.find("Your note (guild mate)  Sniper (unverified)") != std::string::npos && invite.find("two") == std::string::npos);
+    s.tags.erase(s.tags.begin());
+    s.state = State::Error;
+    s.error = "Hypixel is down";
+    CHECK(text({}).rfind("Ace couldn't be looked up (Hypixel is down)|", 0) == 0);
+}
+
+void LookupTests() {
+    g_printed.clear();
+    lookup::Command("");
+    CHECK(Printed(1).size() == 1);
+    lookup::Command("Asked");
+    lookup::Command("asked");  // already on its way
+    const auto card = Printed(3);
+    CHECK(card.size() >= 3 && card[0] == "Asked in Bed Wars");
+    CHECK(std::count(card.begin(), card.end(), "Asked in Bed Wars") == 1);
+
+    // A failure from before is tried again.
+    Fail("hypixel/Broken", 404);
+    lookup::Command("Broken");
+    const auto broken = Printed(1, 15000);
+    CHECK(broken.size() == 1 && broken[0].rfind("Broken couldn't", 0) == 0);
+    Fail("hypixel/Broken", 0);
+    lookup::Command("Broken");
+    CHECK(Printed(3).size() >= 3);
+
+    // Party invites: 10 FKDR, no stars.
+    lookup::Invite("Asked", "");
+    auto line = Printed(1);
+    CHECK(line.size() == 1 && line[0].rfind("Asked invited you  0", 0) == 0 && line[0].find("FKDR 10.00") != std::string::npos);
+    CHECK(g_notified.size() == 1 && g_notified[0].rfind("Asked invited you | 0", 0) == 0);
+    Cfg().inviteMinFkdr = 10;
+    lookup::Invite("Asked", "");
+    CHECK(Printed(1).size() == 1 && g_notified.size() == 2);
+    Cfg().inviteMinStars = 100;  // both count
+    lookup::Invite("Asked", "Host");
+    line = Printed(2);
+    CHECK(line.size() == 2 && g_notified.size() == 2);
+    CHECK(std::count_if(line.begin(), line.end(), [](auto& l) { return l.find("under your minimum") != std::string::npos; }) == 1);
+    CHECK(std::count_if(line.begin(), line.end(), [](auto& l) { return l.rfind("Host leads that party", 0) == 0; }) == 1);
+    Cfg().inviteStats = false;
+    lookup::Invite("Asked", "");
+    CHECK(Printed(1, 300).empty());
+    Cfg().inviteStats = true;
+    Cfg().inviteMinFkdr = Cfg().inviteMinStars = 0;
+}
+
+void NoteTests() {
+    using notes::Mark;
+    CHECK(!notes::Find("Foe"));
+    notes::Set({"Foe", "", Mark::Avoid, "teams with others"});
+    notes::Set({"Pal", "id-Pal", Mark::Good});
+    notes::Set({"Nobody", "", Mark::None, ""});  // says nothing: not a note
+    CHECK(notes::Count() == 2);
+    CHECK(notes::Find("foe") && notes::Find("foe")->mark == Mark::Avoid);
+
+    // By account once it's known: it follows a new name, and whoever takes the old one starts clean.
+    CHECK(notes::Find("Foe", "id-1"));
+    CHECK(notes::Find("Renamed", "id-1") && notes::Find("Renamed", "id-1")->text == "teams with others");
+    CHECK(!notes::Find("Foe", "id-2"));
+    CHECK(!notes::Find("Foe"));
+    CHECK(!notes::Find("Pal", "id-other"));
+
+    notes::Set({"Renamed", "", Mark::None, "sorted it out"});  // replaces it, and keeps the account
+    CHECK(notes::Count() == 2);
+    CHECK(notes::Find("Renamed")->uuid == "id-1");
+    CHECK(notes::All("SORTED").size() == 1);
+    notes::Set({"Odd", "", Mark::None, "bad \xFF byte"});  // unreadable text mustn't lose the rest
+    notes::Load();
+    CHECK(notes::Count() == 3);
+    CHECK(notes::Find("Pal")->mark == Mark::Good);
+    notes::Remove({"Odd"});
+    CHECK(notes::Count() == 2);
+
+    // As a tag, ahead of the others; "avoid" is the only one that's a warning.
+    stats::PlayerStats s;
+    s.name = "Pal";
+    s.tags.push_back({"Urchin", "S"});
+    CHECK(!notes::OwnTag(s));
+    notes::AddTag(s);
+    CHECK(s.tags.size() == 2 && notes::OwnTag(s) && notes::OwnTag(s)->info);
+    CHECK(!notes::AsTag({"x", "", Mark::Avoid}).info);
+    CHECK(notes::OwnTag(Of("Pal")) != nullptr);  // even before they're looked up
+
+    std::ofstream(Folder() / "notes.json") << "[{\"name\": ";  // cut short: kept, not overwritten
+    notes::Load();
+    int kept = 0;
+    for (const auto& f : fs::directory_iterator(Folder())) kept += f.path().filename().string().rfind("notes.damaged-", 0) == 0;
+    CHECK(kept == 1);
+}
 
 void ConfigTests() {
     const auto file = Folder() / "config.json";
@@ -480,6 +617,7 @@ void StatsTests() {
     CHECK(Until("Flaky", [](auto& s) { return s.pingAvg == -1; }));
 
     LobbyTests();
+    LookupTests();
 
     // A refused key stops all lookups until there's a new one. Stats already loaded stay.
     auto noKey = [](const stats::PlayerStats& s) { return s.state == State::NoKey; };
@@ -519,6 +657,8 @@ void StatsTests() {
 int main() {
     ConfigTests();
     EncounterTests();
+    NoteTests();
+    CardTests();
     AutoplayTests();
     StatsTests();
     std::error_code ec;

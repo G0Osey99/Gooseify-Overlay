@@ -11,6 +11,7 @@
 #include "stats/hypixel.h"
 #include "stats/providers.h"
 #include "stats/encounters.h"
+#include "stats/notes.h"
 #include "stats/session.h"
 #include "util/crash.h"
 #include "util/log.h"
@@ -46,6 +47,7 @@ void Run(HMODULE self) {
     stats::SetApiKey(Cfg().hypixelApiKey);
     stats::providers::ApplyConfig();
     encounters::Start();
+    crash::Guard("notes", notes::Load);
     logwatch::SetPathOverride(Cfg().logPathOverride);
 
     if (!jvm::Init()) GLOG("no JavaVM found; is this really Minecraft?");

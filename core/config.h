@@ -53,7 +53,11 @@ struct Config {
     int notifyCorner = 1;          // where they start before you move them: 0 top left, 1 top right, 2/3 bottom
     float notifyX = -1, notifyY = -1;  // where you dragged them: top-left as a fraction of the screen; -1 unset
     float notifySeconds = 5.0f;
-    bool notifyKinds[5] = {true, true, true, true, true};
+    bool notifyKinds[6] = {true, true, true, true, true, true};
+
+    // Party invites: who they're from, looked up for you. Never answered for you.
+    bool inviteStats = true;
+    float inviteMinFkdr = 0, inviteMinStars = 0;  // under either: no notification
     // The player-list key's real code while Gooseify has it unbound; 0 when it isn't. If the game
     // ever saved the unbound key, the next load puts this back.
     int tabKeyUnboundFrom = 0;
@@ -67,6 +71,7 @@ struct Config {
     std::vector<std::string> duelsColumns{"seen", "title", "wins", "wlr", "best", "tags"};
     std::vector<std::string> duelsTabColumns{"hp", "title", "wins", "wlr", "best", "ping", "tags"};
     int overlaySort = 0;      // 0 by team, 1 by the mode's ratio, 2 by stars (wins in Duels), 3 tagged players first
+    bool lobbySummary = true;  // the overlay's line of lobby averages, tagged and nicked players
     bool compactRows = false;  // tighter rows in the overlay and tab list
     float fkdrSteps[4] = {1, 3, 5, 10};          // where FKDR's colour changes, low to high
     float starSteps[4] = {100, 300, 500, 1000};  // the same for stars

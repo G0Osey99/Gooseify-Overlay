@@ -34,8 +34,6 @@ void ApplyTags(JNIEnv* env);
 void ShutdownChatReader(JNIEnv* env);
 
 // tab_stats.cpp: stars and FKDR added to the game's own tab list (tab mode 1).
-const char* RatioColor(stats::GameMode mode, double v);  // section-sign colour code
-const char* StarColor(stats::GameMode mode, double stars);
 void UpdateTab(JNIEnv* env);
 void ClearTab(JNIEnv* env);  // puts everyone's name back
 

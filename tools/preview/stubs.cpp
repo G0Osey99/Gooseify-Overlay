@@ -14,6 +14,7 @@
 #include "notify.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
+#include "stats/notes.h"
 #include "stats/providers.h"
 #include "stats/quests.h"
 #include "stats/session.h"
@@ -71,6 +72,27 @@ std::vector<Entry> Recent(const std::string&, size_t) {
 int TimesBefore(const std::string& name, const std::string&) { return name == "Larkspur_" ? 4 : name == "EmberVale" ? 1 : 0; }
 }  // namespace goose::encounters
 
+namespace goose::notes {
+std::optional<Note> Find(const std::string& name, const std::string&) {
+    for (const auto& n : All())
+        if (n.name == name) return n;
+    return std::nullopt;
+}
+void Set(Note) {}
+void Remove(const Note&) {}
+std::vector<Note> All(const std::string&) {
+    return {{"tidewater", "", Mark::Good, "Rushes well, talks in party chat", 1766300000},
+            {"Mossbank", "", Mark::Avoid, "Left mid-game twice", 1766200000},
+            {"quietfern", "", Mark::None, "Friend of a guild mate", 1765000000}};
+}
+size_t Count() { return 3; }
+stats::Tag AsTag(const Note& n) {
+    const bool avoid = n.mark == Mark::Avoid, good = n.mark == Mark::Good;
+    return {"You", avoid ? "Avoid" : good ? "Good" : "Note", avoid ? "Avoid" : good ? "Good teammate" : "Your note", n.text,
+            avoid ? 0xFF5555u : good ? 0x55FF55u : 0x55FFFFu, true, !avoid};
+}
+}  // namespace goose::notes
+
 namespace goose::game {
 bool ChatReadable() { return true; }
 const GameHud& CurrentHud() {
@@ -105,7 +127,7 @@ void SetPathOverride(const std::string&) {}
 namespace goose::notify {
 std::vector<Item> Active(unsigned long long now, unsigned long long) { return ui::sample::Notifications(now); }
 const char* Name(Kind k) {
-    static const char* n[] = {"Parties joining", "Tagged players", "Bed destroyed", "Trap set off", "Potions running out"};
+    static const char* n[] = {"Parties joining", "Tagged players", "Bed destroyed", "Trap set off", "Potions running out", "Party invites"};
     return n[(int)k];
 }
 void Push(Kind, const std::string&, const std::string&, unsigned) {}
@@ -126,6 +148,7 @@ void ClearCache() {}
 void Retry(const std::string&) {}
 void Request(const std::string&, Priority) {}
 KeyState g_previewKey = KeyState::Ok;  // set by main
+bool g_previewLoaded = false;          // nobody still loading
 KeyState Key() { return g_previewKey; }
 void SetApiKey(const std::string&) {}
 std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
@@ -136,6 +159,7 @@ std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
         s.name = n;
         for (const auto& l : lobby)
             if (l.name == n) s = l;
+        if (g_previewLoaded && s.state == State::Pending) s.state = State::Ok;
         out.push_back(s);
     }
     return out;

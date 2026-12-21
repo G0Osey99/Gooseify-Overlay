@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -23,7 +24,9 @@
 #include "game/chat.h"
 #include "game/jvm.h"
 #include "game/internal.h"
+#include "game/lookup.h"
 #include "game/mappings.h"
+#include "game/parse.h"
 #include "notify.h"
 #include "stats/hypixel.h"
 #include "stats/session.h"
@@ -96,6 +99,8 @@ std::mutex g_queueMu;
 std::deque<std::string> g_printQueue;
 std::deque<std::string> g_sendQueue;  // lines to send as the player (guarded by g_queueMu)
 ULONGLONG g_lastSend = 0;
+std::atomic<bool> g_typingCommand{false};  // the open chat box holds /gs
+std::atomic<ULONGLONG> g_enterAt{0};       // when Enter was pressed on it; 0: it wasn't
 std::atomic<int> g_screenRequest{0};  // 0 none, 1 open, 2 close
 
 // A descriptor written with MCP class names, rewritten with Notch names for vanilla.
@@ -261,6 +266,40 @@ void HandleScreenRequest(JNIEnv* env) {
     }
 }
 
+// What's typed in the open chat box, or nothing if chat isn't open.
+std::optional<std::string> TypedInChat(JNIEnv* env) {
+    if (!g_cls[GuiChat] || !Has(currentScreen) || !Has(chatInput) || !Has(fieldText)) return std::nullopt;
+    jobject screen = env->GetObjectField(g_mc, g_fld[currentScreen]);
+    if (Failed(env) || !screen || !env->IsInstanceOf(screen, g_cls[GuiChat])) return std::nullopt;
+    jobject field = env->GetObjectField(screen, g_fld[chatInput]);
+    if (Failed(env) || !field) return std::nullopt;
+    auto text = static_cast<jstring>(env->CallObjectMethod(field, g_meth[fieldText]));
+    if (Failed(env) || !text) return std::nullopt;
+    return JavaString(env, text);
+}
+
+// /gs <name>, typed in the game's chat. The game takes typed keys in 20 times a second, so after Enter
+// this waits a moment for the last letters, then reads the name and closes the chat like the game would.
+void WatchChatBox(JNIEnv* env) {
+    const auto typed = TypedInChat(env);
+    const auto command = typed ? chat::LookupCommand(*typed) : std::nullopt;
+    g_typingCommand = command.has_value() && Has(displayGuiScreen);
+    const ULONGLONG enter = g_enterAt;
+    if (!enter || GetTickCount64() - enter < 150) return;
+    g_enterAt = 0;
+    if (!g_typingCommand) return;  // closed or changed in the meantime
+    g_typingCommand = false;
+    if (Has(addToSentMessages)) {  // so the up arrow brings it back
+        if (jobject chatGui = ChatGui(env)) {
+            env->CallVoidMethod(chatGui, g_meth[addToSentMessages], env->NewStringUTF(typed->c_str()));
+            Failed(env);
+        }
+    }
+    env->CallVoidMethod(g_mc, g_meth[displayGuiScreen], static_cast<jobject>(nullptr));
+    Failed(env);
+    lookup::Command(*command);
+}
+
 void ReadFramebuffer(JNIEnv* env) {
     g_framebuffer = -1;
     if (!Has(getFramebuffer) || !Has(framebufferObject)) return;
@@ -275,7 +314,7 @@ void Tick() {
     JNIEnv* env = jvm::GameEnv();
     if (!env) return;
     // We're not inside a native method, so the JVM never frees our local refs: scope them per frame.
-    if (env->PushLocalFrame(64) != JNI_OK) {
+    if (env->PushLocalFrame(96) != JNI_OK) {
         Failed(env);
         return;
     }
@@ -293,6 +332,8 @@ void Tick() {
             PollChat(env);
             ApplyTags(env);
         }
+        crash::Guard("chat box", [&] { WatchChatBox(env); });
+        crash::Guard("lookup", lookup::Tick);
         PrintQueued(env);
         crash::Guard("autoplay", [] { autoplay::Tick(); });
         SendQueued(env);
@@ -340,6 +381,13 @@ void PrintChat(const std::string& msg) {
 void SendChat(const std::string& msg) {
     std::lock_guard lock(g_queueMu);
     if (g_sendQueue.size() < 8) g_sendQueue.push_back(msg);
+}
+
+bool TakeEnter() {
+    if (!g_typingCommand) return false;
+    ULONGLONG none = 0;
+    g_enterAt.compare_exchange_strong(none, GetTickCount64());  // held down, it repeats: the first counts
+    return true;
 }
 
 void SetMenuScreen(bool open) { g_screenRequest = open ? 1 : 2; }

@@ -8,6 +8,7 @@
 #include "config.h"
 #include "game/chat.h"
 #include "imgui_internal.h"
+#include "stats/notes.h"
 #include "stats/session.h"
 #include "ui/icons.h"
 #include "ui/theme.h"
@@ -34,7 +35,7 @@ const std::vector<Column>& All() {
         {"ws", "WS", "Winstreak", false, kBed | kDuels},
         {"best", "Best WS", "Best winstreak", false, kDuels},
         {"ping", "Ping", "Ping (Bordic)"},
-        {"tags", "Tags", "Blacklist tags"},
+        {"tags", "Tags", "Tags: the services' and your own notes"},
     };
     return all;
 }
@@ -65,7 +66,8 @@ void ShowPlayed() { g_shown = -1; }
 std::vector<const Column*> Visible(stats::GameMode mode, bool tab) {
     const Config& c = Cfg();
     const bool monthly = !c.urchinKey.empty() && c.urchinMonthly;
-    const bool tags = !c.urchinKey.empty() || !c.xadiaKey.empty() || !c.watcherKey.empty() || !c.bordicKey.empty();
+    const bool tags = !c.urchinKey.empty() || !c.xadiaKey.empty() || !c.watcherKey.empty() || !c.bordicKey.empty() ||
+                      notes::Count() > 0;
     // Below 720p the overlay would cover half the screen: leave out the totals, keep the ratios.
     const bool small = !tab && Font().height > 0 && Font().height < 720;
     std::vector<const Column*> out;
@@ -239,12 +241,48 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, const stats
     }
 }
 
+void DrawSummary(const Summary& lobby, stats::GameMode mode) {
+    if (!lobby.known && !lobby.tagged && !lobby.nicked) return;
+    const float gap = ImGui::GetFontSize() * 0.9f, inner = ImGui::GetFontSize() * 0.35f;
+    bool first = true;
+    auto next = [&](float space) {
+        if (!first) ImGui::SameLine(0, space);
+        first = false;
+    };
+    if (lobby.known) {
+        next(0);
+        ImGui::TextColored(T().textDim, "Average");
+        next(gap);
+        const bool duels = mode == stats::GameMode::Duels;
+        ImGui::TextColored(duels ? T().text : StarColor(mode, lobby.experience), "%.0f", lobby.experience);
+        next(inner);
+        ImGui::TextColored(T().textDim, duels ? "wins" : "stars");
+        next(gap);
+        ImGui::TextColored(RatioColor(mode, lobby.ratio), "%.2f", lobby.ratio);
+        next(inner);
+        ImGui::TextColored(T().textDim, "%s", stats::RatioName(mode));
+    }
+    if (lobby.tagged) {
+        next(gap);
+        ImGui::TextColored(T().bad, "%d tagged", lobby.tagged);
+    }
+    if (lobby.nicked) {
+        next(gap);
+        ImGui::TextColored(T().caution, "%d nicked", lobby.nicked);
+    }
+}
+
 void DrawTeams(const std::vector<Team>& teams, stats::GameMode mode) {
     if (teams.empty()) return;
     const float gap = ImGui::GetFontSize() * 0.9f, inner = ImGui::GetFontSize() * 0.35f;
     ImGui::TextColored(T().textDim, "Teams");
     for (const Team& t : teams) {
         ImGui::SameLine(0, gap);
+        if (t.strongest) {
+            ImGui::TextColored(T().caution, ICON_TROPHY);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Strongest team, by %s and %s", stats::RatioName(mode), mode == stats::GameMode::Duels ? "wins" : "stars");
+            ImGui::SameLine(0, inner);
+        }
         const ImVec2 from = ImGui::GetCursorScreenPos();
         ImGui::PushFont(FontFor(Font().hudStrong));
         // Duels don't all have team letters.

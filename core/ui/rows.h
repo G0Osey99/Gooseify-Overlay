@@ -27,9 +27,20 @@ struct Team {
     int players = 0, known = 0;  // known: with stats, so in the average
     double ratio = 0;            // average of the known players' (FKDR; WLR in Duels)
     bool self = false;           // yours
+    double experience = 0;       // average stars (wins in Duels)
+    double strength = 0;         // average of ratio squared times experience: long experience at a poor ratio counts for little
+    bool strongest = false;      // the lobby's best team, once nobody's stats are still loading
 };
-// The biggest threat first. Empty unless some team has more than one player: with teams of one it
+// The biggest threat (strength) first. Empty unless some team has more than one player: with teams of one it
 // would only repeat the table. Empty in SkyWars too, where every enemy has the same colour.
 std::vector<Team> Teams(const std::vector<Row>& rows, const stats::Playing& now = {});
+
+// The lobby at a glance, without you in it.
+struct Summary {
+    int players = 0, known = 0;         // known: with stats, so in the averages
+    double ratio = 0, experience = 0;   // averages: FKDR and stars (KDR in SkyWars; WLR and wins in Duels)
+    int tagged = 0, nicked = 0;         // tagged: with a verified warning, or your own "avoid"
+};
+Summary Summarize(const std::vector<Row>& rows, const stats::Playing& now = {});
 
 }  // namespace goose::ui::columns

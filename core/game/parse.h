@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -13,6 +14,18 @@ namespace goose::chat {
 std::string ChatSender(const std::string& plain);
 // Party, guild and direct messages. Hypixel shows real names in these even in pregame lobbies.
 bool PrivateChat(const std::string& plain);
+
+// What's typed in chat, if it's Gooseify's lookup command: "/gs Name" gives "Name", and "/gs" or something
+// that can't be a name gives "". Nothing for any other text.
+std::optional<std::string> LookupCommand(const std::string& typed);
+
+// A party invite: "[MVP+] Name has invited you to join their party!", or "... join [VIP] Leader's party!"
+// from someone in it. Hypixel puts it between lines of dashes in one message.
+struct PartyInvite {
+    std::string from;
+    std::string leader;  // "" when it's their own party
+};
+std::optional<PartyInvite> ReadPartyInvite(const std::string& plain);
 
 // What the sidebar says, from its lines and title (colour codes and non-ASCII removed).
 struct Sidebar {

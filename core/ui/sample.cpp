@@ -69,7 +69,8 @@ std::vector<stats::PlayerStats> Lobby() {
     }
     out[2].tags.push_back({"Urchin", "S", "Sniper", "queues into streamers", 0xFFAA00});
     out[4].tags.push_back({"Watcher", "BC", "Blatant cheater", "killaura", 0xFF5555});
-    out[4].state = stats::State::Ok;
+    out[4].tags.insert(out[4].tags.begin(), {"You", "Avoid", "Avoid", "left mid-game twice", 0xFF5555});
+    out[3].tags.push_back({"You", "Good", "Good teammate", "", 0x55FF55, true, true});
     out[5].state = stats::State::Nicked;
     out[7].state = stats::State::Pending;
     out[1].state = stats::State::Error;

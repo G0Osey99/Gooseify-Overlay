@@ -62,6 +62,30 @@ void ChatSenderTests() {
     CHECK_EQ(chat::ChatSender("Protect your bed and destroy the enemy beds."), std::string());
 }
 
+void PartyInviteTests() {
+    using chat::ReadPartyInvite;
+    const std::string dashes(53, '-'), more = "\nYou have 60 seconds to accept. Click here to join!\n" + dashes;
+    const auto own = ReadPartyInvite(dashes + "\n[MVP+] Larkspur_ has invited you to join their party!" + more);
+    CHECK(own && own->from == "Larkspur_" && own->leader.empty());
+    const auto other = ReadPartyInvite(dashes + "\nEmberVale has invited you to join [VIP] Mossbank's party!" + more);
+    CHECK(other && other->from == "EmberVale" && other->leader == "Mossbank");
+    CHECK(!ReadPartyInvite("[MVP+] Troll: Larkspur_ has invited you to join their party!"));  // someone saying it
+    CHECK(!ReadPartyInvite("[MVP+] Larkspur_ has invited Mossbank to the party! They have 60 seconds to accept."));
+    CHECK(!ReadPartyInvite(""));
+}
+
+void LookupCommandTests() {
+    using chat::LookupCommand;
+    CHECK_EQ(LookupCommand("/gs Larkspur_").value_or("-"), std::string("Larkspur_"));
+    CHECK_EQ(LookupCommand(" /GS   Larkspur_  ").value_or("-"), std::string("Larkspur_"));
+    CHECK_EQ(LookupCommand("/gs").value_or("-"), std::string());
+    CHECK_EQ(LookupCommand("/gs two names").value_or("-"), std::string());
+    CHECK_EQ(LookupCommand("/gs seventeen_letters").value_or("-"), std::string());
+    CHECK(!LookupCommand("/gsmith Larkspur_"));  // the server's
+    CHECK(!LookupCommand("gg /gs Larkspur_"));
+    CHECK(!LookupCommand(""));
+}
+
 void SidebarTests() {
     using chat::Place, chat::ReadSidebar;
     CHECK(ReadSidebar({}).place == Place::Unknown);
@@ -306,6 +330,23 @@ void RowTests() {
     CHECK_EQ(teams[0].known, 1);
     CHECK_EQ(teams[1].ratio, 5.0);
     CHECK(teams[1].self && !teams[0].self);
+    CHECK(teams[0].strongest && !teams[1].strongest);
+    // Stars count too: 9 FKDR at 100 stars is no match for 8 at 900.
+    const auto veteran = player(Ok, 8, 900);
+    const std::vector<Row> close = {{&strong, nullptr, 'c'}, {&strong, nullptr, 'c'}, {&veteran, nullptr, '9'}, {&veteran, nullptr, '9'}};
+    CHECK_EQ(Teams(close)[0].team, '9');
+    auto unsure = close;
+    unsure.push_back({&waiting, nullptr, 'a'});
+    CHECK(!Teams(unsure)[0].strongest);  // someone's still loading
+    CHECK(!Teams({{&weak, nullptr, 'c'}, {&weak, nullptr, 'c'}, {&weak, nullptr, '9'}})[0].strongest);  // level
+
+    const auto lobby = Summarize({{&strong, nullptr, 0, 0, true}, {&weak}, {&veteran}, {&nick}, {&waiting}});
+    CHECK_EQ(lobby.players, 4);  // not you
+    CHECK_EQ(lobby.known, 2);
+    CHECK_EQ(lobby.ratio, 4.5);
+    CHECK_EQ(lobby.experience, 900.0);
+    CHECK(lobby.tagged == 1 && lobby.nicked == 1);
+    CHECK_EQ(Summarize({}).known, 0);
     CHECK(Teams({{&weak, nullptr, 'c', 'R'}, {&strong, nullptr, '9', 'B'}}).empty());  // solos
 
     // Each mode by its own figures.
@@ -476,6 +517,8 @@ void BordicTests() {
 int main() {
     StripColorsTests();
     ChatSenderTests();
+    PartyInviteTests();
+    LookupCommandTests();
     SidebarTests();
     SidebarTitleTests();
     DuelTypeTests();

@@ -11,6 +11,7 @@
 #include "game/autoplay.h"
 #include "game/parse.h"
 #include "game/game.h"
+#include "game/lookup.h"
 #include "notify.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
@@ -142,6 +143,13 @@ void OnMessage(const std::string& text, int tick) {
     if (autoplay::OnLocraw(msg)) return;
     CountForSession(msg);
     NotifyFromChat(msg);
+    // latest.log splits the message up, so invites are only seen in the game's own chat.
+    if (tick >= 0) {
+        if (const auto invite = ReadPartyInvite(msg)) {
+            lookup::Invite(invite->from, invite->leader);
+            return;
+        }
+    }
 
     // A party is moved into the pregame lobby together, so its members' join lines share a tick.
     // The names are scrambled by Hypixel here, but the count is all we need.

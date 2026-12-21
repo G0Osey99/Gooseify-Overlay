@@ -67,6 +67,7 @@ void DrawOverlay(bool menuOpen) {
     if (rows.empty())
         hud::Empty(chat::CurrentPlace() == chat::Place::Pregame ? "Players fill in when the game starts, or type /who"
                                                                 : "Players fill in when a game starts");
+    if (Cfg().lobbySummary) columns::DrawSummary(columns::Summarize(rows, now), now.mode);
     if (!parties.empty()) {
         std::string line = "Parties:";
         for (const auto& p : parties) line += " " + std::to_string(p.size) + (p.size == 2 ? "?" : "") + (p.includesYou ? " (you)" : "");
@@ -88,6 +89,14 @@ void DrawOverlay(bool menuOpen) {
         for (const auto& r : rows) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
+            // With the menu open, right-clicking a row opens your note on that player.
+            const float top = ImGui::GetCursorScreenPos().y - ImGui::GetStyle().CellPadding.y;
+            const float bottom = top + ImGui::GetTextLineHeight() + ImGui::GetStyle().CellPadding.y * 2;
+            const float mouse = ImGui::GetIO().MousePos.y;
+            if (menuOpen && !sampled && !r.self && mouse >= top && mouse < bottom && ImGui::IsWindowHovered()) {
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(T().rowStripe));
+                if (ImGui::IsMouseClicked(1)) OpenNoteEditor(r.s->name, r.s->state == stats::State::Ok ? r.s->uuid : "");
+            }
             columns::TeamStripe(r.team);
             if (r.letter) {  // the team's letter as well as its colour, as in the game's tab list
                 ImGui::PushFont(FontFor(Font().hudStrong));
@@ -98,6 +107,7 @@ void DrawOverlay(bool menuOpen) {
             if (r.self) ImGui::PushFont(Font().hudStrong);
             ImGui::TextColored(r.self ? T().textBright : T().text, "%s", r.s->name.c_str());
             if (r.self) ImGui::PopFont();
+            else if (menuOpen && !sampled && ImGui::IsItemHovered()) ImGui::SetTooltip("Right-click to write a note");
             columns::DrawCells(r, cols, now, menuOpen);
         }
         ImGui::EndTable();
