@@ -1,0 +1,127 @@
+# Gooseify — roadmap (M5 onward)
+
+Decided 2026-12-21: Gooseify is for a **public release** with **no backend**. The UI refresh goes **clean modern dark**. After Bed Wars come **SkyWars and Duels**. **Clips and the backend are cut.** M0–M4 are done (see [SPEC.md](SPEC.md)). This splits the old catch-all M5 into smaller milestones, puts a foundations pass in front of the UI refresh, and gives the refresh its own milestone.
+
+Order and why:
+
+1. **M5 — Finish Extras** — close out what's half-done so nothing lingers.
+2. **M6 — Foundations** — split the UI code and add the plumbing the refresh needs. Cheap now, expensive later.
+3. **M7 — UI refresh** — the big one. New look, new menu, HUD editor, themes.
+4. **M8 — SkyWars and Duels** — stats for the next two modes, built on the new UI.
+5. **M9 — Lobby tools** — party finder, player notes, map dodge, lookups.
+6. **M10 — Public release** — launcher app, updates, signing, docs for players.
+
+Features added after M6 use the new design system, so they don't need restyling in M7.
+
+---
+
+## M5 — Finish Extras
+
+What's left from M5, minus themes (now in M7) and clips and the backend (now M11 and M12).
+
+- **Trap alerts tuned** to Hypixel's exact chat wording (trap set off, which trap). The trap lines being logged now are the input.
+- **AutoGG / AutoGL**: one line at game end or start, with an optional delay and custom text. One message per game, never repeated.
+- **Auto requeue**: `/play` the same mode after you're eliminated or the game ends. Off by default, with a toggle and a cancel key.
+- **Quests HUD**: Bed Wars daily and weekly quests and how far along each one is, from the API.
+- **Notch mappings** (left over from M3): vanilla and OptiFine read chat through JNI, not from `latest.log`.
+
+**Done when** every M5 item in SPEC.md is either shipped or has moved to a later milestone, and vanilla and OptiFine show **Game** as the chat source in the Debug tab.
+
+## M6 — Foundations
+
+Nothing new for players here. This makes M7 and everything after it faster and safer.
+
+- **Split `ui.cpp`** (1,000+ lines) into one file per screen (`menu/`, `hud/overlay`, `hud/session`, `hud/game`, `hud/notify`, `tablist`) plus a shared `ui/widgets` and `ui/theme`. Split `game.cpp` the same way (sidebar, tab list, generators, effects, screen).
+- **Design tokens**: every colour, spacing, radius and font size the code repeats today (`{0.07f, 0.07f, 0.09f, 0.9f}` appears in several places) moves into one `Theme` struct. M7 changes values here, not at every call site.
+- **Config versioning**: a `version` field and migrations, so renaming or moving settings in M7 doesn't break existing configs. Also, settings are written atomically (temp file, then rename).
+- **Stats disk cache**: stats are kept between injects with a time limit (e.g. 30 min), so a re-inject doesn't fetch the whole lobby again. Hypixel's rate-limit headers are respected, with backoff.
+- **Tests**: a small `ctest` target for the pure functions: chat-line parsing, star level, sidebar → place, tag parsing per service. These parsers break when Hypixel changes its wording, so they're worth protecting.
+- **CI**: a GitHub Actions Windows build that produces a zipped Release on each push. A version number (git describe) shows in the menu and the log.
+
+**Done when** `ui.cpp` is gone, no colour literals remain outside `theme`, and CI is green.
+
+## M7 — UI refresh
+
+Goal: Gooseify should look like a designed product, not a styled ImGui demo, on every launcher and every resolution.
+
+### 7.1 Direction (before any code)
+- **Clean modern dark** (like Lunar or Discord): flat dark panels, one accent colour, a modern sans-serif font, quiet borders, smooth but short motion. Next, settle the type scale, spacing, corner radius and how panels sit over the game.
+- **Mock the menu and the main HUDs in Figma first**, then build. Changes are much cheaper in mocks than in C++.
+- A Gooseify mark (logo or wordmark) for the menu header, the launcher and releases.
+
+### 7.2 Type and icons
+- **Ship our own fonts** in the DLL (e.g. Inter or Geist for the UI, a monospace face for numbers) instead of relying on Segoe UI from `C:\Windows\Fonts`. They look the same on every PC.
+- Numbers use tabular figures so columns don't jitter as they change.
+- **Icon font** (a Lucide subset) for menu navigation, toggles and HUD headers.
+- Fonts are rasterised at the actual screen scale, and re-rasterised when the window size changes, so text stays sharp at every HUD size.
+
+### 7.3 Menu redesign
+- **Sidebar navigation** replaces the tab bar, with icons and groups: *Overlay*, *HUDs*, *Alerts*, *Services*, *History*, *Appearance*, *About*. Debug moves behind a developer toggle.
+- **Real controls**: switches instead of checkboxes, segmented controls for modes (tab-list mode), a key binder, colour swatches, and a short description under each setting.
+- **Settings search** at the top.
+- **Live previews**: changing a HUD setting shows the HUD with sample data right away, even outside a game.
+- **Motion**: the menu fades and slides open, hover and press states ease in and out, and notifications slide in. Everything is short (120–200 ms), and a *Reduce motion* setting turns it off.
+- **First-run setup**: a guide for the API key (paste, test, explain what it's for), the optional services and the menu key. It replaces the bare key field.
+
+### 7.4 HUD system
+- **One HUD component** that every HUD uses: a header (icon, title, detail), rows and an empty state. The overlay, Session Stats, Game HUD, notifications and tab list then look alike without copying code.
+- **HUD editor mode**: a button in the menu dims the game and shows every HUD with sample data. HUDs snap to screen edges, the centre and each other, show alignment guides, and are anchored to the nearest corner so they stay in place when the window size changes. Each HUD has its own scale, opacity and *Reset position*.
+- **Layout profiles** (e.g. *Streaming*, *Minimal*).
+
+### 7.5 Stats overlay and tab list
+- **Column chooser and order** (from the spec): pick and drag columns. Stats colours follow configurable thresholds.
+- **Your own row in bold**, **team grouping** with team-colour stripes, and a **threat sort** (by FKDR, stars or tags).
+- **Density**: compact or comfortable rows.
+- Clearer loading, nicked and error states than plain text: skeleton rows, a nick badge, a retry button.
+
+### 7.6 Themes
+- Presets, all in the same clean dark style: *Gooseify Dark* (the default), *Midnight* (OLED black), *Hypixel* (aqua and gold accents).
+- Custom accent colour, plus export and import of a theme as JSON to share.
+- **Colourblind-safe** option for the stats colours (FKDR's red → green scale is the hardest case).
+
+**Done when** every screen uses the shared components and theme, the HUD editor works, and it has been checked on Lunar, Forge and vanilla at 1080p and 1440p, at 100% and 150% Windows scaling.
+
+## M8 — SkyWars and Duels
+
+- The overlay detects the mode from the sidebar and switches its columns: **SkyWars** (stars, KDR, WLR, wins) and **Duels** (by duel type: wins, WLR, best winstreak, title).
+- Session Stats per mode.
+- Encounters records the mode.
+- Chat tags show the stat that matters for the current mode.
+- Hypixel's API covers both, so this needs no new services. Urchin, Xadia and Watcher tags work in every mode already.
+
+## M9 — Lobby tools
+
+- **Auto party finder** (from the spec): incoming party invites show the player's stats and tags; filter by minimum FKDR or stars. You accept or reject each invite, and nothing is accepted for you.
+- **Your own notes on players**: a local list (*avoid*, *good teammate*, a note) shown as your own tag in the overlay, tab list and chat. You can also add a note from the overlay by right-clicking a row.
+- **Map dodge**: a notification when the map is on your *avoid* list.
+- **Lookup command**: `/gs <name>` puts a stats card in chat without opening the menu.
+- **Best-team indicator**: the strongest team in the lobby, from combined stats.
+- **Lobby summary**: average stars and FKDR, how many tagged or nicked players, parties found.
+
+## M10 — Public release
+
+With no backend, everything runs on the player's PC, and each player brings their own keys.
+
+- **API keys**: Hypixel development keys expire, which public users will hit all the time. Options without a backend: a clear guide and an in-menu *Key expired* warning with a link to renew, or applying for a Hypixel production key (but a key built into the DLL can be extracted, so that needs a proxy, which is a backend). To decide before this milestone.
+- **Launcher app**: a small window instead of a console. It shows status, an *Inject* button, *Inject automatically when Minecraft starts* and a link to the logs.
+- **Update check** against GitHub Releases (no server of our own), with release notes in the menu.
+- **Signed builds** (an unsigned injector gets flagged by SmartScreen and antivirus) and a portable zip.
+- **Crash reports**: a *Copy report* button that gathers the `FATAL:` log and build ID for a GitHub issue, instead of uploading anything.
+- **Player docs**: a README and a short site for players, not just developers, with the anticheat warning up front.
+- **Issue templates** on GitHub for bugs and feature requests.
+
+---
+
+## Not planned (unchanged)
+
+See SPEC.md: nothing that automates gameplay, reveals hidden information or finds who is behind a nick.
+
+## Cut
+
+- **Clips** (replay buffer): too costly for what it adds.
+- **Backend features**: Gooseify-user icons, friends, cosmetics and voice all need a server, which we won't run.
+
+## Open questions
+
+1. **Hypixel keys for public users** (see M10).
+2. **Public beta timing**: release a beta after M7, before SkyWars, Duels and lobby tools?

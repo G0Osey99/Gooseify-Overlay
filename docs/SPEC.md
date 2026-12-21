@@ -24,7 +24,6 @@ Gooseify.exe (launcher)                     javaw.exe (Minecraft)
 | `api.mojang.com/users/profiles/minecraft/{name}` | name → UUID | 204/404 usually means the player is nicked |
 | `api.hypixel.net/v2/player?uuid=` | Bed Wars / SkyWars / Duels stats, rank | `API-Key` header. The user brings their own key. Development keys expire. |
 | Urchin / Coral (later) | blacklist tags, monthly stats | Zeachify needs a Coral/Urchin key for monthly comparisons |
-| Our own backend (later) | cosmetics, friends, voice, mini-games | Needs a server we run. Out of scope until the basics work. |
 
 ## Milestones
 
@@ -33,7 +32,14 @@ Gooseify.exe (launcher)                     javaw.exe (Minecraft)
 3. **M2 — Bed Wars stats overlay.** Read the lobby from `latest.log` (`ONLINE:` from `/who`, "has joined", "has quit"), look up each player, and show a table (stars, FKDR, WLR, finals, wins, winstreak). Nicked players are flagged.
 4. **M3 — JNI game layer.** *(MCP and SRG done; Notch names still to do)* Launcher detection, finding classes through the game-thread class loader, a mapping table per launcher (notch names on vanilla/OptiFine, SRG on Forge, Lunar's own names). First uses: print to chat, read chat directly instead of from the log.
 5. **M4 — In-game integration.** *(done: tab stats, Session Stats, chat tags, party detector (parties joining after you), encounters)* Tab-list stats and badges, chat tags, Session Stats HUD (session FKDR/WLR/BBLR vs overall), party detector, encounters history.
-6. **M5 — Extras.** Notifications, themes, game timers (generators, traps, potions), clips, then the backend-based features (cosmetics, friends, voice).
+6. **M5 — Extras.** *(done: Game HUD (generators, potions), notifications)* Trap alerts, AutoGG / AutoGL, auto requeue, quests HUD, Notch mappings.
+7. **M6 — Foundations.** Split the UI and game code, design tokens, config versioning, stats disk cache, tests, CI.
+8. **M7 — UI refresh.** Clean modern dark: Figma mocks, our own fonts and icons, sidebar menu, HUD editor, column chooser, themes.
+9. **M8 — SkyWars and Duels.**
+10. **M9 — Lobby tools.** Party finder, player notes, map dodge, `/gs` lookups.
+11. **M10 — Public release.** Launcher app, update check, signing, player docs.
+
+Details for M5 onward: [ROADMAP.md](ROADMAP.md). Clips and backend features (cosmetics, friends, voice) are cut: Gooseify runs without a server.
 
 ## Feature inventory (from Zeachify's settings groups)
 
@@ -45,8 +51,8 @@ Planned, roughly in order:
 - **AutoGG / AutoGL**, **auto requeue**, **map dodge notify**
 - **HUDs**: generator timers, quests, trap / potion / fatigue warnings
 - **Notifications** (corner and mode per category), **menu theming**
-- **Clips** (replay buffer), **stickers / emoji in chat**
-- Later, needs a backend: **cosmetics**, **friends mini-games**, **voice chat**
+- **Stickers / emoji in chat**
+- Cut: **clips**, and everything that needs a backend (**cosmetics**, **friends mini-games**, **voice chat**)
 
 Not planned. These automate gameplay, reveal hidden information or break Hypixel's rules:
 
