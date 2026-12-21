@@ -1,19 +1,40 @@
 #pragma once
+#include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace goose::stats {
 
 enum class State { Pending, Ok, Nicked, NoKey, Error };
 
+// A blacklist entry from Urchin, Xadia or Watcher.
+struct Tag {
+    std::string source;  // "Urchin", "Xadia", "Watcher"
+    std::string shortText;  // badge text, e.g. "BC", "S"
+    std::string label;      // e.g. "Blatant cheater"
+    std::string reason;
+    unsigned color = 0xFF5555;  // 0xRRGGBB
+    bool verified = true;       // Xadia public reports start unverified
+};
+
 struct BedwarsStats {
     std::string name;  // as typed in chat
+    std::string uuid;  // undashed, once known
     State state = State::Pending;
     std::string error;
     double stars = 0;
     int finals = 0, finalDeaths = 0, wins = 0, losses = 0, beds = 0, bedsLost = 0;
     int winstreak = -1;  // -1: hidden (the player turned off winstreak in their API settings)
+    bool winstreakFromBordic = false;  // Hypixel hid it; this is Bordic's figure
+    bool winstreakApprox = false;      // Bordic marked its figure as an estimate
+    int monthlyFinals = -1, monthlyFinalDeaths = -1;  // from Urchin; -1 unknown
+    int pingAvg = -1, pingMin = -1, pingMax = -1;     // Bordic's newest day of ping history; -1 unknown
+    std::string pingDay;                              // that day, "YYYY-MM-DD"
+    std::vector<Tag> tags;
     double Fkdr() const { return finalDeaths ? (double)finals / finalDeaths : finals; }
+    bool HasMonthly() const { return monthlyFinals >= 0 && monthlyFinalDeaths >= 0; }
+    double Mfkdr() const { return monthlyFinalDeaths ? (double)monthlyFinals / monthlyFinalDeaths : monthlyFinals; }
     double Wlr() const { return losses ? (double)wins / losses : wins; }
     double Bblr() const { return bedsLost ? (double)beds / bedsLost : beds; }
 };
@@ -28,6 +49,11 @@ std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names);
 void ClearCache();
 // Call when the key changes. Retries players that failed for lack of a key.
 void SetApiKey(const std::string& key);
+
+// Changes a cached player's entry under the cache lock (used by the extra providers).
+void Update(const std::string& name, const std::function<void(BedwarsStats&)>& change);
+// Every cached player Hypixel resolved: (name, uuid). Used to fill in a provider after its key is added.
+std::vector<std::pair<std::string, std::string>> Resolved();
 
 // Fetches fresh stats right now, bypassing the cache. Blocking: worker threads only.
 BedwarsStats LookupNow(const std::string& name);

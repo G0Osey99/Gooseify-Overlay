@@ -11,7 +11,9 @@
 #include <unordered_map>
 
 #include "net/http.h"
+#include "stats/providers.h"
 #include "util/log.h"
+#include "util/threads.h"
 #include "util/crash.h"
 
 #include <windows.h>
@@ -33,9 +35,25 @@ std::string Lower(std::string s) {
     return s;
 }
 
-void Store(const BedwarsStats& s) {
+void Store(BedwarsStats s) {
     std::lock_guard lock(g_mu);
-    g_cache[Lower(s.name)] = s;
+    auto it = g_cache.find(Lower(s.name));
+    if (it != g_cache.end() && it->second.uuid == s.uuid && !s.uuid.empty()) {
+        // A fresh Hypixel lookup of the same player keeps what the other providers found.
+        s.tags = it->second.tags;
+        s.monthlyFinals = it->second.monthlyFinals;
+        s.monthlyFinalDeaths = it->second.monthlyFinalDeaths;
+        s.pingAvg = it->second.pingAvg;
+        s.pingMin = it->second.pingMin;
+        s.pingMax = it->second.pingMax;
+        s.pingDay = it->second.pingDay;
+        if (s.winstreak < 0 && it->second.winstreakFromBordic) {
+            s.winstreak = it->second.winstreak;
+            s.winstreakFromBordic = true;
+            s.winstreakApprox = it->second.winstreakApprox;
+        }
+    }
+    g_cache[Lower(s.name)] = std::move(s);
 }
 
 BedwarsStats Lookup(const std::string& name, const std::string& apiKey) {
@@ -63,6 +81,7 @@ BedwarsStats Lookup(const std::string& name, const std::string& apiKey) {
         s.error = "bad mojang reply";
         return s;
     }
+    s.uuid = uuid;
 
     auto hyp = http::Get("https://api.hypixel.net/v2/player?uuid=" + uuid, {{L"API-Key", paths::Widen(apiKey)}});
     if (hyp.status != 200) {
@@ -118,7 +137,10 @@ void WorkerLoop() {
         GLOG("stats %s: %s%s%s", name.c_str(),
              s.state == State::Ok ? "ok" : s.state == State::Nicked ? "nick" : s.state == State::NoKey ? "no key" : "error",
              s.error.empty() ? "" : " - ", s.error.c_str());
-        Store(s);
+        const bool resolved = s.state == State::Ok && !s.uuid.empty();
+        const std::string uuid = s.uuid;
+        Store(std::move(s));
+        if (resolved) providers::Enqueue(name, uuid);  // tags, monthly stats, winstreak estimate
         std::this_thread::sleep_for(std::chrono::milliseconds(120));  // stay well under Hypixel's rate limit
     }
 }
@@ -153,6 +175,7 @@ void Start() {
         crash::InstallTerminateHandler();
         while (g_running && !crash::Guard("stats worker", WorkerLoop)) Sleep(1000);  // restart after a logged error
     });
+    threads::Track(&g_worker);
 }
 
 void Stop() {
@@ -191,6 +214,20 @@ std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
             out.push_back(s);
         }
     }
+    return out;
+}
+
+void Update(const std::string& name, const std::function<void(BedwarsStats&)>& change) {
+    std::lock_guard lock(g_mu);
+    auto it = g_cache.find(Lower(name));
+    if (it != g_cache.end()) change(it->second);
+}
+
+std::vector<std::pair<std::string, std::string>> Resolved() {
+    std::lock_guard lock(g_mu);
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const auto& [key, s] : g_cache)
+        if (s.state == State::Ok && !s.uuid.empty()) out.emplace_back(s.name, s.uuid);
     return out;
 }
 

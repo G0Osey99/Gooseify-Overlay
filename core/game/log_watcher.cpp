@@ -10,6 +10,7 @@
 
 #include "game/chat.h"
 #include "util/log.h"
+#include "util/threads.h"
 #include "util/crash.h"
 #include "util/paths.h"
 
@@ -129,6 +130,7 @@ void Start() {
         crash::InstallTerminateHandler();
         while (g_running && !crash::Guard("log watcher", Loop)) Sleep(1000);  // restart after a logged error
     });
+    threads::Track(&g_thread);
 }
 
 void Stop() {

@@ -122,6 +122,15 @@ int wmain() {
         return 1;
     }
 
+    // The DLL holds this name while it's loaded (see core.cpp).
+    const std::wstring instance = L"Local\\Gooseify." + std::to_wstring(games[pick].pid);
+    if (HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, instance.c_str())) {
+        CloseHandle(m);
+        std::wcerr << L"Gooseify is already loaded in this game. Unload it first (Right Shift > Overlay >\n"
+                      L"Unload Gooseify), then run this again.\n";
+        return 1;
+    }
+
     std::wcout << L"Injecting into " << games[pick].title << L" (pid " << games[pick].pid << L")... ";
     if (!Inject(games[pick].pid, temp.wstring())) {
         std::wcout << L"failed.\n";

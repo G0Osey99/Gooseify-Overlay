@@ -14,7 +14,7 @@ struct Handle {
 };
 
 HINTERNET Session() {
-    static HINTERNET session = WinHttpOpen(L"Gooseify/0.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    static HINTERNET session = WinHttpOpen(L"Gooseify/0.5 (Hypixel Bed Wars overlay)", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     return session;
 }

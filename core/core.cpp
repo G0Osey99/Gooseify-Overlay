@@ -7,6 +7,7 @@
 #include "game/log_watcher.h"
 #include "render/hook.h"
 #include "stats/hypixel.h"
+#include "stats/providers.h"
 #include "stats/encounters.h"
 #include "stats/session.h"
 #include "util/crash.h"
@@ -21,16 +22,33 @@ std::atomic<bool> g_unload{false};
 void RequestUnload() { g_unload = true; }
 bool UnloadRequested() { return g_unload; }
 
+// One Gooseify per game: a second copy would hook rendering and input on top of the first.
+// The launcher checks the same name before injecting.
+HANDLE ClaimInstance() {
+    wchar_t name[64];
+    swprintf_s(name, L"Local\\Gooseify.%lu", GetCurrentProcessId());
+    HANDLE m = CreateMutexW(nullptr, FALSE, name);
+    if (m && GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(m);
+        return nullptr;
+    }
+    return m;
+}
+
 void Run(HMODULE self) {
+    HANDLE instance = ClaimInstance();
+    if (!instance) FreeLibraryAndExitThread(self, 0);  // already loaded in this game
     crash::InstallTerminateHandler();
     GLOG("---- Gooseify loaded ----");
     LoadConfig();
     stats::SetApiKey(Cfg().hypixelApiKey);
+    stats::providers::ApplyConfig();
     encounters::Load();
     logwatch::SetPathOverride(Cfg().logPathOverride);
 
     if (!jvm::Init()) GLOG("no JavaVM found; is this really Minecraft?");
     stats::Start();
+    stats::providers::Start();
     session::Start();
     logwatch::Start();
 
@@ -47,7 +65,9 @@ void Run(HMODULE self) {
     GLOG("unload: stopping threads");
     logwatch::Stop();
     session::Stop();
+    stats::providers::Stop();
     stats::Stop();
+    CloseHandle(instance);  // a fresh copy may load now
     if (!render::SafeToFree()) {
         // Something still points at our window hook; freeing our code would crash the game.
         GLOG("---- Gooseify stopped (kept in memory: window hook still in use) ----");

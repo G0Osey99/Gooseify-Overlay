@@ -7,9 +7,37 @@
 // Notch (vanilla/OptiFine) and Lunar's own C_ names are not in the table yet.
 namespace goose::game::map {
 
-enum Cls { Minecraft, GuiIngame, GuiNewChat, ChatLine, IChatComponent, ChatComponentText, GuiScreen, Framebuffer,
-           Session, NetHandlerPlayClient, NetworkPlayerInfo, ScorePlayerTeam, GameProfile,
-           World, Scoreboard, ScoreObjective, Score, ClsCount };
+#define GOOSE_CLASSES(X) \
+    X(Minecraft, "Minecraft", "net.minecraft.client.Minecraft") \
+    X(GuiIngame, "GuiIngame", "net.minecraft.client.gui.GuiIngame") \
+    X(GuiNewChat, "GuiNewChat", "net.minecraft.client.gui.GuiNewChat") \
+    X(ChatLine, "ChatLine", "net.minecraft.client.gui.ChatLine") \
+    X(IChatComponent, "IChatComponent", "net.minecraft.util.IChatComponent") \
+    X(ChatComponentText, "ChatComponentText", "net.minecraft.util.ChatComponentText") \
+    X(GuiScreen, "GuiScreen", "net.minecraft.client.gui.GuiScreen") \
+    X(Framebuffer, "Framebuffer", "net.minecraft.client.shader.Framebuffer") \
+    X(Session, "Session", "net.minecraft.util.Session") \
+    X(NetHandlerPlayClient, "NetHandlerPlayClient", "net.minecraft.client.network.NetHandlerPlayClient") \
+    X(NetworkPlayerInfo, "NetworkPlayerInfo", "net.minecraft.client.network.NetworkPlayerInfo") \
+    X(ScorePlayerTeam, "ScorePlayerTeam", "net.minecraft.scoreboard.ScorePlayerTeam") \
+    X(GameProfile, "GameProfile", "com.mojang.authlib.GameProfile") /* authlib is never obfuscated */ \
+    X(World, "World", "net.minecraft.world.World") \
+    X(Scoreboard, "Scoreboard", "net.minecraft.scoreboard.Scoreboard") \
+    X(ScoreObjective, "ScoreObjective", "net.minecraft.scoreboard.ScoreObjective") \
+    X(Score, "Score", "net.minecraft.scoreboard.Score") \
+    X(GuiPlayerTabOverlay, "GuiPlayerTabOverlay", "net.minecraft.client.gui.GuiPlayerTabOverlay") \
+    X(GameSettings, "GameSettings", "net.minecraft.client.settings.GameSettings") \
+    X(KeyBinding, "KeyBinding", "net.minecraft.client.settings.KeyBinding") \
+    X(TextureManager, "TextureManager", "net.minecraft.client.renderer.texture.TextureManager") \
+    X(ITextureObject, "ITextureObject", "net.minecraft.client.renderer.texture.ITextureObject") \
+    X(FontRenderer, "FontRenderer", "net.minecraft.client.gui.FontRenderer")
+
+enum Cls {
+#define X(id, ...) id,
+    GOOSE_CLASSES(X)
+#undef X
+    ClsCount
+};
 
 struct ClassName {
     const char* label;
@@ -25,72 +53,98 @@ struct MemberName {
     bool isStatic;
 };
 
+// Built from the same list as the enum, so a row can never land under the wrong name.
 inline constexpr ClassName kClasses[ClsCount] = {
-    {"Minecraft", "net.minecraft.client.Minecraft"},
-    {"GuiIngame", "net.minecraft.client.gui.GuiIngame"},
-    {"GuiNewChat", "net.minecraft.client.gui.GuiNewChat"},
-    {"ChatLine", "net.minecraft.client.gui.ChatLine"},
-    {"IChatComponent", "net.minecraft.util.IChatComponent"},
-    {"ChatComponentText", "net.minecraft.util.ChatComponentText"},
-    {"GuiScreen", "net.minecraft.client.gui.GuiScreen"},
-    {"Framebuffer", "net.minecraft.client.shader.Framebuffer"},
-    {"Session", "net.minecraft.util.Session"},
-    {"NetHandlerPlayClient", "net.minecraft.client.network.NetHandlerPlayClient"},
-    {"NetworkPlayerInfo", "net.minecraft.client.network.NetworkPlayerInfo"},
-    {"ScorePlayerTeam", "net.minecraft.scoreboard.ScorePlayerTeam"},
-    {"GameProfile", "com.mojang.authlib.GameProfile"},  // authlib is never obfuscated
-    {"World", "net.minecraft.world.World"},
-    {"Scoreboard", "net.minecraft.scoreboard.Scoreboard"},
-    {"ScoreObjective", "net.minecraft.scoreboard.ScoreObjective"},
-    {"Score", "net.minecraft.scoreboard.Score"},
+#define X(id, ...) {__VA_ARGS__},
+    GOOSE_CLASSES(X)
+#undef X
 };
 
-enum Meth { getMinecraft, displayGuiScreen, getFramebuffer, getChatGUI, printChatMessage, getChatComponent,
-            getUpdatedCounter, getUnformattedText, newChatComponentText, newGuiScreen,
-            getSession, getUsername, getNetHandler, getPlayerInfoMap, getGameProfile, getPlayerTeam,
-            getDisplayName, setDisplayName, formatPlayerName, profileName, refreshChat, appendSibling,
-            getScoreboard, getObjectiveInDisplaySlot, getSortedScores, getPlayersTeam, scorePlayerName, MethCount };
+#define GOOSE_METHODS(X) \
+    X(getMinecraft, "Minecraft.getMinecraft", Minecraft, "getMinecraft", "func_71410_x", "()Lnet/minecraft/client/Minecraft;", true) \
+    X(displayGuiScreen, "Minecraft.displayGuiScreen", Minecraft, "displayGuiScreen", "func_147108_a", "(Lnet/minecraft/client/gui/GuiScreen;)V", false) \
+    X(getFramebuffer, "Minecraft.getFramebuffer", Minecraft, "getFramebuffer", "func_147110_a", "()Lnet/minecraft/client/shader/Framebuffer;", false) \
+    X(getChatGUI, "GuiIngame.getChatGUI", GuiIngame, "getChatGUI", "func_146158_b", "()Lnet/minecraft/client/gui/GuiNewChat;", false) \
+    X(printChatMessage, "GuiNewChat.printChatMessage", GuiNewChat, "printChatMessage", "func_146227_a", "(Lnet/minecraft/util/IChatComponent;)V", false) \
+    X(getChatComponent, "ChatLine.getChatComponent", ChatLine, "getChatComponent", "func_151461_a", "()Lnet/minecraft/util/IChatComponent;", false) \
+    X(getUpdatedCounter, "ChatLine.getUpdatedCounter", ChatLine, "getUpdatedCounter", "func_74540_b", "()I", false) \
+    X(getUnformattedText, "IChatComponent.getUnformattedText", IChatComponent, "getUnformattedText", "func_150260_c", "()Ljava/lang/String;", false) \
+    X(newChatComponentText, "new ChatComponentText", ChatComponentText, "<init>", "<init>", "(Ljava/lang/String;)V", false) \
+    X(newGuiScreen, "new GuiScreen", GuiScreen, "<init>", "<init>", "()V", false) \
+    X(getSession, "Minecraft.getSession", Minecraft, "getSession", "func_110432_I", "()Lnet/minecraft/util/Session;", false) \
+    X(getUsername, "Session.getUsername", Session, "getUsername", "func_111285_a", "()Ljava/lang/String;", false) \
+    X(getNetHandler, "Minecraft.getNetHandler", Minecraft, "getNetHandler", "func_147114_u", "()Lnet/minecraft/client/network/NetHandlerPlayClient;", false) \
+    X(getPlayerInfoMap, "NetHandlerPlayClient.getPlayerInfoMap", NetHandlerPlayClient, "getPlayerInfoMap", "func_175106_d", "()Ljava/util/Collection;", false) \
+    X(getGameProfile, "NetworkPlayerInfo.getGameProfile", NetworkPlayerInfo, "getGameProfile", "func_178845_a", "()Lcom/mojang/authlib/GameProfile;", false) \
+    X(getPlayerTeam, "NetworkPlayerInfo.getPlayerTeam", NetworkPlayerInfo, "getPlayerTeam", "func_178850_i", "()Lnet/minecraft/scoreboard/ScorePlayerTeam;", false) \
+    X(getDisplayName, "NetworkPlayerInfo.getDisplayName", NetworkPlayerInfo, "getDisplayName", "func_178854_k", "()Lnet/minecraft/util/IChatComponent;", false) \
+    X(setDisplayName, "NetworkPlayerInfo.setDisplayName", NetworkPlayerInfo, "setDisplayName", "func_178859_a", "(Lnet/minecraft/util/IChatComponent;)V", false) \
+    X(formatPlayerName, "ScorePlayerTeam.formatPlayerName", ScorePlayerTeam, "formatPlayerName", "func_96667_a", "(Lnet/minecraft/scoreboard/Team;Ljava/lang/String;)Ljava/lang/String;", true) \
+    X(profileName, "GameProfile.getName", GameProfile, "getName", "getName", "()Ljava/lang/String;", false) \
+    X(refreshChat, "GuiNewChat.refreshChat", GuiNewChat, "refreshChat", "func_146245_b", "()V", false) \
+    X(appendSibling, "IChatComponent.appendSibling", IChatComponent, "appendSibling", "func_150257_a", "(Lnet/minecraft/util/IChatComponent;)Lnet/minecraft/util/IChatComponent;", false) \
+    X(getScoreboard, "World.getScoreboard", World, "getScoreboard", "func_96441_U", "()Lnet/minecraft/scoreboard/Scoreboard;", false) \
+    X(getObjectiveInDisplaySlot, "Scoreboard.getObjectiveInDisplaySlot", Scoreboard, "getObjectiveInDisplaySlot", "func_96539_a", "(I)Lnet/minecraft/scoreboard/ScoreObjective;", false) \
+    X(getSortedScores, "Scoreboard.getSortedScores", Scoreboard, "getSortedScores", "func_96534_i", "(Lnet/minecraft/scoreboard/ScoreObjective;)Ljava/util/Collection;", false) \
+    X(getPlayersTeam, "Scoreboard.getPlayersTeam", Scoreboard, "getPlayersTeam", "func_96509_i", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/ScorePlayerTeam;", false) \
+    X(scorePlayerName, "Score.getPlayerName", Score, "getPlayerName", "func_96653_e", "()Ljava/lang/String;", false) \
+    X(getFormattedText, "IChatComponent.getFormattedText", IChatComponent, "getFormattedText", "func_150254_d", "()Ljava/lang/String;", false) \
+    X(getResponseTime, "NetworkPlayerInfo.getResponseTime", NetworkPlayerInfo, "getResponseTime", "func_178853_c", "()I", false) \
+    X(getLocationSkin, "NetworkPlayerInfo.getLocationSkin", NetworkPlayerInfo, "getLocationSkin", "func_178837_g", "()Lnet/minecraft/util/ResourceLocation;", false) \
+    X(getTextureManager, "Minecraft.getTextureManager", Minecraft, "getTextureManager", "func_110434_K", "()Lnet/minecraft/client/renderer/texture/TextureManager;", false) \
+    X(getTexture, "TextureManager.getTexture", TextureManager, "getTexture", "func_110581_b", "(Lnet/minecraft/util/ResourceLocation;)Lnet/minecraft/client/renderer/texture/ITextureObject;", false) \
+    X(getGlTextureId, "ITextureObject.getGlTextureId", ITextureObject, "getGlTextureId", "func_110552_b", "()I", false) \
+    X(getValueFromObjective, "Scoreboard.getValueFromObjective", Scoreboard, "getValueFromObjective", "func_96529_c", "(Ljava/lang/String;Lnet/minecraft/scoreboard/ScoreObjective;)Lnet/minecraft/scoreboard/Score;", false) \
+    X(getScorePoints, "Score.getScorePoints", Score, "getScorePoints", "func_96652_c", "()I", false) \
+    X(getRegisteredName, "ScorePlayerTeam.getRegisteredName", ScorePlayerTeam, "getRegisteredName", "func_96661_b", "()Ljava/lang/String;", false) \
+    X(getKeyCode, "KeyBinding.getKeyCode", KeyBinding, "getKeyCode", "func_151463_i", "()I", false) \
+    X(getTabList, "GuiIngame.getTabList", GuiIngame, "getTabList", "func_175181_h", "()Lnet/minecraft/client/gui/GuiPlayerTabOverlay;", false) \
+    X(getStringWidth, "FontRenderer.getStringWidth", FontRenderer, "getStringWidth", "func_78256_a", "(Ljava/lang/String;)I", false)
 
+enum Meth {
+#define X(id, ...) id,
+    GOOSE_METHODS(X)
+#undef X
+    MethCount
+};
+
+// Built from the same list as the enum, so a row can never land under the wrong name.
 inline constexpr MemberName kMethods[MethCount] = {
-    {"Minecraft.getMinecraft", Minecraft, "getMinecraft", "func_71410_x", "()Lnet/minecraft/client/Minecraft;", true},
-    {"Minecraft.displayGuiScreen", Minecraft, "displayGuiScreen", "func_147108_a", "(Lnet/minecraft/client/gui/GuiScreen;)V", false},
-    {"Minecraft.getFramebuffer", Minecraft, "getFramebuffer", "func_147110_a", "()Lnet/minecraft/client/shader/Framebuffer;", false},
-    {"GuiIngame.getChatGUI", GuiIngame, "getChatGUI", "func_146158_b", "()Lnet/minecraft/client/gui/GuiNewChat;", false},
-    {"GuiNewChat.printChatMessage", GuiNewChat, "printChatMessage", "func_146227_a", "(Lnet/minecraft/util/IChatComponent;)V", false},
-    {"ChatLine.getChatComponent", ChatLine, "getChatComponent", "func_151461_a", "()Lnet/minecraft/util/IChatComponent;", false},
-    {"ChatLine.getUpdatedCounter", ChatLine, "getUpdatedCounter", "func_74540_b", "()I", false},
-    {"IChatComponent.getUnformattedText", IChatComponent, "getUnformattedText", "func_150260_c", "()Ljava/lang/String;", false},
-    {"new ChatComponentText", ChatComponentText, "<init>", "<init>", "(Ljava/lang/String;)V", false},
-    {"new GuiScreen", GuiScreen, "<init>", "<init>", "()V", false},
-    {"Minecraft.getSession", Minecraft, "getSession", "func_110432_I", "()Lnet/minecraft/util/Session;", false},
-    {"Session.getUsername", Session, "getUsername", "func_111285_a", "()Ljava/lang/String;", false},
-    {"Minecraft.getNetHandler", Minecraft, "getNetHandler", "func_147114_u", "()Lnet/minecraft/client/network/NetHandlerPlayClient;", false},
-    {"NetHandlerPlayClient.getPlayerInfoMap", NetHandlerPlayClient, "getPlayerInfoMap", "func_175106_d", "()Ljava/util/Collection;", false},
-    {"NetworkPlayerInfo.getGameProfile", NetworkPlayerInfo, "getGameProfile", "func_178845_a", "()Lcom/mojang/authlib/GameProfile;", false},
-    {"NetworkPlayerInfo.getPlayerTeam", NetworkPlayerInfo, "getPlayerTeam", "func_178850_i", "()Lnet/minecraft/scoreboard/ScorePlayerTeam;", false},
-    {"NetworkPlayerInfo.getDisplayName", NetworkPlayerInfo, "getDisplayName", "func_178854_k", "()Lnet/minecraft/util/IChatComponent;", false},
-    {"NetworkPlayerInfo.setDisplayName", NetworkPlayerInfo, "setDisplayName", "func_178859_a", "(Lnet/minecraft/util/IChatComponent;)V", false},
-    {"ScorePlayerTeam.formatPlayerName", ScorePlayerTeam, "formatPlayerName", "func_96667_a", "(Lnet/minecraft/scoreboard/Team;Ljava/lang/String;)Ljava/lang/String;", true},
-    {"GameProfile.getName", GameProfile, "getName", "getName", "()Ljava/lang/String;", false},
-    {"GuiNewChat.refreshChat", GuiNewChat, "refreshChat", "func_146245_b", "()V", false},
-    {"IChatComponent.appendSibling", IChatComponent, "appendSibling", "func_150257_a", "(Lnet/minecraft/util/IChatComponent;)Lnet/minecraft/util/IChatComponent;", false},
-    {"World.getScoreboard", World, "getScoreboard", "func_96441_U", "()Lnet/minecraft/scoreboard/Scoreboard;", false},
-    {"Scoreboard.getObjectiveInDisplaySlot", Scoreboard, "getObjectiveInDisplaySlot", "func_96539_a", "(I)Lnet/minecraft/scoreboard/ScoreObjective;", false},
-    {"Scoreboard.getSortedScores", Scoreboard, "getSortedScores", "func_96534_i", "(Lnet/minecraft/scoreboard/ScoreObjective;)Ljava/util/Collection;", false},
-    {"Scoreboard.getPlayersTeam", Scoreboard, "getPlayersTeam", "func_96509_i", "(Ljava/lang/String;)Lnet/minecraft/scoreboard/ScorePlayerTeam;", false},
-    {"Score.getPlayerName", Score, "getPlayerName", "func_96653_e", "()Ljava/lang/String;", false},
+#define X(id, ...) {__VA_ARGS__},
+    GOOSE_METHODS(X)
+#undef X
 };
 
-enum Fld { ingameGUI, currentScreen, chatLines, framebufferObject, lineString, scrollPos, theWorld, FldCount };
+#define GOOSE_FIELDS(X) \
+    X(ingameGUI, "Minecraft.ingameGUI", Minecraft, "ingameGUI", "field_71456_v", "Lnet/minecraft/client/gui/GuiIngame;", false) \
+    X(currentScreen, "Minecraft.currentScreen", Minecraft, "currentScreen", "field_71462_r", "Lnet/minecraft/client/gui/GuiScreen;", false) \
+    X(chatLines, "GuiNewChat.chatLines", GuiNewChat, "chatLines", "field_146252_h", "Ljava/util/List;", false) \
+    X(framebufferObject, "Framebuffer.framebufferObject", Framebuffer, "framebufferObject", "field_147616_f", "I", false) \
+    X(lineString, "ChatLine.lineString", ChatLine, "lineString", "field_74541_b", "Lnet/minecraft/util/IChatComponent;", false) \
+    X(scrollPos, "GuiNewChat.scrollPos", GuiNewChat, "scrollPos", "field_146250_j", "I", false) \
+    X(theWorld, "Minecraft.theWorld", Minecraft, "theWorld", "field_71441_e", "Lnet/minecraft/client/multiplayer/WorldClient;", false) \
+    X(gameSettings, "Minecraft.gameSettings", Minecraft, "gameSettings", "field_71474_y", "Lnet/minecraft/client/settings/GameSettings;", false) \
+    X(keyBindPlayerList, "GameSettings.keyBindPlayerList", GameSettings, "keyBindPlayerList", "field_74321_H", "Lnet/minecraft/client/settings/KeyBinding;", false) \
+    X(keyPressed, "KeyBinding.pressed", KeyBinding, "pressed", "field_74513_e", "Z", false) \
+    X(tabHeader, "GuiPlayerTabOverlay.header", GuiPlayerTabOverlay, "header", "field_175256_i", "Lnet/minecraft/util/IChatComponent;", false) \
+    X(tabFooter, "GuiPlayerTabOverlay.footer", GuiPlayerTabOverlay, "footer", "field_175255_h", "Lnet/minecraft/util/IChatComponent;", false) \
+    X(fontRendererObj, "Minecraft.fontRendererObj", Minecraft, "fontRendererObj", "field_71466_p", "Lnet/minecraft/client/gui/FontRenderer;", false) \
+    X(guiScale, "GameSettings.guiScale", GameSettings, "guiScale", "field_74335_Z", "I", false) \
+    X(displayWidth, "Minecraft.displayWidth", Minecraft, "displayWidth", "field_71443_c", "I", false) \
+    X(displayHeight, "Minecraft.displayHeight", Minecraft, "displayHeight", "field_71440_d", "I", false)
 
+enum Fld {
+#define X(id, ...) id,
+    GOOSE_FIELDS(X)
+#undef X
+    FldCount
+};
+
+// Built from the same list as the enum, so a row can never land under the wrong name.
 inline constexpr MemberName kFields[FldCount] = {
-    {"Minecraft.ingameGUI", Minecraft, "ingameGUI", "field_71456_v", "Lnet/minecraft/client/gui/GuiIngame;", false},
-    {"Minecraft.currentScreen", Minecraft, "currentScreen", "field_71462_r", "Lnet/minecraft/client/gui/GuiScreen;", false},
-    {"GuiNewChat.chatLines", GuiNewChat, "chatLines", "field_146252_h", "Ljava/util/List;", false},
-    {"Framebuffer.framebufferObject", Framebuffer, "framebufferObject", "field_147616_f", "I", false},
-    {"ChatLine.lineString", ChatLine, "lineString", "field_74541_b", "Lnet/minecraft/util/IChatComponent;", false},
-    {"GuiNewChat.scrollPos", GuiNewChat, "scrollPos", "field_146250_j", "I", false},
-    {"Minecraft.theWorld", Minecraft, "theWorld", "field_71441_e", "Lnet/minecraft/client/multiplayer/WorldClient;", false},
+#define X(id, ...) {__VA_ARGS__},
+    GOOSE_FIELDS(X)
+#undef X
 };
 
 }  // namespace goose::game::map

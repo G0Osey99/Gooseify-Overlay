@@ -103,6 +103,9 @@ void InitImGui(HDC dc) {
     io.IniFilename = g_iniPath.c_str();
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;  // leave the OS cursor to the game
     ImGui::StyleColorsDark();
+    RECT client{};
+    GetClientRect(g_wnd, &client);
+    ui::InitFonts(client.bottom - client.top);
 
     ImGui_ImplWin32_Init(g_wnd);
     ImGui_ImplOpenGL2_Init();

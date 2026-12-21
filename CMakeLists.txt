@@ -75,10 +75,12 @@ add_library(gooseify_core SHARED
   core/core.cpp
   core/util/log.cpp
   core/util/crash.cpp
+  core/util/threads.cpp
   core/util/paths.cpp
   core/config.cpp
   core/net/http.cpp
   core/stats/hypixel.cpp
+  core/stats/providers.cpp
   core/stats/session.cpp
   core/stats/encounters.cpp
   core/game/jvm.cpp

@@ -434,7 +434,7 @@ bool TabSupported() {
 
 void UpdateTab(JNIEnv* env) {
     if (!TabSupported()) return;
-    if (!Cfg().tabStats) {
+    if (Cfg().tabMode != 1) {
         if (!g_tab.empty()) ClearTab(env);
         return;
     }
@@ -557,7 +557,13 @@ std::vector<std::string> SidebarLines(JNIEnv* env) {
             if (!Failed(env)) {
                 auto shown = static_cast<jstring>(
                     env->CallStaticObjectMethod(g_cls[ScorePlayerTeam], g_meth[formatPlayerName], team, name));
-                if (!Failed(env) && shown) lines.push_back(chat::StripColors(JavaString(env, shown)));
+                if (!Failed(env) && shown) {
+                    // Hypixel splits each line around a placeholder symbol (prefix + symbol + suffix),
+                    // e.g. "12/21/26 m1" + symbol + "5R". Keep plain ASCII so the pieces join up.
+                    std::string s = chat::StripColors(JavaString(env, shown));
+                    std::erase_if(s, [](char c) { return (unsigned char)c >= 0x80; });
+                    lines.push_back(std::move(s));
+                }
             }
         }
         env->PopLocalFrame(nullptr);
@@ -617,9 +623,245 @@ void UpdatePlace(JNIEnv* env) {
                               : players && map    ? chat::Place::Pregame
                                                   : chat::Place::Hub;
     chat::SetPlace(place, id);
-    if (place == chat::Place::Game) chat::SetPlayersFromTab(TabNames(env));
+    // For a moment after the game starts the tab list still holds the scrambled pregame names
+    // (random 10-character names); wait for the real ones before using it.
+    static ULONGLONG gameSince = 0;
+    if (place != chat::Place::Game) {
+        gameSince = 0;
+    } else {
+        if (!gameSince) gameSince = now;
+        if (now - gameSince >= 3000) chat::SetPlayersFromTab(TabNames(env));
+    }
+}
+
+// ---- Gooseify's own tab list -----------------------------------------------------------------
+// While the tab key is held we read the player list and the UI draws it. The game's own list is
+// hidden by clearing the key binding's "pressed" flag: the game only sets it on key events, and
+// only draws its list while it reads as pressed. This works the same on any client.
+TabList g_tabList;
+ULONGLONG g_lastTabRead = 0;
+
+bool CustomTabSupported() {
+    return Has(getNetHandler) && Has(getPlayerInfoMap) && Has(getGameProfile) && Has(profileName) &&
+           Has(getPlayerTeam) && Has(formatPlayerName) && Has(getKeyCode) && g_fld[gameSettings] &&
+           g_fld[keyBindPlayerList] && g_fld[keyPressed] && g_fld[currentScreen] && g_fld[theWorld] && g_collToArray;
+}
+
+// LWJGL 2 key codes are DirectInput scan codes; mouse buttons are -100 and up.
+int VirtualKey(int code) {
+    if (code < 0) {
+        switch (code + 100) {
+            case 0: return VK_LBUTTON;
+            case 1: return VK_RBUTTON;
+            case 2: return VK_MBUTTON;
+            case 3: return VK_XBUTTON1;
+            case 4: return VK_XBUTTON2;
+        }
+        return 0;
+    }
+    if (code == 0) return 0;
+    const UINT scan = (code & 0x80) ? (0xE000u | (code & 0x7F)) : (UINT)code;
+    return (int)MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX);
+}
+
+bool GameInFront() {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    return pid == GetCurrentProcessId();
+}
+
+std::string Formatted(JNIEnv* env, jobject comp) {
+    if (!comp || !Has(getFormattedText)) return {};
+    auto s = static_cast<jstring>(env->CallObjectMethod(comp, g_meth[getFormattedText]));
+    if (Failed(env) || !s) return {};
+    return JavaString(env, s);
+}
+
+void ReadTabList(JNIEnv* env, jobject world) {
+    jobject net = env->CallObjectMethod(g_mc, g_meth[getNetHandler]);
+    if (Failed(env) || !net) return;
+    jobject infos = env->CallObjectMethod(net, g_meth[getPlayerInfoMap]);
+    if (Failed(env) || !infos) return;
+    auto arr = static_cast<jobjectArray>(env->CallObjectMethod(infos, g_collToArray));
+    if (Failed(env) || !arr) return;
+    const jsize n = (std::min)(env->GetArrayLength(arr), (jsize)80);  // the game shows at most 80
+    if (env->PushLocalFrame(n * 12 + 32) != JNI_OK) {
+        Failed(env);
+        return;
+    }
+
+    jobject board = Has(getScoreboard) ? env->CallObjectMethod(world, g_meth[getScoreboard]) : nullptr;
+    if (Failed(env)) board = nullptr;
+    jobject listObjective = board && Has(getObjectiveInDisplaySlot)
+                                ? env->CallObjectMethod(board, g_meth[getObjectiveInDisplaySlot], 0)  // 0: tab list
+                                : nullptr;
+    if (Failed(env)) listObjective = nullptr;
+    jobject textures = Has(getTextureManager) ? env->CallObjectMethod(g_mc, g_meth[getTextureManager]) : nullptr;
+    if (Failed(env)) textures = nullptr;
+
+    struct Row {
+        TabPlayer p;
+        std::string team;
+    };
+    std::vector<Row> rows;
+    for (jsize i = 0; i < n; ++i) {
+        jobject info = env->GetObjectArrayElement(arr, i);
+        jobject profile = info ? env->CallObjectMethod(info, g_meth[getGameProfile]) : nullptr;
+        if (Failed(env) || !profile) continue;
+        auto jname = static_cast<jstring>(env->CallObjectMethod(profile, g_meth[profileName]));
+        if (Failed(env) || !jname) continue;
+        Row r;
+        r.p.name = JavaString(env, jname);
+
+        jobject team = env->CallObjectMethod(info, g_meth[getPlayerTeam]);
+        if (Failed(env)) team = nullptr;
+        if (team && Has(getRegisteredName)) {
+            auto t = static_cast<jstring>(env->CallObjectMethod(team, g_meth[getRegisteredName]));
+            if (!Failed(env) && t) r.team = JavaString(env, t);
+        }
+        // What the game would show: the server's display name if it set one, else the team-formatted name.
+        jobject shown = Has(getDisplayName) ? env->CallObjectMethod(info, g_meth[getDisplayName]) : nullptr;
+        if (Failed(env)) shown = nullptr;
+        if (shown) r.p.formatted = Formatted(env, shown);
+        if (r.p.formatted.empty()) {
+            auto f = static_cast<jstring>(
+                env->CallStaticObjectMethod(g_cls[ScorePlayerTeam], g_meth[formatPlayerName], team, jname));
+            r.p.formatted = !Failed(env) && f ? JavaString(env, f) : r.p.name;
+        }
+        if (Has(getResponseTime)) {
+            r.p.ping = env->CallIntMethod(info, g_meth[getResponseTime]);
+            if (Failed(env)) r.p.ping = 0;
+        }
+        if (listObjective && Has(getValueFromObjective) && Has(getScorePoints)) {
+            jobject score = env->CallObjectMethod(board, g_meth[getValueFromObjective], jname, listObjective);
+            if (!Failed(env) && score) {
+                r.p.health = env->CallIntMethod(score, g_meth[getScorePoints]);
+                if (Failed(env)) r.p.health = -1;
+            }
+        }
+        // Asking for the skin also starts loading it; until then the game hands back the default skin.
+        if (textures && Has(getLocationSkin) && Has(getTexture) && Has(getGlTextureId)) {
+            jobject loc = env->CallObjectMethod(info, g_meth[getLocationSkin]);
+            jobject tex = !Failed(env) && loc ? env->CallObjectMethod(textures, g_meth[getTexture], loc) : nullptr;
+            if (!Failed(env) && tex) {
+                const int id = env->CallIntMethod(tex, g_meth[getGlTextureId]);
+                if (!Failed(env) && id > 0) r.p.skin = (unsigned)id;
+            }
+        }
+        rows.push_back(std::move(r));
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        return a.team != b.team ? a.team < b.team : a.p.name < b.p.name;  // the game's order
+    });
+    g_tabList.players.clear();
+    for (auto& r : rows) g_tabList.players.push_back(std::move(r.p));
+
+    g_tabList.header.clear();
+    g_tabList.footer.clear();
+    jobject gui = env->GetObjectField(g_mc, g_fld[ingameGUI]);
+    jobject overlay = !Failed(env) && gui && Has(getTabList) ? env->CallObjectMethod(gui, g_meth[getTabList]) : nullptr;
+    if (!Failed(env) && overlay) {
+        if (g_fld[tabHeader]) {
+            jobject h = env->GetObjectField(overlay, g_fld[tabHeader]);
+            if (!Failed(env)) g_tabList.header = Formatted(env, h);
+        }
+        if (g_fld[tabFooter]) {
+            jobject f = env->GetObjectField(overlay, g_fld[tabFooter]);
+            if (!Failed(env)) g_tabList.footer = Formatted(env, f);
+        }
+    }
+    env->PopLocalFrame(nullptr);
+}
+
+// Works out where the game draws its own list, following GuiPlayerTabOverlay.renderPlayerlist:
+// columns of up to 20 rows, each row head + name + score + 13, header and footer lines above and
+// below, centred at the top. Widths come from the game's font; the GUI scale as ScaledResolution does.
+void ComputeCover(JNIEnv* env, jobject settings) {
+    TabList& t = g_tabList;
+    t.coverLeft = t.coverTop = t.coverRight = t.coverBottom = 0;
+    if (!Has(getStringWidth) || !g_fld[fontRendererObj] || !g_fld[guiScale] || !g_fld[displayWidth] ||
+        !g_fld[displayHeight] || t.players.empty())
+        return;
+    jobject font = env->GetObjectField(g_mc, g_fld[fontRendererObj]);
+    if (Failed(env) || !font) return;
+    const int dw = env->GetIntField(g_mc, g_fld[displayWidth]);
+    const int dh = env->GetIntField(g_mc, g_fld[displayHeight]);
+    int setting = env->GetIntField(settings, g_fld[guiScale]);
+    if (Failed(env) || dw <= 0 || dh <= 0) return;
+    if (setting == 0) setting = 1000;
+    int scale = 1;
+    while (scale < setting && dw / (scale + 1) >= 320 && dh / (scale + 1) >= 240) ++scale;
+    const int width = dw / scale;
+
+    auto textWidth = [&](const std::string& s) {
+        jstring js = env->NewStringUTF(s.c_str());
+        const int w = js ? env->CallIntMethod(font, g_meth[getStringWidth], js) : 0;
+        if (js) env->DeleteLocalRef(js);
+        return Failed(env) ? 0 : w;
+    };
+    int nameW = 0, scoreW = 0;
+    for (const auto& p : t.players) {
+        nameW = (std::max)(nameW, textWidth(p.formatted));
+        if (p.health >= 0) scoreW = (std::max)(scoreW, textWidth(" " + std::to_string(p.health)));
+    }
+    const int count = (int)t.players.size();
+    int columns = 1, rows = count;
+    while (rows > 20) {
+        ++columns;
+        rows = (count + columns - 1) / columns;
+    }
+    // +12 for the badge some clients (Lunar) put in front of each name.
+    const int colW = (std::min)(columns * (9 + nameW + scoreW + 13 + 12), width - 50) / columns;
+    int boxW = colW * columns + (columns - 1) * 5;
+    auto lines = [&](const std::string& text) {
+        int n = 0;
+        size_t start = 0;
+        while (!text.empty() && start <= text.size()) {
+            size_t end = text.find('\n', start);
+            if (end == std::string::npos) end = text.size();
+            boxW = (std::max)(boxW, textWidth(text.substr(start, end - start)));
+            ++n;
+            start = end + 1;
+        }
+        return n;
+    };
+    const int headerLines = lines(t.header), footerLines = lines(t.footer);
+    int bottom = 10;
+    if (headerLines) bottom += headerLines * 9 + 1;
+    bottom += rows * 9;
+    if (footerLines) bottom += 1 + footerLines * 9;
+    t.coverLeft = (float)((width / 2 - boxW / 2 - 1) * scale);
+    t.coverRight = (float)((width / 2 + boxW / 2 + 1) * scale);
+    t.coverTop = (float)(9 * scale);
+    t.coverBottom = (float)(bottom * scale);
+}
+
+void UpdateCustomTab(JNIEnv* env) {
+    g_tabList.visible = false;
+    if (Cfg().tabMode != 2 || !CustomTabSupported()) return;
+    jobject settings = env->GetObjectField(g_mc, g_fld[gameSettings]);
+    if (Failed(env) || !settings) return;
+    jobject bind = env->GetObjectField(settings, g_fld[keyBindPlayerList]);
+    if (Failed(env) || !bind) return;
+    const int vk = VirtualKey(env->CallIntMethod(bind, g_meth[getKeyCode]));
+    if (Failed(env) || !vk || !(GetAsyncKeyState(vk) & 0x8000) || !GameInFront()) return;
+    jobject screen = env->GetObjectField(g_mc, g_fld[currentScreen]);
+    if (Failed(env) || screen) return;  // the game doesn't show its list over a screen either
+    jobject world = env->GetObjectField(g_mc, g_fld[theWorld]);
+    if (Failed(env) || !world) return;
+
+    if (env->GetBooleanField(bind, g_fld[keyPressed])) env->SetBooleanField(bind, g_fld[keyPressed], JNI_FALSE);
+    if (Failed(env)) return;
+    g_tabList.visible = true;
+    const ULONGLONG now = GetTickCount64();
+    if (now - g_lastTabRead < 100 && !g_tabList.players.empty()) return;
+    g_lastTabRead = now;
+    ReadTabList(env, world);
+    ComputeCover(env, settings);
 }
 }  // namespace
+
+const TabList& CurrentTab() { return g_tabList; }
 
 void Tick() {
     JNIEnv* env = jvm::GameEnv();
@@ -642,6 +884,7 @@ void Tick() {
         PrintQueued(env);
         ReadFramebuffer(env);
         UpdateTab(env);
+        crash::Guard("tab list", [&] { UpdateCustomTab(env); });
         crash::Guard("place", [&] { UpdatePlace(env); });
     }
     env->PopLocalFrame(nullptr);

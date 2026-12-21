@@ -20,7 +20,7 @@ void Write(const char* fmt, ...) {
         std::error_code ec;
         if (std::filesystem::file_size(path, ec) > 2'000'000 && !ec)
             std::filesystem::rename(path, paths::DataDir() / L"gooseify.old.log", ec);
-        return _wfsopen(path.c_str(), L"a", _SH_DENYWR);
+        return _wfsopen(path.c_str(), L"a", _SH_DENYNO);
     }();
     if (!file) return;
 

@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "util/log.h"
+#include "util/threads.h"
 #include "util/crash.h"
 
 #include <windows.h>
@@ -137,6 +138,7 @@ void Start() {
         crash::InstallTerminateHandler();
         while (g_running && !crash::Guard("session thread", Loop)) Sleep(1000);  // restart after a logged error
     });
+    threads::Track(&g_thread);
 }
 
 void Stop() {

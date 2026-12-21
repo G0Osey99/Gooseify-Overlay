@@ -54,3 +54,4 @@ Not planned. These automate gameplay, reveal hidden information or break Hypixel
 - Auto-solving or auto-blocking in-game challenges (math solver, defusal auto-block)
 - Auto-rolling and claiming nicks
 - Chat auto-spam
+- Finding the real account behind a nick (e.g. Bordic's nick lookup from final-kill and bed numbers)
