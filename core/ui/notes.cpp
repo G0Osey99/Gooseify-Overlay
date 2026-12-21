@@ -82,7 +82,10 @@ void DrawNoteEditor() {
         MarkButton("Just a note", notes::Mark::None);
         ImGui::SetNextItemWidth(c::Px(300));
         if (fresh) ImGui::SetKeyboardFocusHere();
+        // A field of its own each time: one still being typed in would write its text into the next player's.
+        ImGui::PushID(g_openedAt);
         const bool enter = ImGui::InputTextWithHint("##text", "Why? (optional)", g_text, sizeof g_text, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::PopID();
         const bool empty = g_note.mark == notes::Mark::None && !g_text[0];
         ImGui::BeginDisabled(empty);
         const bool save = ImGui::Button("Save");

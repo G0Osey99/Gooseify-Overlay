@@ -37,7 +37,7 @@ Gooseify.exe (launcher)                     javaw.exe (Minecraft)
 8. **M7 — UI refresh.** Clean modern dark: Figma mocks, our own fonts and icons, sidebar menu, HUD editor, column chooser, themes.
 9. **M7.5 — Reliability**, then a **private beta**.
 10. **M8 — SkyWars and Duels.** *(done; to be checked in game)*
-11. **M9 — Lobby tools.** Player notes, `/gs` lookups, lobby and team summaries, party finder.
+11. **M9 — Lobby tools.** *(done; to be checked in game)* Player notes, `/gs` lookups, lobby and team summaries, party invites with stats.
 12. **M10 — Public release.** *(parked)* Launcher app, update check, signing, player docs.
 
 Details for M5 onward: [ROADMAP.md](ROADMAP.md). Clips and backend features (cosmetics, friends, voice) are cut: Gooseify runs without a server.

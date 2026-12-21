@@ -156,14 +156,16 @@ Built before M9 (2026-12-21). Everything below is written and tested outside the
 
 ## M9 — Lobby tools
 
-Player notes, `/gs` and the lobby and team summaries come first.
+Built on 2026-12-21. Everything marked done is written and tested outside the game; it still needs checking on Hypixel.
 
-- **Auto party finder** (from the spec): incoming party invites show the player's stats and tags; filter by minimum FKDR or stars. You accept or reject each invite, and nothing is accepted for you.
-- **Your own notes on players**: a local list (*avoid*, *good teammate*, a note) shown as your own tag in the overlay, tab list and chat. You can also add a note from the overlay by right-clicking a row.
-- **Lookup command**: `/gs <name>` puts a stats card in chat without opening the menu.
-- **Best-team indicator**: the strongest team in the lobby, from combined stats.
-- **Lobby summary**: average stars and FKDR, how many tagged or nicked players, parties found.
-- **Map dodge** *(last, if at all)*: a notification when the map is on your *avoid* list. It adds little, and helping players dodge queues may raise questions about Hypixel's rules.
+- *(done)* **Auto party finder** (from the spec): incoming party invites show the player's stats and tags; filter by minimum FKDR or stars. You accept or reject each invite, and nothing is accepted for you.
+- *(done)* **Your own notes on players**: a local list (*avoid*, *good teammate*, a note) shown as your own tag in the overlay, tab list and chat. You can also add a note from the overlay by right-clicking a row.
+- *(done)* **Lookup command**: `/gs <name>` puts a stats card in chat without opening the menu.
+- *(done)* **Best-team indicator**: the strongest team in the lobby, from combined stats.
+- *(done)* **Lobby summary**: average stars and FKDR, how many tagged or nicked players, parties found.
+- *(left out)* **Map dodge**: a notification when the map is on your *avoid* list. It adds little, and helping players dodge queues may raise questions about Hypixel's rules.
+
+**To check in game:** `/gs <name>` on each launcher (Enter closes the chat, the card appears, and Hypixel doesn't answer "Unknown command"), a real party invite of both kinds ("their party" and "Name's party"), and your notes in chat and in both tab lists.
 
 ## M10 — Public release
 
