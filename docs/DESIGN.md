@@ -58,6 +58,16 @@ Lucide, merged into every font, drawn in the muted text colour. Only the icons l
 - Radii nest: windows 12, controls 8, small badges 4. HUD panels 8.
 - Depth comes from surface steps and hairlines, not shadows or glows.
 
+## Menu
+
+A 220 px sidebar on the darkest surface (mark and wordmark, search, three groups of pages, the close
+key as a keycap) and the page on the window surface. A page is a title, a line about it, then
+sections: a title over a card of rows. A row is a label with a muted description under it and the
+control on the right, rows split by hairlines. Controls: switches (accent when on), segmented
+controls for modes, sliders, fields with a Save button where a half-typed value mustn't apply,
+swatches for the accent. The active nav item is a surface step with a hairline, its icon in the
+accent. Search shows matching rows from every page under small page labels.
+
 ## HUDs
 
 Every HUD is one component (`core/ui/hud.cpp`): panel, header (muted icon, title, muted detail),

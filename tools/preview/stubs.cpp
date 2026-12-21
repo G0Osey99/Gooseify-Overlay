@@ -118,6 +118,7 @@ std::string Self() { return ui::sample::Self(); }
 namespace goose::stats {
 void ClearCache() {}
 void Retry(const std::string&) {}
+void Request(const std::string&) {}
 void SetApiKey(const std::string&) {}
 std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
     const auto lobby = ui::sample::Lobby();

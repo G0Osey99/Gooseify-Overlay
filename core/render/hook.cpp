@@ -19,6 +19,7 @@
 #include "imgui.h"
 #include "imgui_impl_opengl2.h"
 #include "imgui_impl_win32.h"
+#include "ui/controls.h"
 #include "ui/ui.h"
 #include "util/log.h"
 #include "util/paths.h"
@@ -80,6 +81,11 @@ bool IsInputMessage(UINT msg) {
 LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
     // Put the tab key back before the game closes (LWJGL handles the X button and Alt+F4 as SC_CLOSE).
     if (msg == WM_CLOSE || (msg == WM_SYSCOMMAND && (w & 0xFFF0) == SC_CLOSE)) game::WindowClosing();
+    // The menu's key binder waits for the next key: it gets it, and nothing else does.
+    if (g_menuOpen && ui::controls::CapturingKey() && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)) {
+        if (!(l & (1 << 30))) ui::controls::KeyCaptured((int)ResolveVk(w, l));
+        return 0;
+    }
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(l & (1 << 30)) && ResolveVk(w, l) == (UINT)Cfg().menuKey) {
         SetMenu(!g_menuOpen);
         return 0;

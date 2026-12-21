@@ -13,6 +13,7 @@
 #include "config.h"
 #include "imgui.h"
 #include "ui/hud.h"
+#include "ui/screens.h"
 #include "ui/theme.h"
 #include "ui/ui.h"
 
@@ -199,6 +200,11 @@ int main(int argc, char** argv) {
         {"hud", [] { Cfg().tabMode = 0; }, false},
         {"tab", [] { Cfg().tabMode = 2; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = false; }, false},
         {"menu", [] { Cfg().tabMode = 0; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = true; }, true},
+        {"menu-huds", [] { goose::ui::ShowMenuPage("HUDs"); }, true},
+        {"menu-appearance", [] { goose::ui::ShowMenuPage("Appearance"); }, true},
+        {"menu-services", [] { goose::ui::ShowMenuPage("Services"); }, true},
+        {"menu-about", [] { goose::ui::ShowMenuPage("About"); }, true},
+        {"menu-search", [] { goose::ui::ShowMenuPage("Overlay", "key"); }, true},
         {"editor", [] { Cfg().theme = "dark"; Cfg().colorblind = false; goose::ui::ReloadTheme(); goose::ui::hud::SetEditing(true); }, true},
         // Drags the Game HUD from the bottom-right corner to just off the screen's centre: it should snap
         // to the centre line (with a guide) and be selected, showing its own settings.

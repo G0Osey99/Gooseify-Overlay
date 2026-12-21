@@ -105,6 +105,8 @@ const std::vector<Preset>& Presets() {
     return presets;
 }
 
+unsigned PresetAccent() { return ToRgb(Build(Cfg().theme).accent); }
+
 void ReloadTheme() {
     const Config& c = Cfg();
     Theme t = Build(c.theme);

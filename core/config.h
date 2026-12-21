@@ -67,6 +67,7 @@ struct Config {
     std::vector<LayoutProfile> layoutProfiles;  // the user's own; built-in ones live in the code
     bool snapHuds = true;                       // snap to edges, the centre and other HUDs while dragging
     bool reduceMotion = false;                  // no slides or fades
+    bool developer = false;                     // the menu's Debug page
 
     // Appearance (core/ui/theme.cpp).
     std::string theme = "dark";  // preset: "dark", "midnight", "hypixel"

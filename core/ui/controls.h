@@ -1,0 +1,60 @@
+#pragma once
+#include <initializer_list>
+#include <string>
+
+#include "imgui.h"
+
+// The menu's building blocks: pages, sections (a title over a card), and setting rows (a label with
+// a description under it and the control on the right). Every row is checked against the settings
+// search; a section or page only draws its heading once one of its rows is shown, so searching
+// across every page leaves no empty headings behind.
+namespace goose::ui::controls {
+
+float Px(float px);  // a size at 1080p, scaled for the window
+
+void SetSearch(const std::string& query);  // empty: no search, pages draw normally
+bool Searching();
+int Shown();  // rows shown since SetSearch (for "nothing matches")
+
+// A page: its title and a line about it (while searching, a small label above its first match).
+void BeginPage(const char* icon, const char* title, const char* about);
+void EndPage();
+// A titled card of rows. Ends the previous section. Title may be null.
+void Section(const char* title);
+
+// Whether a row with this label and description matches the search. Draws any pending headings
+// when it does; use it before drawing a row by hand (with RowStart/RowEnd).
+bool Visible(const char* label, const char* desc = nullptr);
+void RowStart(const char* label, const char* desc, float controlWidth);  // label left, control right
+void RowEnd();
+// A row whose control goes below the label (lists, tables, column chips). Returns Visible().
+bool Block(const char* label, const char* desc = nullptr);
+void BlockEnd();
+
+bool Switch(const char* label, const char* desc, bool* v);
+bool Segmented(const char* label, const char* desc, int* v, std::initializer_list<const char*> options);
+bool Slider(const char* label, const char* desc, float* v, float min, float max, const char* format);
+// A text field. With a button label, edits only count when it's pressed (for keys, paths).
+bool Input(const char* label, const char* desc, char* buf, size_t size, const char* hint = nullptr,
+           bool secret = false, const char* button = nullptr);
+bool Button(const char* label, const char* desc, const char* button, bool danger = false);
+// A key: click, then press the new key (Esc cancels). The window procedure feeds keys in.
+bool KeyBind(const char* label, const char* desc, int* vk);
+// Colour swatches plus a custom picker. rgb is 0xRRGGBB; 0 means the theme's own (the first swatch).
+bool Swatches(const char* label, const char* desc, unsigned* rgb, std::initializer_list<unsigned> colors,
+              unsigned themeDefault);
+void Note(const char* text);  // muted text under the last row
+
+// A key's name ("Right Shift", "F6") and a keycap for it.
+std::string KeyName(int vk);
+void Keycap(const char* text);
+
+// Key capture for KeyBind: while it's waiting, the window procedure hands it the next key down.
+bool CapturingKey();
+void KeyCaptured(int vk);
+
+// Motion: an eased approach for animated values, instant with Reduce motion on.
+float Approach(ImGuiID id, float target, float seconds);
+float EaseOut(float t);
+
+}  // namespace goose::ui::controls

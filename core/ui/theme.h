@@ -78,6 +78,7 @@ const std::vector<Preset>& Presets();
 // Rebuilds the theme from the config (preset, accent, colourblind option, imported colours) and
 // applies it. Call after changing any of those.
 void ReloadTheme();
+unsigned PresetAccent();  // the current preset's own accent, 0xRRGGBB
 // Applies the theme to ImGui's style (the menu), scaled for the window. HUD windows push their own
 // panel colours on top.
 void ApplyTheme(float scale);

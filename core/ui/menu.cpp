@@ -1,5 +1,6 @@
-// The menu (Right Shift): settings, services, automation, encounters and debug.
+// The menu (Right Shift by default): a sidebar of pages, settings search, and the pages themselves.
 #include "ui/columns.h"
+#include "ui/controls.h"
 #include "ui/hud.h"
 #include "ui/icons.h"
 #include "ui/screens.h"
@@ -22,6 +23,7 @@
 #include "game/jvm.h"
 #include "game/log_watcher.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "notify.h"
 #include <windows.h>
 #include "stats/encounters.h"
@@ -32,376 +34,602 @@
 
 namespace goose::ui {
 
+namespace c = controls;
+
 namespace {
-// One key field per service. Keys are only applied on Save, so a half-typed key isn't sent anywhere.
-void DrawServices() {
-    struct KeyField {
-        const char* label;
-        std::string* value;
-        const char* where;
-        char buf[128];
-        bool loaded;
-    };
-    static KeyField fields[] = {
-        {"Urchin", &Cfg().urchinKey, "Urchin's Discord bot", {}, false},
-        {"Xadia", &Cfg().xadiaKey, "Xadia's Discord bot: /key generate", {}, false},
-        {"Watcher", &Cfg().watcherKey, "Watcher's Discord bot: /apikey", {}, false},
-        {"Bordic", &Cfg().bordicKey, "Vega's Discord bot (optional)", {}, false},
-    };
-    const auto statuses = stats::providers::Statuses();
-    auto statusLine = [&](const char* name) {
-        for (const auto& s : statuses) {
-            if (strcmp(s.name, name) != 0) continue;
-            if (!s.active && !s.lastError.empty())
-                ImGui::TextColored(T().bad, "%s", s.lastError.c_str());
-            else if (s.active)
-                ImGui::TextDisabled("%d looked up, %d failed%s%s", s.ok, s.failed, s.lastError.empty() ? "" : "; last: ",
-                                    s.lastError.c_str());
-        }
-    };
 
-    bool changed = false;
-    for (auto& f : fields) {
-        if (!f.loaded) {
-            strncpy_s(f.buf, f.value->c_str(), _TRUNCATE);
-            f.loaded = true;
-        }
-        ImGui::PushID(f.label);
-        ImGui::SeparatorText(f.label);
-        ImGui::SetNextItemWidth(260);
-        ImGui::InputTextWithHint("##key", "API key", f.buf, sizeof f.buf, ImGuiInputTextFlags_Password);
-        ImGui::SameLine();
-        if (ImGui::Button("Save")) {
-            *f.value = f.buf;
-            changed = true;
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("from %s", f.where);
-        if (f.value == &Cfg().urchinKey) changed |= ImGui::Checkbox("Monthly FKDR (MFKDR)", &Cfg().urchinMonthly);
-        if (f.value == &Cfg().xadiaKey) changed |= ImGui::Checkbox("Verified reports only", &Cfg().xadiaVerifiedOnly);
-        if (f.value == &Cfg().bordicKey)
-            changed |= ImGui::Checkbox("Ping, and winstreak when a player hides it (no key needed)", &Cfg().bordicWinstreak);
-        statusLine(f.label);
-        ImGui::PopID();
-    }
+enum class Page { Overlay, Huds, Alerts, Automation, Services, History, Appearance, About, Debug, Count };
 
-    if (changed) {
-        SaveConfig();
-        stats::providers::ApplyConfig();
+struct PageInfo {
+    const char* icon;
+    const char* title;
+    const char* group;  // where a new group starts in the sidebar, else null
+};
+const PageInfo kPages[] = {
+    {ICON_TABLE_2, "Overlay", "Game"},
+    {ICON_LAYOUT_DASHBOARD, "HUDs", nullptr},
+    {ICON_BELL, "Alerts", nullptr},
+    {ICON_REPEAT, "Automation", nullptr},
+    {ICON_PLUG, "Services", "Data"},
+    {ICON_HISTORY, "History", nullptr},
+    {ICON_PALETTE, "Appearance", "Gooseify"},
+    {ICON_INFO, "About", nullptr},
+    {ICON_BUG, "Debug", nullptr},
+};
+
+// Text fields keep their own buffers; they're filled from the config the first time they're drawn.
+template <size_t N>
+struct Field {
+    char buf[N] = {};
+    bool loaded = false;
+    char* Get(const std::string& from) {
+        if (!loaded) {
+            strncpy_s(buf, from.c_str(), _TRUNCATE);
+            loaded = true;
+        }
+        return buf;
     }
+};
+
+Field<128> g_hypixelKey;
+
+void SaveHypixelKey() {
+    Cfg().hypixelApiKey = g_hypixelKey.buf;
+    SaveConfig();
+    stats::SetApiKey(g_hypixelKey.buf);
 }
 
-// AutoGG / AutoGL and auto requeue. Every option is off until you turn it on.
-void DrawAutomation() {
-    static char gg[101] = {}, gl[101] = {};
-    static bool loaded = false;
-    if (!loaded) {
-        strncpy_s(gg, Cfg().ggText.c_str(), _TRUNCATE);
-        strncpy_s(gl, Cfg().glText.c_str(), _TRUNCATE);
-        loaded = true;
-    }
-    bool changed = false;
-    ImGui::SeparatorText("Chat");
-    changed |= ImGui::Checkbox("AutoGG at the end of each game", &Cfg().autoGG);
-    ImGui::SetNextItemWidth(220);
-    if (ImGui::InputText("##gg", gg, sizeof gg)) {
-        Cfg().ggText = gg;
-        changed = true;
-    }
-    changed |= ImGui::Checkbox("AutoGL when a game starts", &Cfg().autoGL);
-    ImGui::SetNextItemWidth(220);
-    if (ImGui::InputText("##gl", gl, sizeof gl)) {
-        Cfg().glText = gl;
-        changed = true;
-    }
-    ImGui::TextDisabled("Sent once per game, to all chat. Start with / to send a command instead.");
+// Shown on the Overlay page until there's a Hypixel key: the one step stats can't work without.
+void DrawSetup() {
+    if (!Cfg().hypixelApiKey.empty() || c::Searching()) return;
+    c::Section("Get started");
+    if (c::Input("Hypixel API key",
+                 "Stats come from Hypixel's API. Sign in at developer.hypixel.net, create a key, and paste it here",
+                 g_hypixelKey.Get(Cfg().hypixelApiKey), sizeof g_hypixelKey.buf, "Paste your key", true, "Save"))
+        SaveHypixelKey();
+}
 
-    ImGui::SeparatorText("Requeue");
-    changed |= ImGui::Checkbox("Requeue into the same mode", &Cfg().autoRequeue);
-    ImGui::BeginDisabled(!Cfg().autoRequeue);
-    changed |= ImGui::Checkbox("As soon as I'm eliminated (otherwise when the game ends)", &Cfg().requeueOnElimination);
-    ImGui::SetNextItemWidth(160);
-    changed |= ImGui::SliderFloat("Delay", &Cfg().requeueDelay, 1.f, 15.f, "%.0f s", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::EndDisabled();
-    ImGui::TextDisabled("Opening this menu cancels a pending requeue.");
-    const std::string mode = autoplay::Mode();
-    if (!game::ChatReadable())
-        ImGui::TextDisabled("Needs game chat (see Debug): the mode comes from a hidden /locraw.");
-    else
-        ImGui::TextDisabled("Mode: %s", mode.empty() ? "not known yet (read when you join a game)" : autoplay::ModeName(mode).c_str());
+void DrawOverlayPage() {
+    c::BeginPage(ICON_TABLE_2, "Overlay", "Everyone in your Bed Wars lobby with their stats, and the tab list");
+    DrawSetup();
+    bool changed = false;
+    c::Section("Bed Wars overlay");
+    changed |= c::Switch("Show the overlay", "Fills in when a game starts, or when you type /who", &Cfg().overlayVisible);
+    changed |= c::Segmented("Order", "Teams together with their colour, or the biggest threat first", &Cfg().overlaySort,
+                            {"Team", "FKDR", "Stars", "Tagged"});
+    changed |= c::Switch("Compact rows", "Tighter rows here and in the tab list", &Cfg().compactRows);
+    if (c::Block("Columns", "Click to show or hide, drag to reorder")) changed |= columns::Chooser("overlay", Cfg().overlayColumns, false);
+    changed |= c::Switch("FKDR in chat", "A coloured [FKDR] before each player's chat line", &Cfg().chatTags);
+
+    c::Section("Tab list");
+    int mode = 2 - Cfg().tabMode;
+    if (c::Segmented("Tab list", "Gooseify's own list, the game's with stars and FKDR added, or the game's unchanged", &mode,
+                     {"Gooseify", "Game's + stats", "Game's own"})) {
+        Cfg().tabMode = 2 - mode;
+        changed = true;
+    }
+    if (Cfg().tabMode == 2) {
+        changed |= c::Slider("Size", nullptr, &Cfg().tabScale, 0.6f, 2.0f, "%.1fx");
+        if (c::Block("Columns", "Click to show or hide, drag to reorder")) changed |= columns::Chooser("tab", Cfg().tabColumns, true);
+    }
+
+    c::Section("Colours");
+    if (c::Block("FKDR steps", "Where FKDR changes colour, from grey to red")) {
+        ImGui::SetNextItemWidth(c::Px(320));
+        changed |= ImGui::DragFloat4("##fkdr", Cfg().fkdrSteps, 0.05f, 0, 100, "%.1f");
+    }
+    if (c::Block("Star steps", "The same for stars")) {
+        ImGui::SetNextItemWidth(c::Px(320));
+        changed |= ImGui::DragFloat4("##stars", Cfg().starSteps, 5, 0, 5000, "%.0f");
+    }
     if (changed) SaveConfig();
-}
-
-// Theme preset, accent, colourblind-safe colours, and sharing a theme as JSON.
-void DrawAppearance() {
-    bool changed = false;
-    ImGui::SeparatorText("Theme");
-    for (const auto& p : Presets()) {
-        if (ImGui::RadioButton(p.name, Cfg().theme == p.id && Cfg().themeColors.empty())) {
-            Cfg().theme = p.id;
-            Cfg().themeColors.clear();
-            changed = true;
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", p.about);
-    }
-    if (!Cfg().themeColors.empty()) ImGui::TextDisabled("Using an imported theme");
-
-    ImGui::SeparatorText("Accent");
-    ImVec4 accent = T().accent;
-    if (ImGui::ColorEdit3("##accent", &accent.x, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) {
-        Cfg().accent = (unsigned)std::lround(accent.x * 255) << 16 | (unsigned)std::lround(accent.y * 255) << 8 |
-                       (unsigned)std::lround(accent.z * 255);
-        changed = true;
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(Cfg().accent == 0);
-    if (ImGui::Button("Use the theme's accent")) {
-        Cfg().accent = 0;
-        changed = true;
-    }
-    ImGui::EndDisabled();
-
-    ImGui::SeparatorText("Colour vision");
-    changed |= ImGui::Checkbox("Colourblind-safe stats colours", &Cfg().colorblind);
-    ImGui::TextDisabled("Good and bad, and the FKDR scale, no longer rely on telling red from green");
-
-    ImGui::SeparatorText("Share");
-    static std::string message;
-    if (ImGui::Button("Copy theme")) {
-        ImGui::SetClipboardText(ExportTheme().c_str());
-        message = "Copied as JSON";
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Paste theme")) {
-        const char* clip = ImGui::GetClipboardText();
-        std::string error;
-        message = ImportTheme(clip ? clip : "", error) ? "Theme applied" : error;
-        if (message == "Theme applied") SaveConfig();
-    }
-    if (!message.empty()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", message.c_str());
-    }
-    if (changed) {
-        ReloadTheme();
-        SaveConfig();
-    }
+    c::EndPage();
 }
 
 // Saved HUD arrangements: built-in ones and your own.
 void DrawProfiles() {
     static char name[41] = "";
-    ImGui::SetNextItemWidth(180);
-    if (ImGui::BeginCombo("##profiles", "Layout profile")) {
-        for (const auto& n : hud::ProfileNames()) {
-            if (ImGui::Selectable(n.c_str())) hud::ApplyProfile(n);
+    if (c::Visible("Apply a profile", "Built in: Default, Minimal, Streaming")) {
+        c::RowStart("Apply a profile", "Built in: Default, Minimal, Streaming", c::Px(200));
+        ImGui::SetNextItemWidth(c::Px(200));
+        if (ImGui::BeginCombo("##profiles", "Choose")) {
+            for (const auto& n : hud::ProfileNames())
+                if (ImGui::Selectable(n.c_str())) hud::ApplyProfile(n);
+            ImGui::EndCombo();
         }
-        ImGui::EndCombo();
+        c::RowEnd();
     }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(140);
-    ImGui::InputTextWithHint("##profilename", "Name", name, sizeof name);
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!name[0] || hud::IsBuiltInProfile(name));
-    if (ImGui::Button("Save current")) hud::SaveProfile(name);
-    ImGui::EndDisabled();
+    if (c::Input("Save the current layout", "Positions, sizes and which HUDs are shown", name, sizeof name, "Name", false, "Save") &&
+        name[0] && !hud::IsBuiltInProfile(name)) {
+        hud::SaveProfile(name);
+        name[0] = 0;
+    }
     for (const auto& n : hud::ProfileNames()) {
         if (hud::IsBuiltInProfile(n)) continue;
-        ImGui::PushID(n.c_str());
-        ImGui::TextDisabled("%s", n.c_str());
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Delete")) hud::DeleteProfile(n);
-        ImGui::PopID();
+        if (c::Button(n.c_str(), nullptr, ICON_TRASH_2 "  Delete", true)) hud::DeleteProfile(n);
     }
+}
+
+void DrawHudsPage() {
+    c::BeginPage(ICON_LAYOUT_DASHBOARD, "HUDs", "Session stats, the game HUD and quests. With this menu open, a HUD with nothing to show yet shows sample data");
+    bool changed = false;
+    c::Section("Layout");
+    if (c::Button("Edit HUD layout", "Drag each HUD where you want it; they snap to edges, the centre and each other",
+                  ICON_LAYOUT_TEMPLATE "  Edit layout"))
+        hud::SetEditing(true);
+    changed |= c::Slider("HUD size", "All HUDs; each also has its own size in the editor", &Cfg().hudScale, 0.5f, 1.6f, "%.2fx");
+    changed |= c::Switch("Snap while dragging", "Hold Alt to place freely", &Cfg().snapHuds);
+
+    c::Section("Shown");
+    changed |= c::Switch("Session stats", "This session against your overall stats", &Cfg().sessionHud);
+    changed |= c::Switch("Game HUD", "Generator timers and your potion effects, in games", &Cfg().gameHud);
+    changed |= c::Switch("Quests", "Your Bed Wars quests, in lobbies", &Cfg().questsHud);
+
+    c::Section("Layout profiles");
+    DrawProfiles();
+    if (changed) SaveConfig();
+    c::EndPage();
+}
+
+void DrawAlertsPage() {
+    c::BeginPage(ICON_BELL, "Alerts", "Notifications in the corner of the screen. Move them in the HUD editor");
+    bool changed = false;
+    c::Section(nullptr);
+    changed |= c::Switch("Show notifications", nullptr, &Cfg().notifications);
+    changed |= c::Slider("Seconds on screen", nullptr, &Cfg().notifySeconds, 2.f, 15.f, "%.0f s");
+    if (c::Button("Try it", "Shows a sample notification", "Show a test"))
+        notify::Push(notify::Kind::Party, "Test notification", "This is where they show up", T().accentRgb);
+
+    static const char* kAbout[] = {
+        "A party joining your lobby",
+        "A player with a warning tag from a service, once per server",
+        "Your bed destroyed",
+        "Your trap set off, or Mining Fatigue from an enemy trap",
+        "Speed, Strength, Jump Boost or Invisibility 5 seconds from running out",
+    };
+    c::Section("Notify me about");
+    for (int i = 0; i < (int)notify::Kind::Count; ++i)
+        changed |= c::Switch(notify::Name((notify::Kind)i), i < 5 ? kAbout[i] : nullptr, &Cfg().notifyKinds[i]);
+    if (changed) SaveConfig();
+    c::EndPage();
+}
+
+// AutoGG / AutoGL and auto requeue. Every option is off until you turn it on.
+void DrawAutomationPage() {
+    static Field<101> gg, gl;
+    c::BeginPage(ICON_REPEAT, "Automation", "Everything here is off until you turn it on");
+    bool changed = false;
+    c::Section("Chat");
+    changed |= c::Switch("AutoGG", "Sent once at the end of each game", &Cfg().autoGG);
+    if (Cfg().autoGG && c::Input("Message##gg", "Start with / to send a command instead", gg.Get(Cfg().ggText), sizeof gg.buf)) {
+        Cfg().ggText = gg.buf;
+        changed = true;
+    }
+    changed |= c::Switch("AutoGL", "Sent once when a game starts", &Cfg().autoGL);
+    if (Cfg().autoGL && c::Input("Message##gl", "Start with / to send a command instead", gl.Get(Cfg().glText), sizeof gl.buf)) {
+        Cfg().glText = gl.buf;
+        changed = true;
+    }
+
+    c::Section("Requeue");
+    const std::string mode = autoplay::Mode();
+    const std::string modeText = !game::ChatReadable() ? "Needs game chat: the mode comes from a hidden /locraw"
+                                 : mode.empty()        ? "Mode not known yet; it's read when you join a game"
+                                                       : "Mode: " + autoplay::ModeName(mode);
+    changed |= c::Switch("Requeue into the same mode", modeText.c_str(), &Cfg().autoRequeue);
+    if (Cfg().autoRequeue) {
+        changed |= c::Switch("As soon as I'm eliminated", "Otherwise when the game ends", &Cfg().requeueOnElimination);
+        changed |= c::Slider("Delay", "Opening this menu cancels a pending requeue", &Cfg().requeueDelay, 1.f, 15.f, "%.0f s");
+    }
+    if (changed) SaveConfig();
+    c::EndPage();
+}
+
+// One key field per service. Keys are only applied on Save, so a half-typed key isn't sent anywhere.
+void DrawServicesPage() {
+    struct KeyField {
+        const char* name;
+        std::string* value;
+        const char* where;
+        Field<128> field;
+    };
+    static KeyField fields[] = {
+        {"Urchin", &Cfg().urchinKey, "Tags and monthly stats. Key from Urchin's Discord bot"},
+        {"Xadia", &Cfg().xadiaKey, "Tags. Key from Xadia's Discord bot: /key generate"},
+        {"Watcher", &Cfg().watcherKey, "Tags. Key from Watcher's Discord bot: /apikey"},
+        {"Bordic", &Cfg().bordicKey, "Cubelify tags. Key from Vega's Discord bot (optional)"},
+    };
+    c::BeginPage(ICON_PLUG, "Services", "Where stats and blacklist tags come from. Keys stay on this computer");
+    c::Section("Hypixel");
+    if (c::Input("Hypixel API key", "Needed for stats. Sign in at developer.hypixel.net and create a key",
+                 g_hypixelKey.Get(Cfg().hypixelApiKey), sizeof g_hypixelKey.buf, "Paste your key", true, "Save"))
+        SaveHypixelKey();
+    // Whether the key works: your own stats are the test lookup.
+    const std::string self = session::Self();
+    if (!Cfg().hypixelApiKey.empty() && !self.empty()) {
+        stats::Request(self);  // a no-op once cached
+        const auto s = stats::Snapshot({self})[0];
+        if (s.state == stats::State::Ok) {
+            ImGui::PushStyleColor(ImGuiCol_Text, T().good);
+            c::Note((ICON_CIRCLE_CHECK "  Working: your stats loaded"));
+            ImGui::PopStyleColor();
+        } else if (s.state == stats::State::Error || s.state == stats::State::NoKey) {
+            ImGui::PushStyleColor(ImGuiCol_Text, T().bad);
+            c::Note((std::string(ICON_CIRCLE_X "  ") + (s.error.empty() ? "Not working" : s.error)).c_str());
+            ImGui::PopStyleColor();
+        } else {
+            c::Note("Checking the key");
+        }
+    }
+
+    const auto statuses = stats::providers::Statuses();
+    bool changed = false;
+    for (auto& f : fields) {
+        c::Section(f.name);
+        const std::string keyLabel = std::string("API key##") + f.name;  // unique per service
+        if (c::Input(keyLabel.c_str(), f.where, f.field.Get(*f.value), sizeof f.field.buf, "Paste your key", true, "Save")) {
+            *f.value = f.field.buf;
+            changed = true;
+        }
+        if (f.value == &Cfg().urchinKey) changed |= c::Switch("Monthly FKDR", "The MFKDR column", &Cfg().urchinMonthly);
+        if (f.value == &Cfg().xadiaKey) changed |= c::Switch("Verified reports only", nullptr, &Cfg().xadiaVerifiedOnly);
+        if (f.value == &Cfg().bordicKey)
+            changed |= c::Switch("Ping and hidden winstreaks", "No key needed", &Cfg().bordicWinstreak);
+        for (const auto& s : statuses) {
+            if (strcmp(s.name, f.name) != 0) continue;
+            if (!s.active && !s.lastError.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, T().bad);
+                c::Note(s.lastError.c_str());
+                ImGui::PopStyleColor();
+            } else if (s.active) {
+                char line[256];
+                snprintf(line, sizeof line, "%d looked up, %d failed%s%s", s.ok, s.failed,
+                         s.lastError.empty() ? "" : "; last: ", s.lastError.c_str());
+                c::Note(line);
+            }
+        }
+    }
+    if (changed) {
+        SaveConfig();
+        stats::providers::ApplyConfig();
+    }
+    c::EndPage();
+}
+
+void DrawHistoryPage() {
+    c::BeginPage(ICON_HISTORY, "History", "Players you've been in games with. Kept on this computer only");
+    c::Section(nullptr);
+    if (c::Block("Encounters", nullptr)) {
+        static char filter[32] = "";
+        ImGui::SetNextItemWidth(c::Px(220));
+        ImGui::InputTextWithHint("##filter", ICON_SEARCH "  Find a player", filter, sizeof filter);
+        ImGui::SameLine();
+        ImGui::TextColored(T().textDim, "%zu players", encounters::Count());
+        const auto list = encounters::Recent(filter, 300);
+        if (list.empty()) ImGui::TextColored(T().textDim, "Nobody yet. Players are added when a game starts");
+        if (!list.empty() && ImGui::BeginTable("enc", 4,
+                                               ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
+                                               {0, c::Px(280)})) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            for (const char* h : {"Player", "Games", "Last seen", "First seen"}) ImGui::TableSetupColumn(h);
+            HeadersRow();
+            for (const auto& e : list) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(e.name.c_str());
+                ImGui::TableNextColumn();
+                ImGui::Text("%d", e.games);
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(Ago(e.last).c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextColored(T().textDim, "%s", Ago(e.first).c_str());
+            }
+            ImGui::EndTable();
+        }
+    }
+    static bool confirm = false;
+    if (c::Button("Clear history", confirm ? "Press again to delete every encounter" : "Deletes every encounter",
+                  confirm ? "Delete all" : ICON_TRASH_2 "  Clear", true)) {
+        if (confirm) encounters::Clear();
+        confirm = !confirm;
+    }
+    c::EndPage();
+}
+
+// Theme preset, accent, colourblind-safe colours, motion, and sharing a theme as JSON.
+void DrawAppearancePage() {
+    c::BeginPage(ICON_PALETTE, "Appearance", nullptr);
+    bool changed = false;
+    c::Section("Theme");
+    const auto& presets = Presets();
+    int current = 0;
+    for (size_t i = 0; i < presets.size(); ++i)
+        if (Cfg().theme == presets[i].id) current = (int)i;
+    int pick = Cfg().themeColors.empty() ? current : -1;  // none selected while an imported theme is in use
+    std::string about = presets[current].about;
+    if (!Cfg().themeColors.empty()) about = "Using an imported theme. Pick a preset to go back";
+    if (c::Segmented("Preset", about.c_str(), &pick, {presets[0].name, presets[1].name, presets[2].name})) {
+        Cfg().theme = presets[pick].id;
+        Cfg().themeColors.clear();
+        changed = true;
+    }
+    changed |= c::Swatches("Accent", "Marks what's selected or on", &Cfg().accent,
+                           {0x6CB4FF, 0x5EEAD4, 0xA594F9, 0xF472B6, 0xFFAA00, 0xE8E8E8, 0x55FFFF}, PresetAccent());
+    changed |= c::Switch("Colourblind-safe colours", "Good and bad, and the FKDR scale, no longer rely on telling red from green",
+                         &Cfg().colorblind);
+
+    c::Section("Motion");
+    if (c::Switch("Reduce motion", "No slides, fades or easing", &Cfg().reduceMotion)) SaveConfig();
+
+    c::Section("Share");
+    static std::string message;
+    if (c::Button("Copy theme", message.empty() ? "As JSON, to paste into Discord or a file" : message.c_str(), ICON_COPY "  Copy")) {
+        ImGui::SetClipboardText(ExportTheme().c_str());
+        message = "Copied";
+    }
+    if (c::Button("Paste theme", "From JSON someone shared", ICON_DOWNLOAD "  Paste")) {
+        const char* clip = ImGui::GetClipboardText();
+        std::string error;
+        message = ImportTheme(clip ? clip : "", error) ? "Theme applied" : error;
+        if (message == "Theme applied") SaveConfig();
+    }
+    if (changed) {
+        ReloadTheme();
+        SaveConfig();
+    }
+    c::EndPage();
+}
+
+void DrawAboutPage() {
+    static Field<512> logPath;
+    c::BeginPage(ICON_INFO, "About", nullptr);
+    c::Section(nullptr);
+    if (c::Visible("Gooseify", nullptr)) {
+        const float w = ImGui::CalcTextSize(GOOSE_VERSION).x;
+        c::RowStart("Gooseify", "Stats, HUDs and alerts for Hypixel Bed Wars on 1.8.9", w);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(T().textSoft, "%s", GOOSE_VERSION);
+        c::RowEnd();
+    }
+    if (c::KeyBind("Menu key", "Opens and closes this menu", &Cfg().menuKey)) SaveConfig();
+
+    c::Section("Game");
+    if (c::Input("latest.log", "Where chat is read from when the game's own chat can't be. Leave empty to find it",
+                 logPath.Get(Cfg().logPathOverride), sizeof logPath.buf, "Found automatically", false, "Use")) {
+        Cfg().logPathOverride = logPath.buf;
+        SaveConfig();
+        logwatch::SetPathOverride(logPath.buf);
+    }
+    if (c::Button("Stats cache", "Looks everyone up again", ICON_REFRESH_CW "  Clear")) stats::ClearCache();
+    if (c::Switch("Developer tools", "Adds the Debug page", &Cfg().developer)) SaveConfig();
+    if (c::Button("Unload Gooseify", "Until you inject it again", ICON_LOG_OUT "  Unload", true)) RequestUnload();
+
+    c::Section("Credits");
+    if (c::Block("Fonts and icons", nullptr)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, T().textSoft);
+        ImGui::TextWrapped("Inter (SIL Open Font License) and Lucide icons (ISC License). Their licences ship with Gooseify");
+        ImGui::PopStyleColor();
+    }
+    c::EndPage();
+}
+
+void DrawDebugPage() {
+    c::BeginPage(ICON_BUG, "Debug", "What Gooseify sees of the game");
+    c::Section(nullptr);
+    if (c::Block("State", nullptr)) {
+        const auto& p = jvm::Probe();
+        auto line = [](const char* k, const std::string& v) {
+            ImGui::TextColored(T().textDim, "%s", k);
+            ImGui::SameLine(c::Px(110));
+            ImGui::TextWrapped("%s", v.c_str());
+        };
+        line("JavaVM", p.vmFound ? "found" : "not found");
+        line("Launcher", jvm::Name(p.launcher));
+        line("Naming", jvm::Name(p.naming));
+        line("Probe", p.detail);
+        const std::string log = logwatch::ActivePath();
+        line("Log", log.empty() ? "(none found)" : log);
+        const std::string srv = chat::Server();
+        line("Server", srv.empty() ? "(unknown)" : srv);
+        line("Place", std::string(chat::Name(chat::CurrentPlace())) + " (game key " + chat::CurrentGameKey() + ")");
+        line("Lobby", std::to_string(chat::Players().size()) + " players, " + std::to_string(chat::Parties().size()) + " parties");
+        line("Chat from", chat::Name(chat::CurrentSource()));
+        line("Game FBO", std::to_string(game::GameFramebuffer()));
+        const auto& h = game::CurrentHud();
+        char hud[200];
+        snprintf(hud, sizeof hud, "%s, %d entities, %d armor stands (%d named), gens %d diamond / %d emerald",
+                 h.inGame ? "in game" : "not in game", h.entities, h.stands, h.named, h.diamond.count, h.emerald.count);
+        line("Game HUD", hud);
+        char fps[16];
+        snprintf(fps, sizeof fps, "%.0f", ImGui::GetIO().Framerate);
+        line("FPS", fps);
+    }
+    auto maps = game::Mappings();
+    int ok = 0;
+    for (const auto& m : maps) ok += m.ok;
+    const std::string title = "Mappings " + std::to_string(ok) + "/" + std::to_string(maps.size());
+    if (c::Block(title.c_str(), nullptr) && ImGui::TreeNode("##maps", "Show all")) {
+        for (const auto& m : maps) ImGui::TextColored(m.ok ? T().good : T().bad, "%s %s", m.ok ? "ok  " : "MISS", m.label);
+        ImGui::TreePop();
+    }
+    if (c::Button("Chat output", "Prints a line in game chat", "Test")) game::PrintChat("Chat output works.");
+    c::EndPage();
+}
+
+void DrawPage(Page p) {
+    switch (p) {
+        case Page::Overlay: DrawOverlayPage(); break;
+        case Page::Huds: DrawHudsPage(); break;
+        case Page::Alerts: DrawAlertsPage(); break;
+        case Page::Automation: DrawAutomationPage(); break;
+        case Page::Services: DrawServicesPage(); break;
+        case Page::History: DrawHistoryPage(); break;
+        case Page::Appearance: DrawAppearancePage(); break;
+        case Page::About: DrawAboutPage(); break;
+        case Page::Debug: DrawDebugPage(); break;
+        default: break;
+    }
+}
+
+ImVec4 Mix(const ImVec4& a, const ImVec4& b, float t) {
+    return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t};
+}
+
+// A sidebar item: icon and label, a surface step when selected, an eased highlight on hover.
+bool NavItem(const char* icon, const char* label, bool active) {
+    const float h = c::Px(32);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    const bool clicked = ImGui::InvisibleButton(label, {w, h});
+    const bool hovered = ImGui::IsItemHovered();
+    const float t = c::EaseOut(c::Approach(ImGui::GetID("##hover"), hovered || active ? 1.f : 0.f, 0.12f));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float r = T().rounding * Font().uiScale;
+    if (active) {
+        dl->AddRectFilled(p, {p.x + w, p.y + h}, ImGui::GetColorU32(T().raised), r);
+        dl->AddRect(p, {p.x + w, p.y + h}, ImGui::GetColorU32(T().hairline), r);
+    } else if (t > 0) {
+        ImVec4 bg = T().raised;
+        bg.w *= t * 0.6f;
+        dl->AddRectFilled(p, {p.x + w, p.y + h}, ImGui::GetColorU32(bg), r);
+    }
+    const float pad = c::Px(10);
+    const float ty = p.y + (h - ImGui::GetFontSize()) * 0.5f;
+    dl->AddText({p.x + pad, ty}, ImGui::GetColorU32(active ? T().accent : Mix(T().textDim, T().textSoft, t)), icon);
+    dl->AddText({p.x + pad + c::Px(26), ty}, ImGui::GetColorU32(active ? T().text : Mix(T().textSoft, T().text, t)), label);
+    return clicked;
 }
 
 }  // namespace
 
+namespace {
+Page page = Page::Overlay;
+char search[64] = "";
+}  // namespace
+
+void ShowMenuPage(const char* title, const char* query) {
+    for (int i = 0; i < (int)Page::Count; ++i)
+        if (strcmp(kPages[i].title, title) == 0) page = (Page)i;
+    strncpy_s(search, query ? query : "", _TRUNCATE);
+}
+
 void DrawMenu() {
-    static char key[128] = {};
-    static char logPath[512] = {};
-    static bool loaded = false;
-    if (!loaded) {
-        strncpy_s(key, Cfg().hypixelApiKey.c_str(), _TRUNCATE);
-        strncpy_s(logPath, Cfg().logPathOverride.c_str(), _TRUNCATE);
-        loaded = true;
-    }
+    static ImVec2 pos{-1, -1};
+    static int lastFrame = -10;
+    const int frame = ImGui::GetFrameCount();
+    const bool opened = frame > lastFrame + 1;  // not drawn last frame: the menu just opened
+    lastFrame = frame;
+    if (page == Page::Debug && !Cfg().developer) page = Page::About;
 
-    ImGui::SetNextWindowSize({620, 460}, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints({520, 360}, {FLT_MAX, FLT_MAX});
+    const ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 size{c::Px(880), c::Px(600)};
+    if (pos.x < 0 || pos.x > io.DisplaySize.x - 40 || pos.y > io.DisplaySize.y - 40)
+        pos = {std::round((io.DisplaySize.x - size.x) * 0.5f), std::round((io.DisplaySize.y - size.y) * 0.5f)};
+    // Opening: a short fade and rise.
+    ImGuiStorage* st = ImGui::GetStateStorage();
+    const ImGuiID openId = ImHashStr("gooseify_menu_open");
+    if (opened) st->SetFloat(openId, 0);
+    const float open = c::EaseOut(c::Approach(openId, 1, 0.18f));
+    ImGui::SetNextWindowPos({pos.x, pos.y + (1 - open) * c::Px(8)}, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+
     ImGui::PushFont(Font().menu);
-    struct PopMenuFont {
-        ~PopMenuFont() {
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f + open);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1);
+    ImGui::PushStyleColor(ImGuiCol_Border, T().hairline);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoScrollWithMouse;
+    const bool visible = ImGui::Begin("##gooseify_menu", nullptr, flags);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+    if (visible) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 wp = ImGui::GetWindowPos();
+        const float navW = c::Px(220);
+        dl->AddRectFilled(wp, {wp.x + navW, wp.y + size.y}, ImGui::GetColorU32(T().sidebar), T().windowRounding * Font().uiScale,
+                          ImDrawFlags_RoundCornersLeft);
+        dl->AddLine({wp.x + navW, wp.y}, {wp.x + navW, wp.y + size.y}, ImGui::GetColorU32(T().hairline));
+
+        // Sidebar.
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {c::Px(12), c::Px(16)});
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, T().none);
+        ImGui::BeginChild("nav", {navW, 0}, ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar);
+        {
+            // The mark and wordmark; dragging here moves the menu.
+            const ImVec2 hp = ImGui::GetCursorScreenPos();
+            ImGui::PushFont(Font().menuTitle);
+            ImGui::TextColored(T().text, ICON_BIRD);
+            ImGui::SameLine(0, c::Px(8));
+            ImGui::TextColored(T().text, "Gooseify");
             ImGui::PopFont();
-        }
-    } popFont;  // after End on every return path
-    if (!ImGui::Begin("Gooseify")) {
-        ImGui::End();
-        return;
-    }
-    if (ImGui::BeginTabBar("tabs")) {
-        if (ImGui::BeginTabItem("Overlay")) {
-            if (ImGui::Checkbox("Show Bed Wars overlay", &Cfg().overlayVisible)) SaveConfig();
-            ImGui::SetNextItemWidth(220);
-            if (ImGui::Combo("Tab list", &Cfg().tabMode, "Game's own\0Game's own + stars and FKDR\0Gooseify\0")) SaveConfig();
-            if (Cfg().tabMode == 2) {
-                ImGui::SetNextItemWidth(220);
-                if (ImGui::SliderFloat("Tab list size", &Cfg().tabScale, 0.6f, 2.0f, "%.1fx")) SaveConfig();
+            ImGui::SetCursorScreenPos(hp);
+            ImGui::InvisibleButton("##drag", {ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeight() + c::Px(4)});
+            if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0, 0)) {
+                pos.x += io.MouseDelta.x;
+                pos.y += io.MouseDelta.y;
             }
-            if (ImGui::Checkbox("FKDR tags in chat", &Cfg().chatTags)) SaveConfig();
-            ImGui::SeparatorText("Player tables");
-            ImGui::TextDisabled("Overlay columns: click to show or hide, drag to reorder");
-            if (columns::Chooser("overlay", Cfg().overlayColumns, false)) SaveConfig();
-            ImGui::TextDisabled("Tab list columns");
-            if (columns::Chooser("tab", Cfg().tabColumns, true)) SaveConfig();
-            ImGui::SetNextItemWidth(220);
-            if (ImGui::Combo("Order", &Cfg().overlaySort, "By team\0By FKDR\0By stars\0Tagged players first\0")) SaveConfig();
-            if (ImGui::Checkbox("Compact rows", &Cfg().compactRows)) SaveConfig();
-            ImGui::SetNextItemWidth(300);
-            if (ImGui::DragFloat4("FKDR colour steps", Cfg().fkdrSteps, 0.05f, 0, 100, "%.1f")) SaveConfig();
-            ImGui::SetNextItemWidth(300);
-            if (ImGui::DragFloat4("Star colour steps", Cfg().starSteps, 5, 0, 5000, "%.0f")) SaveConfig();
-            if (ImGui::Checkbox("Session Stats", &Cfg().sessionHud)) SaveConfig();
-            if (ImGui::Checkbox("Game HUD (generator timers, your potions)", &Cfg().gameHud)) SaveConfig();
-            if (ImGui::Checkbox("Quests (in lobbies)", &Cfg().questsHud)) SaveConfig();
-            ImGui::SetNextItemWidth(220);
-            if (ImGui::SliderFloat("HUD size", &Cfg().hudScale, 0.5f, 1.6f, "%.2fx", ImGuiSliderFlags_AlwaysClamp)) SaveConfig();
-            if (ImGui::Button(ICON_LAYOUT_TEMPLATE "  Edit HUD layout")) hud::SetEditing(true);
-            ImGui::SameLine();
-            ImGui::TextDisabled("Drag, snap, and size each HUD");
-            DrawProfiles();
+            ImGui::Dummy({0, c::Px(4)});
 
-            ImGui::SeparatorText("Hypixel API key");
-            ImGui::InputText("##key", key, sizeof key, ImGuiInputTextFlags_Password);
-            ImGui::SameLine();
-            if (ImGui::Button("Save key")) {
-                Cfg().hypixelApiKey = key;
-                SaveConfig();
-                stats::SetApiKey(key);
-            }
-            ImGui::TextDisabled("Get one at developer.hypixel.net");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, T().card);
+            ImGui::InputTextWithHint("##search", ICON_SEARCH "  Search settings", search, sizeof search);
+            ImGui::PopStyleColor();
+            const bool searching = search[0] != 0;
 
-            ImGui::SeparatorText("latest.log");
-            ImGui::InputText("##log", logPath, sizeof logPath);
-            ImGui::SameLine();
-            if (ImGui::Button("Use path")) {
-                Cfg().logPathOverride = logPath;
-                SaveConfig();
-                logwatch::SetPathOverride(logPath);
-            }
-            ImGui::TextDisabled("Leave empty to find it automatically.");
-
-            ImGui::Separator();
-            if (ImGui::Button("Clear stats cache")) stats::ClearCache();
-            ImGui::SameLine();
-            if (ImGui::Button("Unload Gooseify")) RequestUnload();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Notifications")) {
-            bool changed = ImGui::Checkbox("Show notifications", &Cfg().notifications);
-            ImGui::TextDisabled("Move them in the HUD editor (Overlay tab)");
-            ImGui::SetNextItemWidth(160);
-            changed |= ImGui::SliderFloat("Seconds on screen", &Cfg().notifySeconds, 2.f, 15.f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SeparatorText("Notify me about");
-            for (int i = 0; i < (int)notify::Kind::Count; ++i)
-                changed |= ImGui::Checkbox(notify::Name((notify::Kind)i), &Cfg().notifyKinds[i]);
-            if (changed) SaveConfig();
-            if (ImGui::Button("Show a test notification"))
-                notify::Push(notify::Kind::Party, "Test notification", "This is where they show up.", T().accentRgb);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Automation")) {
-            DrawAutomation();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Services")) {
-            DrawServices();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Encounters")) {
-            static char filter[32] = "";
-            ImGui::SetNextItemWidth(180);
-            ImGui::InputTextWithHint("##filter", "search names", filter, sizeof filter);
-            ImGui::SameLine();
-            ImGui::TextDisabled("%zu players", encounters::Count());
-            const auto list = encounters::Recent(filter, 300);
-            if (list.empty()) ImGui::TextDisabled("Nobody yet. Players are added when you /who in a game.");
-            if (!list.empty() && ImGui::BeginTable("enc", 4,
-                                                   ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
-                                                       ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_PadOuterX,
-                                                   {0, 220})) {
-                ImGui::TableSetupScrollFreeze(0, 1);
-                for (const char* h : {"Player", "Games", "Last seen", "First seen"}) ImGui::TableSetupColumn(h);
-                ImGui::TableHeadersRow();
-                for (const auto& e : list) {
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(e.name.c_str());
-                    ImGui::TableNextColumn();
-                    ImGui::Text("%d", e.games);
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(Ago(e.last).c_str());
-                    ImGui::TableNextColumn();
-                    ImGui::TextDisabled("%s", Ago(e.first).c_str());
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {c::Px(8), c::Px(2)});
+            for (int i = 0; i < (int)Page::Count; ++i) {
+                if ((Page)i == Page::Debug && !Cfg().developer) continue;
+                const PageInfo& info = kPages[i];
+                if (info.group) {
+                    ImGui::Dummy({0, c::Px(12)});
+                    ImGui::PushFont(Font().menuSmall);
+                    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + c::Px(10));
+                    ImGui::TextColored(T().textDim, "%s", info.group);
+                    ImGui::PopFont();
+                    ImGui::Dummy({0, c::Px(2)});
                 }
-                ImGui::EndTable();
-            }
-            static bool confirm = false;
-            if (!confirm && ImGui::SmallButton("Clear history")) confirm = true;
-            if (confirm) {
-                ImGui::TextColored(T().worse, "Delete all %zu encounters?", encounters::Count());
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Delete")) {
-                    encounters::Clear();
-                    confirm = false;
+                ImGui::PushID(i);
+                if (NavItem(info.icon, info.title, !searching && page == (Page)i)) {
+                    page = (Page)i;
+                    search[0] = 0;
                 }
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Keep")) confirm = false;
+                ImGui::PopID();
             }
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Appearance")) {
-            DrawAppearance();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Debug")) {
-            const auto& p = jvm::Probe();
-            ImGui::Text("Gooseify:  %s", GOOSE_VERSION);
-            ImGui::Text("JavaVM:    %s", p.vmFound ? "found" : "not found");
-            ImGui::Text("Launcher:  %s", jvm::Name(p.launcher));
-            ImGui::Text("Naming:    %s", jvm::Name(p.naming));
-            ImGui::Text("Probe:     %s", p.detail.c_str());
-            std::string log = logwatch::ActivePath();
-            ImGui::TextWrapped("Log:       %s", log.empty() ? "(none found)" : log.c_str());
-            const std::string srv = chat::Server();
-            ImGui::Text("Server:    %s", srv.empty() ? "(unknown)" : srv.c_str());
-            ImGui::Text("Place:     %s (game key %s)", chat::Name(chat::CurrentPlace()), chat::CurrentGameKey().c_str());
-            ImGui::Text("Lobby:     %d players, %d parties", (int)chat::Players().size(), (int)chat::Parties().size());
-            ImGui::Text("Chat from: %s", chat::Name(chat::CurrentSource()));
-            ImGui::Text("Game FBO:  %d", game::GameFramebuffer());
-            {
-                const auto& h = game::CurrentHud();
-                ImGui::Text("Game HUD:  %s, %d entities, %d armor stands (%d named), gens %d diamond / %d emerald",
-                            h.inGame ? "in game" : "not in game", h.entities, h.stands, h.named, h.diamond.count,
-                            h.emerald.count);
-            }
-            ImGui::Text("FPS:       %.0f", ImGui::GetIO().Framerate);
+            ImGui::PopStyleVar();
 
-            auto maps = game::Mappings();
-            int ok = 0;
-            for (const auto& m : maps) ok += m.ok;
-            if (ImGui::CollapsingHeader(("Mappings " + std::to_string(ok) + "/" + std::to_string(maps.size())).c_str())) {
-                for (const auto& m : maps)
-                    ImGui::TextColored(m.ok ? T().good : T().bad, "%s %s",
-                                       m.ok ? "ok  " : "MISS", m.label);
-            }
-            if (ImGui::Button("Test chat message")) game::PrintChat("Chat output works.");
-            ImGui::EndTabItem();
+            // Bottom: how to close.
+            const float lineH = ImGui::GetFontSize() + c::Px(4);
+            ImGui::SetCursorPosY(ImGui::GetWindowHeight() - lineH - c::Px(16));
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + c::Px(10));
+            ImGui::PushFont(Font().menuSmall);
+            ImGui::TextColored(T().textDim, "Close");
+            ImGui::PopFont();
+            ImGui::SameLine(0, c::Px(8));
+            c::Keycap(c::KeyName(Cfg().menuKey).c_str());
         }
-        ImGui::EndTabBar();
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+
+        // The page, or every page's matches while searching.
+        ImGui::SameLine(0, 0);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {c::Px(28), c::Px(24)});
+        ImGui::BeginChild("page", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding);
+        c::SetSearch(search);
+        if (c::Searching()) {
+            for (int i = 0; i < (int)Page::Count; ++i)
+                if ((Page)i != Page::Debug || Cfg().developer) DrawPage((Page)i);
+            if (c::Shown() == 0) ImGui::TextColored(T().textDim, "No settings match \"%s\"", search);
+        } else {
+            DrawPage(page);
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
     }
     ImGui::End();
+    ImGui::PopStyleVar();  // alpha
+    ImGui::PopFont();
 }
 
 }  // namespace goose::ui

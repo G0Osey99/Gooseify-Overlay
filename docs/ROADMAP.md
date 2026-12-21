@@ -46,7 +46,7 @@ Goal: Gooseify should look like a designed product, not a styled ImGui demo, on 
 ### 7.1 Direction (before any code)
 - *(done, part 1: docs/DESIGN.md)* **Clean modern dark** (like Lunar or Discord): flat dark panels, one accent colour, a modern sans-serif font, quiet borders, smooth but short motion. Next, settle the type scale, spacing, corner radius and how panels sit over the game.
 - *(done differently, part 1)* **Mock the menu and the main HUDs in Figma first**, then build. Changes are much cheaper in mocks than in C++. Instead of Figma mocks, `tools/preview` draws the real screens with sample data into PNGs on any OS (and in CI), so every change can be looked at without the game.
-- A Gooseify mark (logo or wordmark) for the menu header, the launcher and releases.
+- *(menu header done, part 5: the Lucide bird and the wordmark in Inter; the launcher and releases still to do)* A Gooseify mark (logo or wordmark) for the menu header, the launcher and releases.
 
 ### 7.2 Type and icons
 - *(done, part 1)* **Ship our own fonts** in the DLL (e.g. Inter or Geist for the UI, a monospace face for numbers) instead of relying on Segoe UI from `C:\Windows\Fonts`. They look the same on every PC.
@@ -55,12 +55,12 @@ Goal: Gooseify should look like a designed product, not a styled ImGui demo, on 
 - *(done, part 1)* Fonts are rasterised at the actual screen scale, and re-rasterised when the window size changes, so text stays sharp at every HUD size.
 
 ### 7.3 Menu redesign
-- **Sidebar navigation** replaces the tab bar, with icons and groups: *Overlay*, *HUDs*, *Alerts*, *Services*, *History*, *Appearance*, *About*. Debug moves behind a developer toggle.
-- **Real controls**: switches instead of checkboxes, segmented controls for modes (tab-list mode), a key binder, colour swatches, and a short description under each setting.
-- **Settings search** at the top.
+- *(done, part 5; Automation is its own page under Game)* **Sidebar navigation** replaces the tab bar, with icons and groups: *Overlay*, *HUDs*, *Alerts*, *Services*, *History*, *Appearance*, *About*. Debug moves behind a developer toggle.
+- *(done, part 5)* **Real controls**: switches instead of checkboxes, segmented controls for modes (tab-list mode), a key binder, colour swatches, and a short description under each setting.
+- *(done, part 5: in the sidebar, across every page)* **Settings search** at the top.
 - *(done, part 3)* **Live previews**: changing a HUD setting shows the HUD with sample data right away, even outside a game.
-- **Motion**: the menu fades and slides open, hover and press states ease in and out, and notifications slide in. Everything is short (120–200 ms), and a *Reduce motion* setting turns it off.
-- **First-run setup**: a guide for the API key (paste, test, explain what it's for), the optional services and the menu key. It replaces the bare key field.
+- *(done, parts 3 and 5)* **Motion**: the menu fades and slides open, hover and press states ease in and out, and notifications slide in. Everything is short (120–200 ms), and a *Reduce motion* setting turns it off.
+- *(partly done, part 5: until there is a key, the Overlay page opens with a card that explains it and takes it; Services checks it against your own stats. No step-by-step guide for the optional services and menu key)* **First-run setup**: a guide for the API key (paste, test, explain what it's for), the optional services and the menu key. It replaces the bare key field.
 
 ### 7.4 HUD system
 - *(done, part 3; the tab list shares the fonts, header style and colours but stays its own centred window)* **One HUD component** that every HUD uses: a header (icon, title, detail), rows and an empty state. The overlay, Session Stats, Game HUD, notifications and tab list then look alike without copying code.
