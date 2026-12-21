@@ -93,6 +93,8 @@ add_library(gooseify_core SHARED
   core/game/jvm.cpp
   core/game/chat.cpp
   core/game/parse.cpp
+  core/game/card.cpp
+  core/game/lookup.cpp
   core/game/autoplay.cpp
   core/game/game.cpp
   core/game/chat_reader.cpp
@@ -169,6 +171,9 @@ if(GOOSE_TESTS)
     core/config.cpp
     core/util/secret.cpp
     core/game/autoplay.cpp
+    core/game/card.cpp
+    core/game/lookup.cpp
+    core/game/parse.cpp
     core/stats/hypixel.cpp
     core/stats/providers.cpp
     core/stats/encounters.cpp

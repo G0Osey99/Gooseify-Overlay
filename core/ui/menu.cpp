@@ -108,6 +108,8 @@ void DrawOverlayPage() {
     changed |= c::Switch("Compact rows", "Tighter rows here and in the tab list", &Cfg().compactRows);
     changed |= c::Switch("Stats in chat", "A coloured [FKDR] before each player's chat line, and your own note on them. KDR in SkyWars, WLR in Duels", &Cfg().chatTags);
 
+    c::Note("Type /gs and a name in chat for anyone's stats. Only you see them");
+
     c::Section("Tab list");
     int mode = 2 - Cfg().tabMode;
     if (c::Segmented("Tab list", "Gooseify's own list, the game's with stats added, or the game's unchanged", &mode,

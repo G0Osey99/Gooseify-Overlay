@@ -10,6 +10,7 @@
 
 #include "config.h"
 #include "game/autoplay.h"
+#include "game/card.h"
 #include "game/chat.h"
 #include "game/parse.h"
 #include "stats/hypixel.h"
@@ -62,14 +63,14 @@ void ConsiderForTag(JNIEnv* env, jobject line, const std::string& text) {
 std::string ChatTag(const stats::PlayerStats& s) {
     const std::string dark = "\xC2\xA7" "8";
     // Your own note goes last, next to the name.
-    const std::string own = OwnTagText(s);
+    const std::string own = card::OwnTag(s);
     const std::string end = (own.empty() ? "" : own + " ") + "\xC2\xA7" "r";
     if (s.state == stats::State::Nicked) return dark + "[" + "\xC2\xA7" "c" "NICK" + dark + "] " + end;
     if (s.state != stats::State::Ok) return end;  // no stats to show, only the note
     const stats::Playing now = chat::NowPlaying();
     char ratio[32];
     snprintf(ratio, sizeof ratio, "%.2f", s.Ratio(now));
-    return dark + "[" + RatioColor(now.mode, s.Ratio(now)) + ratio + dark + "] " + end;
+    return dark + "[" + card::RatioColor(now.mode, s.Ratio(now)) + ratio + dark + "] " + end;
 }
 
 void DropTag(JNIEnv* env, PendingTag& p) {
@@ -174,7 +175,9 @@ void PollChat(JNIEnv* env) {
                 auto text = static_cast<jstring>(env->CallObjectMethod(comp, g_meth[getUnformattedText]));
                 if (!Failed(env)) {
                     std::string s = JavaString(env, text);
-                    if (g_listRemove && autoplay::OnLocraw(chat::StripColors(s))) {
+                    if (chat::StripColors(s).rfind("[Gooseify] ", 0) == 0) {
+                        // Our own line: not news, and a player's tag quoted in it mustn't set anything off.
+                    } else if (g_listRemove && autoplay::OnLocraw(chat::StripColors(s))) {
                         hide.push_back(env->NewGlobalRef(line));  // Gooseify asked; you didn't
                     } else {
                         fresh.emplace_back(std::move(s), counter);

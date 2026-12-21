@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -24,7 +25,9 @@
 #include "core.h"
 #include "game/autoplay.h"
 #include "game/chat.h"
+#include "game/card.h"
 #include "game/game.h"
+#include "game/lookup.h"
 #include "net/http.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
@@ -61,6 +64,7 @@ std::map<std::string, std::string> g_mojang;   // name -> UUID, for names whose 
 std::atomic<goose::chat::Place> g_place{goose::chat::Place::Hub};
 std::atomic<goose::stats::GameMode> g_gameMode{goose::stats::GameMode::Bedwars};
 std::vector<std::string> g_sent;  // chat lines sent by autoplay
+std::vector<std::string> g_printed;  // lines Gooseify put in chat
 
 fs::path Folder() {
     static const fs::path dir = [] {
@@ -99,7 +103,7 @@ std::string CurrentGameKey() { return "m1A"; }
 }
 namespace goose::game {
 bool ChatReadable() { return true; }
-void PrintChat(const std::string&) {}
+void PrintChat(const std::string& msg) { g_printed.push_back(msg); }
 void SendChat(const std::string& msg) { g_sent.push_back(msg); }
 }
 namespace goose {
@@ -195,6 +199,62 @@ bool Until(const std::string& name, const std::function<bool(const stats::Player
     return false;
 }
 bool Ok(const stats::PlayerStats& s) { return s.state == State::Ok; }
+
+// Everything printed since the last call, colour codes removed, once `done` lines are there.
+std::vector<std::string> Printed(size_t done, int ms = 4000) {
+    const auto end = GetTickCount64() + ms;
+    while (g_printed.size() < done && GetTickCount64() < end) {
+        lookup::Tick();
+        Sleep(20);
+    }
+    std::vector<std::string> out;
+    for (const auto& line : std::exchange(g_printed, {})) out.push_back(chat::StripColors(line));
+    return out;
+}
+
+void CardTests() {
+    stats::PlayerStats s;
+    s.name = "Ace";
+    s.state = State::Ok;
+    s.stars = 1184.7;
+    s.finals = 51200;
+    s.finalDeaths = 3920;
+    s.wins = 9640;
+    s.losses = 2210;
+    s.duels.types[0] = {60, 30, 100, 50, -1, 12};
+    s.tags.push_back({"Xadia", "S", "Sniper", "queues", 0xFFAA00, false});
+    auto text = [&](stats::Playing now, int seen = 0) {
+        std::string out;
+        for (const auto& line : game::card::Lines(s, now, seen)) out += chat::StripColors(line) + "|";
+        return out;
+    };
+    CHECK(text({}, 1) == "Ace in Bed Wars|1184\xE2\x9C\xAB  FKDR 13.06  WLR 4.36|Finals 51,200  Wins 9,640  BBLR 0.00  WS ?|"
+                         "Sniper from Xadia (unverified) - queues|Played together 1 time before|");
+    CHECK(text({stats::GameMode::Duels}).find("WLR 2.00  KDR 2.00|Wins 60  Kills 100  WS ?  Best 12|") != std::string::npos);
+    s.state = State::Error;
+    s.error = "Hypixel is down";
+    CHECK(text({}).rfind("Ace couldn't be looked up (Hypixel is down)|", 0) == 0);
+}
+
+void LookupTests() {
+    g_printed.clear();
+    lookup::Command("");
+    CHECK(Printed(1).size() == 1);
+    lookup::Command("Asked");
+    lookup::Command("asked");  // already on its way
+    const auto card = Printed(3);
+    CHECK(card.size() >= 3 && card[0] == "Asked in Bed Wars");
+    CHECK(std::count(card.begin(), card.end(), "Asked in Bed Wars") == 1);
+
+    // A failure from before is tried again.
+    Fail("hypixel/Broken", 404);
+    lookup::Command("Broken");
+    const auto broken = Printed(1, 15000);
+    CHECK(broken.size() == 1 && broken[0].rfind("Broken couldn't", 0) == 0);
+    Fail("hypixel/Broken", 0);
+    lookup::Command("Broken");
+    CHECK(Printed(3).size() >= 3);
+}
 
 void NoteTests() {
     using notes::Mark;
@@ -525,6 +585,7 @@ void StatsTests() {
     CHECK(Until("Flaky", [](auto& s) { return s.pingAvg == -1; }));
 
     LobbyTests();
+    LookupTests();
 
     // A refused key stops all lookups until there's a new one. Stats already loaded stay.
     auto noKey = [](const stats::PlayerStats& s) { return s.state == State::NoKey; };
@@ -565,6 +626,7 @@ int main() {
     ConfigTests();
     EncounterTests();
     NoteTests();
+    CardTests();
     AutoplayTests();
     StatsTests();
     std::error_code ec;

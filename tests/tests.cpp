@@ -62,6 +62,18 @@ void ChatSenderTests() {
     CHECK_EQ(chat::ChatSender("Protect your bed and destroy the enemy beds."), std::string());
 }
 
+void LookupCommandTests() {
+    using chat::LookupCommand;
+    CHECK_EQ(LookupCommand("/gs Larkspur_").value_or("-"), std::string("Larkspur_"));
+    CHECK_EQ(LookupCommand(" /GS   Larkspur_  ").value_or("-"), std::string("Larkspur_"));
+    CHECK_EQ(LookupCommand("/gs").value_or("-"), std::string());
+    CHECK_EQ(LookupCommand("/gs two names").value_or("-"), std::string());
+    CHECK_EQ(LookupCommand("/gs seventeen_letters").value_or("-"), std::string());
+    CHECK(!LookupCommand("/gsmith Larkspur_"));  // the server's
+    CHECK(!LookupCommand("gg /gs Larkspur_"));
+    CHECK(!LookupCommand(""));
+}
+
 void SidebarTests() {
     using chat::Place, chat::ReadSidebar;
     CHECK(ReadSidebar({}).place == Place::Unknown);
@@ -476,6 +488,7 @@ void BordicTests() {
 int main() {
     StripColorsTests();
     ChatSenderTests();
+    LookupCommandTests();
     SidebarTests();
     SidebarTitleTests();
     DuelTypeTests();

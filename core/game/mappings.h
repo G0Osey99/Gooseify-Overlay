@@ -38,7 +38,9 @@ namespace goose::game::map {
     X(EntityArmorStand, "EntityArmorStand", "net.minecraft.entity.item.EntityArmorStand", "um") \
     X(EntityLivingBase, "EntityLivingBase", "net.minecraft.entity.EntityLivingBase", "pr") \
     X(PotionEffect, "PotionEffect", "net.minecraft.potion.PotionEffect", "pf") \
-    X(EntityPlayerSP, "EntityPlayerSP", "net.minecraft.client.entity.EntityPlayerSP", "bew")
+    X(EntityPlayerSP, "EntityPlayerSP", "net.minecraft.client.entity.EntityPlayerSP", "bew") \
+    X(GuiChat, "GuiChat", "net.minecraft.client.gui.GuiChat", "awv") \
+    X(GuiTextField, "GuiTextField", "net.minecraft.client.gui.GuiTextField", "avw")
 
 enum Cls {
 #define X(id, ...) id,
@@ -122,7 +124,9 @@ inline constexpr ClassName kClasses[ClsCount] = {
     X(getPotionID, "PotionEffect.getPotionID", PotionEffect, "getPotionID", "func_76456_a", "a", "()I", false) \
     X(getDuration, "PotionEffect.getDuration", PotionEffect, "getDuration", "func_76459_b", "b", "()I", false) \
     X(getAmplifier, "PotionEffect.getAmplifier", PotionEffect, "getAmplifier", "func_76458_c", "c", "()I", false) \
-    X(sendChatMessage, "EntityPlayerSP.sendChatMessage", EntityPlayerSP, "sendChatMessage", "func_71165_d", "e", "(Ljava/lang/String;)V", false)
+    X(sendChatMessage, "EntityPlayerSP.sendChatMessage", EntityPlayerSP, "sendChatMessage", "func_71165_d", "e", "(Ljava/lang/String;)V", false) \
+    X(fieldText, "GuiTextField.getText", GuiTextField, "getText", "func_146179_b", "b", "()Ljava/lang/String;", false) \
+    X(addToSentMessages, "GuiNewChat.addToSentMessages", GuiNewChat, "addToSentMessages", "func_146239_a", "a", "(Ljava/lang/String;)V", false)
 
 enum Meth {
 #define X(id, ...) id,
@@ -162,7 +166,8 @@ inline constexpr MemberName kMethods[MethCount] = {
     X(posZ, "Entity.posZ", Entity, "posZ", "field_70161_v", "u", "D", false) \
     X(displayedTitle, "GuiIngame.displayedTitle", GuiIngame, "displayedTitle", "field_175201_x", "x", "Ljava/lang/String;", false) \
     X(displayedSubTitle, "GuiIngame.displayedSubTitle", GuiIngame, "displayedSubTitle", "field_175200_y", "y", "Ljava/lang/String;", false) \
-    X(titlesTimer, "GuiIngame.titlesTimer", GuiIngame, "titlesTimer", "field_175195_w", "w", "I", false)
+    X(titlesTimer, "GuiIngame.titlesTimer", GuiIngame, "titlesTimer", "field_175195_w", "w", "I", false) \
+    X(chatInput, "GuiChat.inputField", GuiChat, "inputField", "field_146415_a", "a", "Lnet/minecraft/client/gui/GuiTextField;", false)
 
 enum Fld {
 #define X(id, ...) id,
@@ -189,6 +194,7 @@ inline constexpr ClassRename kNotchDescClasses[] = {
     {"net/minecraft/client/gui/GuiScreen", "axu"},
     {"net/minecraft/client/shader/Framebuffer", "bfw"},
     {"net/minecraft/client/gui/GuiNewChat", "avt"},
+    {"net/minecraft/client/gui/GuiTextField", "avw"},
     {"net/minecraft/util/IChatComponent", "eu"},
     {"net/minecraft/util/Session", "avm"},
     {"net/minecraft/client/network/NetHandlerPlayClient", "bcy"},

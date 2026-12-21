@@ -35,6 +35,14 @@ std::string ChatSender(const std::string& plain) {
     return m[2].str();
 }
 
+std::optional<std::string> LookupCommand(const std::string& typed) {
+    static const std::regex command(R"(^\s*/gs(?:\s+(.*?))?\s*$)", std::regex::icase), name(R"(^\w{1,16}$)");
+    std::smatch m;
+    if (!std::regex_match(typed, m, command)) return std::nullopt;
+    const std::string who = m[1].str();
+    return std::regex_match(who, name) ? who : std::string();
+}
+
 bool PrivateChat(const std::string& plain) {
     for (const char* prefix : {"Party > ", "Guild > ", "Officer > ", "From ", "To "})
         if (plain.rfind(prefix, 0) == 0) return true;

@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include "config.h"
+#include "game/card.h"
 #include "game/chat.h"
 #include "stats/hypixel.h"
 #include "stats/notes.h"
@@ -30,42 +31,24 @@ ULONGLONG g_lastTabUpdate = 0;
 
 }  // namespace
 
-// The colour changes at the steps set on the menu's Overlay page, as in Gooseify's own tables.
-const char* RatioColor(stats::GameMode mode, double v) {
-    const auto& s = mode == stats::GameMode::SkyWars ? Cfg().kdrSteps : mode == stats::GameMode::Duels ? Cfg().wlrSteps : Cfg().fkdrSteps;
-    return v < s[0] ? "\xC2\xA7" "7" : v < s[1] ? "\xC2\xA7" "f" : v < s[2] ? "\xC2\xA7" "e" : v < s[3] ? "\xC2\xA7" "6" : "\xC2\xA7" "c";
-}
-
-const char* StarColor(stats::GameMode mode, double stars) {
-    const auto& s = mode == stats::GameMode::SkyWars ? Cfg().skyStarSteps : Cfg().starSteps;
-    return stars < s[0] ? "\xC2\xA7" "7" : stars < s[1] ? "\xC2\xA7" "f" : stars < s[2] ? "\xC2\xA7" "6" : stars < s[3] ? "\xC2\xA7" "b" : "\xC2\xA7" "d";
-}
-
-std::string OwnTagText(const stats::PlayerStats& s) {
-    const stats::Tag* t = notes::OwnTag(s);
-    if (!t) return {};
-    const char color = t->color == 0xFF5555 ? 'c' : t->color == 0x55FF55 ? 'a' : 'b';
-    return std::string("\xC2\xA7") + color + "[" + t->shortText + "]";
-}
-
 namespace {
 
 std::string TabText(const stats::PlayerStats& s, const std::string& formattedName) {
     const std::string gray = "\xC2\xA7" "7", reset = "\xC2\xA7" "r";
-    std::string own = OwnTagText(s);
+    std::string own = card::OwnTag(s);
     if (!own.empty()) own = " " + own;
     if (s.state == stats::State::Nicked) return formattedName + " " + "\xC2\xA7" "c" "NICK" + own;
     if (s.state != stats::State::Ok) return formattedName + own;
     const stats::Playing now = chat::NowPlaying();
     char ratio[32];
     snprintf(ratio, sizeof ratio, "%.2f", s.Ratio(now));
-    const std::string after = reset + formattedName + " " + RatioColor(now.mode, s.Ratio(now)) + ratio + own;
+    const std::string after = reset + formattedName + " " + card::RatioColor(now.mode, s.Ratio(now)) + ratio + own;
     if (now.mode == stats::GameMode::Duels) {  // no stars there: the title, if they have one
         const stats::DuelTitle title = stats::TitleFor(now.duel, s.duels.Of(now.duel).wins);
         return title.text.empty() ? after : gray + "[" + "\xC2\xA7" + title.color + title.text + gray + "] " + after;
     }
     const double stars = s.Experience(now);
-    return gray + "[" + StarColor(now.mode, stars) + std::to_string((int)stars) + "\xE2\x9C\xAB" + gray + "] " + after;  // U+272B is Hypixel's star glyph
+    return gray + "[" + card::StarColor(now.mode, stars) + std::to_string((int)stars) + "\xE2\x9C\xAB" + gray + "] " + after;  // U+272B is Hypixel's star glyph
 }
 
 void ReleaseTab(JNIEnv* env, TabEntry& e, bool clearName) {

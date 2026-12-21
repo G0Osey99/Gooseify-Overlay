@@ -130,6 +130,9 @@ LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR
         return 0;
     }
 
+    // Gooseify's own /gs in the chat box: the game doesn't see Enter, so it isn't sent to the server.
+    if (!g_menuOpen && msg == WM_KEYDOWN && w == VK_RETURN && game::TakeEnter()) return 0;
+
     // While the menu is open the pointer is ours: the game (LWJGL or GLFW) answers WM_SETCURSOR with no
     // cursor while it thinks the mouse is grabbed, so it never sees this message then.
     if (g_imgui && g_menuOpen && msg == WM_SETCURSOR && LOWORD(l) == HTCLIENT) {
