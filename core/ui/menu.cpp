@@ -105,11 +105,11 @@ void DrawOverlayPage() {
     changed |= c::Segmented("Order", "Teams together with their colour, or the biggest threat first", &Cfg().overlaySort,
                             {"Team", stats::RatioName(shown), shown == GameMode::Duels ? "Wins" : "Stars", "Tagged"});
     changed |= c::Switch("Compact rows", "Tighter rows here and in the tab list", &Cfg().compactRows);
-    changed |= c::Switch("FKDR in chat", "A coloured [FKDR] before each player's chat line", &Cfg().chatTags);
+    changed |= c::Switch("Stats in chat", "A coloured [FKDR] before each player's chat line. KDR in SkyWars, WLR in Duels", &Cfg().chatTags);
 
     c::Section("Tab list");
     int mode = 2 - Cfg().tabMode;
-    if (c::Segmented("Tab list", "Gooseify's own list, the game's with stars and FKDR added, or the game's unchanged", &mode,
+    if (c::Segmented("Tab list", "Gooseify's own list, the game's with stats added, or the game's unchanged", &mode,
                      {"Gooseify", "Game's + stats", "Game's own"})) {
         Cfg().tabMode = 2 - mode;
         changed = true;
@@ -350,11 +350,11 @@ void DrawHistoryPage() {
             lastTime = ImGui::GetTime();
         }
         if (list.empty()) ImGui::TextColored(T().textDim, "Nobody yet. Players are added when a game starts");
-        if (!list.empty() && ImGui::BeginTable("enc", 4,
+        if (!list.empty() && ImGui::BeginTable("enc", 5,
                                                ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
                                                {0, c::Px(280)})) {
             ImGui::TableSetupScrollFreeze(0, 1);
-            for (const char* h : {"Player", "Games", "Last seen", "First seen"}) ImGui::TableSetupColumn(h);
+            for (const char* h : {"Player", "Games", "Last game", "Last seen", "First seen"}) ImGui::TableSetupColumn(h);
             HeadersRow();
             for (const auto& e : list) {
                 ImGui::TableNextRow();
@@ -362,6 +362,8 @@ void DrawHistoryPage() {
                 ImGui::TextUnformatted(e.name.c_str());
                 ImGui::TableNextColumn();
                 ImGui::Text("%d", e.games);
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(stats::Name(e.mode));
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(Ago(e.last).c_str());
                 ImGui::TableNextColumn();
@@ -434,7 +436,7 @@ void DrawAboutPage() {
     c::Section(nullptr);
     if (c::Visible("Gooseify", nullptr)) {
         const float w = ImGui::CalcTextSize(GOOSE_VERSION).x;
-        c::RowStart("Gooseify", "Stats, HUDs and alerts for Hypixel Bed Wars on 1.8.9", w);
+        c::RowStart("Gooseify", "Stats, HUDs and alerts for Hypixel Bed Wars, SkyWars and Duels on 1.8.9", w);
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(T().textSoft, "%s", GOOSE_VERSION);
         c::RowEnd();

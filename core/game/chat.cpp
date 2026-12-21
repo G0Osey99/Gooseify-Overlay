@@ -179,7 +179,7 @@ void OnMessage(const std::string& text, int tick) {
             const bool inGame = g_place == Place::Game || g_place == Place::Pregame || g_server.rfind("mini", 0) == 0;
             if (inGame) key = GameKey();
         }
-        if (!key.empty()) encounters::Record(names, key, session::Self());
+        if (!key.empty()) encounters::Record(names, key, session::Self(), CurrentMode());
     } else if (std::regex_match(msg, m, quit)) {
         std::lock_guard lock(g_mu);
         g_players.erase(std::remove(g_players.begin(), g_players.end(), m[1].str()), g_players.end());
@@ -273,7 +273,7 @@ void SetPlayersFromTab(const std::vector<stats::LobbyPlayer>& players) {
         key = GameKey();
     }
     stats::SetLobby(players);
-    if (!key.empty()) encounters::Record(names, key, session::Self());
+    if (!key.empty()) encounters::Record(names, key, session::Self(), CurrentMode());
 }
 
 void KeepStatsFresh() {

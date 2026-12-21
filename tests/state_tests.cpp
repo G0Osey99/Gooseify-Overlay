@@ -381,16 +381,22 @@ void LobbyTests() {
 }
 
 void EncounterTests() {
+    constexpr auto Bed = stats::GameMode::Bedwars;
+    std::ofstream(Folder() / "encounters.json") << R"([{"name": "Old", "games": 3, "first": 1, "last": 2, "server": "mini0"}])";  // before M8
     encounters::Start();
-    encounters::Record({"Me", "Them"}, "mini1", "Me");
-    encounters::Record({"Me", "Them"}, "mini1", "Me");  // the same game
-    encounters::Record({"Me", "Them"}, "mini2", "Me");
-    CHECK(encounters::Count() == 1);
+    encounters::Record({"Me", "Them"}, "mini1", "Me", Bed);
+    encounters::Record({"Me", "Them"}, "mini1", "Me", Bed);  // the same game
+    encounters::Record({"Me", "Them"}, "mini2", "Me", Bed);
+    encounters::Record({"Me", "Them"}, "mini2", "Me", stats::GameMode::Duels);  // the mode came late
+    CHECK(encounters::Count() == 2);
+    CHECK(encounters::Recent("old", 9).at(0).mode == Bed);
     CHECK(encounters::TimesBefore("them", "mini2") == 1);
     encounters::Stop();  // saves
     std::ifstream in(Folder() / "encounters.json");
     const auto j = json::parse(in, nullptr, false);
-    CHECK(j.is_array() && j.size() == 1 && j[0]["games"] == 2);
+    CHECK(j.is_array() && j.size() == 2);
+    for (const auto& e : j)
+        CHECK(e["name"] == "Old" ? e["games"] == 3 && e["mode"] == "bedwars" : e["games"] == 2 && e["mode"] == "duels");
 }
 
 void StatsTests() {

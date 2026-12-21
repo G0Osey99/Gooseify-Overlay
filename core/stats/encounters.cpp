@@ -52,7 +52,8 @@ void SaveIfDirty() {
     }
     nlohmann::json arr = nlohmann::json::array();
     for (const auto& e : entries)
-        arr.push_back({{"name", e.name}, {"games", e.games}, {"first", e.first}, {"last", e.last}, {"server", e.lastServer}});
+        arr.push_back({{"name", e.name}, {"games", e.games}, {"first", e.first}, {"last", e.last}, {"server", e.lastServer},
+                       {"mode", stats::Id(e.mode)}});
     if (!paths::WriteAtomic(File(), arr.dump())) GLOG("couldn't save encounters.json");
 }
 
@@ -86,6 +87,7 @@ void Load() {
         e.first = num("first");
         e.last = num("last");
         if (j.contains("server") && j["server"].is_string()) e.lastServer = j["server"].get<std::string>();
+        if (j.contains("mode") && j["mode"].is_string()) e.mode = stats::ModeFromId(j["mode"].get<std::string>());  // older entries are all Bed Wars
         g_byKey[Lower(e.name)] = e;
     }
     GLOG("encounters: %zu players", g_byKey.size());
@@ -112,11 +114,12 @@ void Stop() {
     SaveIfDirty();
 }
 
-void Record(const std::vector<std::string>& names, const std::string& server, const std::string& self) {
+void Record(const std::vector<std::string>& names, const std::string& server, const std::string& self,
+            stats::GameMode mode) {
     if (server.empty()) return;  // callers only record players from games
     const long long now = (long long)std::time(nullptr);
     std::lock_guard lock(g_mu);
-    int added = 0;
+    bool changed = false;
     for (const auto& n : names) {
         if (n.empty() || Lower(n) == Lower(self)) continue;
         Entry& e = g_byKey[Lower(n)];
@@ -126,10 +129,14 @@ void Record(const std::vector<std::string>& names, const std::string& server, co
         if (e.lastServer != server) {  // a second /who in the same game doesn't count twice
             ++e.games;
             e.lastServer = server;
-            ++added;
+            changed = true;
+        }
+        if (e.mode != mode) {  // a /who can come before the sidebar says which mode this is
+            e.mode = mode;
+            changed = true;
         }
     }
-    if (added) MarkDirty();
+    if (changed) MarkDirty();
 }
 
 int TimesBefore(const std::string& name, const std::string& currentServer) {

@@ -5,7 +5,7 @@ can be checked without the game: `tools/preview` draws them with sample data int
 
 ## Direction
 
-- **Product.** An overlay for Hypixel Bed Wars that tells you, in the second before a fight, who is
+- **Product.** An overlay for Hypixel Bed Wars, SkyWars and Duels that tells you, in the second before a fight, who is
   in your lobby and how dangerous they are.
 - **Character.** Quick, exact, a little competitive.
 - **World.** The things you read mid-game: the scoreboard, the tab list, the hotbar. Small text over
@@ -104,5 +104,5 @@ fades and rises a few pixels when it opens; notifications slide in. *Reduce moti
 ## Copy
 
 - No exclamation marks, no trailing periods on labels and short hints.
-- Empty states say what will appear and when ("Players fill in when a Bed Wars game starts").
+- Empty states say what will appear and when ("Players fill in when a game starts").
 - Numbers keep one format per column.
