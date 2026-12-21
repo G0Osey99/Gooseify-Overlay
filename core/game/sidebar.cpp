@@ -1,0 +1,147 @@
+// Hub, pregame or game, read from the sidebar scoreboard; in games, the lobby from the tab list.
+#include "game/internal.h"
+
+#include <algorithm>
+#include <cctype>
+#include <regex>
+#include <vector>
+
+#include <windows.h>
+
+#include "game/chat.h"
+#include "stats/session.h"
+
+namespace goose::game::detail {
+using namespace map;
+
+namespace {
+// ---- Hub, pregame or game: read from the sidebar -------------------------------------------
+ULONGLONG g_lastPlaceCheck = 0;
+
+bool PlaceSupported() {
+    return g_fld[theWorld] && Has(getScoreboard) && Has(getObjectiveInDisplaySlot) && Has(getSortedScores) &&
+           Has(getPlayersTeam) && Has(scorePlayerName) && Has(formatPlayerName) && g_collToArray;
+}
+
+// The sidebar's lines as shown (team prefix + name + suffix), colour codes removed. Empty if none.
+std::vector<std::string> SidebarLines(JNIEnv* env) {
+    std::vector<std::string> lines;
+    jobject world = env->GetObjectField(g_mc, g_fld[theWorld]);
+    if (Failed(env) || !world) return lines;
+    jobject board = env->CallObjectMethod(world, g_meth[getScoreboard]);
+    if (Failed(env) || !board) return lines;
+    jobject objective = env->CallObjectMethod(board, g_meth[getObjectiveInDisplaySlot], 1);  // 1: sidebar
+    if (Failed(env) || !objective) return lines;
+    jobject scores = env->CallObjectMethod(board, g_meth[getSortedScores], objective);
+    if (Failed(env) || !scores) return lines;
+    auto arr = static_cast<jobjectArray>(env->CallObjectMethod(scores, g_collToArray));
+    if (Failed(env) || !arr) return lines;
+    const jsize n = env->GetArrayLength(arr);
+    for (jsize i = 0; i < n && i < 20; ++i) {
+        if (env->PushLocalFrame(8) != JNI_OK) break;
+        jobject score = env->GetObjectArrayElement(arr, i);
+        auto name = score ? static_cast<jstring>(env->CallObjectMethod(score, g_meth[scorePlayerName])) : nullptr;
+        if (!Failed(env) && name) {
+            jobject team = env->CallObjectMethod(board, g_meth[getPlayersTeam], name);
+            if (!Failed(env)) {
+                auto shown = static_cast<jstring>(
+                    env->CallStaticObjectMethod(g_cls[ScorePlayerTeam], g_meth[formatPlayerName], team, name));
+                if (!Failed(env) && shown) {
+                    // Hypixel splits each line around a placeholder symbol (prefix + symbol + suffix),
+                    // e.g. "12/21/26 m1" + symbol + "5R". Keep plain ASCII so the pieces join up.
+                    std::string s = chat::StripColors(JavaString(env, shown));
+                    std::erase_if(s, [](char c) { return (unsigned char)c >= 0x80; });
+                    lines.push_back(std::move(s));
+                }
+            }
+        }
+        env->PopLocalFrame(nullptr);
+    }
+    return lines;
+}
+
+// Player names in the tab list (real Minecraft names only).
+std::vector<std::string> TabNames(JNIEnv* env) {
+    std::vector<std::string> names;
+    if (!Has(getNetHandler) || !Has(getPlayerInfoMap) || !Has(getGameProfile) || !Has(profileName)) return names;
+    jobject net = env->CallObjectMethod(g_mc, g_meth[getNetHandler]);
+    if (Failed(env) || !net) return names;
+    jobject infos = env->CallObjectMethod(net, g_meth[getPlayerInfoMap]);
+    if (Failed(env) || !infos) return names;
+    auto arr = static_cast<jobjectArray>(env->CallObjectMethod(infos, g_collToArray));
+    if (Failed(env) || !arr) return names;
+    const jsize n = env->GetArrayLength(arr);
+    for (jsize i = 0; i < n; ++i) {
+        if (env->PushLocalFrame(8) != JNI_OK) break;
+        jobject info = env->GetObjectArrayElement(arr, i);
+        jobject profile = info ? env->CallObjectMethod(info, g_meth[getGameProfile]) : nullptr;
+        if (Failed(env)) profile = nullptr;
+        if (IsNpcProfile(env, profile)) {  // never worth a lookup
+            env->PopLocalFrame(nullptr);
+            continue;
+        }
+        auto jname = profile ? static_cast<jstring>(env->CallObjectMethod(profile, g_meth[profileName])) : nullptr;
+        if (!Failed(env) && jname) {
+            std::string s = JavaString(env, jname);
+            const bool valid = !s.empty() && s.size() <= 16 &&
+                               std::all_of(s.begin(), s.end(), [](char c) { return std::isalnum((unsigned char)c) || c == '_'; });
+            if (valid) names.push_back(std::move(s));
+        }
+        env->PopLocalFrame(nullptr);
+    }
+    std::sort(names.begin(), names.end());  // stable order, so an unchanged list compares equal
+    return names;
+}
+
+}  // namespace
+
+void UpdatePlace(JNIEnv* env) {
+    if (!PlaceSupported()) return;
+    const ULONGLONG now = GetTickCount64();
+    if (now - g_lastPlaceCheck < 1000) return;
+    g_lastPlaceCheck = now;
+
+    static const std::regex team(R"(^[A-Z] (Red|Blue|Green|Yellow|Aqua|White|Pink|Gray): )");
+    static const std::regex serverId(R"(^\d\d/\d\d/\d\d\s+([A-Za-z0-9]+))");
+    const auto lines = SidebarLines(env);
+    bool teams = false, players = false, map = false;
+    std::string id;
+    for (const auto& l : lines) {
+        std::smatch m;
+        if (std::regex_search(l, team)) teams = true;
+        if (l.rfind("Players: ", 0) == 0) players = true;
+        if (l.rfind("Map: ", 0) == 0) map = true;
+        if (id.empty() && std::regex_search(l, m, serverId)) id = m[1].str();
+    }
+    const chat::Place place = lines.empty()       ? chat::Place::Unknown
+                              : teams             ? chat::Place::Game
+                              : players && map    ? chat::Place::Pregame
+                                                  : chat::Place::Hub;
+    chat::SetPlace(place, id);
+    // For a moment after the game starts the tab list still holds the scrambled pregame names
+    // (random 10-character names); wait for the real ones before using it.
+    // Once none of the names the game started with is left (yours isn't scrambled, so one may stay),
+    // the list is the real one; 3 s in, it's used regardless.
+    static ULONGLONG gameSince = 0;
+    static std::vector<std::string> startNames;  // sorted, as TabNames returns them
+    if (place != chat::Place::Game) {
+        gameSince = 0;
+        startNames.clear();
+    } else {
+        auto names = TabNames(env);
+        if (!gameSince) {
+            gameSince = now;
+            startNames = names;
+        }
+        // Your own name is never scrambled; every other starting name must be gone, and the new list
+        // about as long as the old one (not caught halfway through the swap).
+        const std::string self = session::Self();
+        size_t same = 0;
+        for (const auto& n : names)
+            if (n != self) same += std::binary_search(startNames.begin(), startNames.end(), n);
+        const bool swapped = startNames.size() >= 2 && same == 0 && names.size() + 1 >= startNames.size();
+        if (now - gameSince >= 3000 || swapped) chat::SetPlayersFromTab(names);
+    }
+}
+
+}  // namespace goose::game::detail

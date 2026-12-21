@@ -89,6 +89,11 @@ add_library(gooseify_core SHARED
   core/game/chat.cpp
   core/game/autoplay.cpp
   core/game/game.cpp
+  core/game/chat_reader.cpp
+  core/game/tab_stats.cpp
+  core/game/sidebar.cpp
+  core/game/tablist.cpp
+  core/game/hud.cpp
   core/game/log_watcher.cpp
   core/render/hook.cpp
   core/render/ui.cpp)
