@@ -7,6 +7,7 @@
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <mutex>
 
 #include "util/paths.h"
@@ -214,13 +215,13 @@ Response Send(const wchar_t* method, const std::string& url, const std::string& 
         }
     }
 
+    // The connection dropped: half a reply isn't one.
+    auto cut = [&] {
+        Response failed;
+        failed.error = "connection lost (" + std::to_string(req.error) + ")";
+        return failed;
+    };
     for (;;) {
-        // The connection dropped: half a reply isn't one.
-        auto cut = [&] {
-            Response failed;
-            failed.error = "connection lost (" + std::to_string(req.error) + ")";
-            return failed;
-        };
         if (!req.Do([&] { return WinHttpQueryDataAvailable(req.h, nullptr); })) return cut();
         if (req.bytes == 0) break;
         req.buffer.resize(req.bytes);
@@ -228,6 +229,10 @@ Response Send(const wchar_t* method, const std::string& url, const std::string& 
         if (req.bytes == 0) break;
         res.body.append(req.buffer.data(), req.bytes);
     }
+    // To WinHTTP, a server that hangs up early has finished. (The length is that of the packed reply, if it was.)
+    if (const auto length = res.Header("Content-Length"); !length.empty() && res.Header("Content-Encoding").empty() &&
+                                                          res.body.size() < std::strtoull(length.c_str(), nullptr, 10))
+        return cut();
     return res;
 }
 }  // namespace

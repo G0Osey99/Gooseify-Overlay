@@ -49,6 +49,9 @@ void Answer(SOCKET s) {
         Sleep(6000);
     } else if (path == "/half") {
         reply("200 OK", "", "{\"half\":", 500);
+    } else if (path == "/packed") {  // "{}", which gzip makes longer
+        const std::string gz("\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xab\xae\x05\x00\x43\xbf\xa6\xa3\x02\x00\x00\x00", 22);
+        reply("200 OK", "Content-Encoding: gzip\r\n", gz, gz.size());
     } else if (path == "/limited") {
         reply("429 Too Many Requests", "Retry-After:  7\r\nRateLimit-Remaining: 0\r\n", "wait", 4);
     } else {
@@ -94,6 +97,8 @@ int main() {
     // Half a reply isn't one.
     const auto half = http::Get(base + "/half");
     CHECK(half.status == 0 && half.body.empty() && !half.error.empty());
+    const auto packed = http::Get(base + "/packed");
+    CHECK(packed.status == 200 && packed.body == "{}");
     CHECK(http::Get("not a url").status == 0);
 
     // Unloading: requests in progress end at once, before the reply and halfway through it, and none start after it.
