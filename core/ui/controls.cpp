@@ -8,19 +8,18 @@
 #include "config.h"
 #include "imgui_internal.h"
 #include "ui/icons.h"
+#include "ui/search.h"
 #include "ui/theme.h"
 
 namespace goose::ui::controls {
 
 namespace {
-std::string g_search;                      // lowercase
+std::string g_search;                      // empty: not searching
 const char* g_pageIcon = nullptr;
 const char* g_pageTitle = nullptr;
 bool g_pagePending = false;                // while searching: the page label isn't drawn yet
-bool g_pageMatches = false;                // the search matches the page title: show all of it
 const char* g_sectionTitle = nullptr;
 bool g_sectionPending = false;
-bool g_sectionMatches = false;
 bool g_cardOpen = false;
 int g_rowsInCard = 0;
 int* g_capture = nullptr;                  // KeyBind waiting for a key
@@ -51,13 +50,6 @@ struct Row {
     float bottom = 0;  // of the text or the control, whichever is taller
     float width = 0;   // of the card's content
 } g_row;
-
-bool Matches(const char* s) {
-    if (!s) return false;
-    std::string low(s);
-    for (auto& c : low) c = (char)std::tolower((unsigned char)c);
-    return low.find(g_search) != std::string::npos;
-}
 
 ImVec4 Mix(const ImVec4& a, const ImVec4& b, float t) {
     return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t};
@@ -90,7 +82,8 @@ void Flush() {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {Px(16), Px(12)});
         ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1);
         ImGui::PushStyleColor(ImGuiCol_Border, T().hairline);
-        ImGui::BeginChild(ImGui::GetID(g_sectionTitle ? g_sectionTitle : "card"), {0, 0},
+        // By page too: a search shows every page's cards at once, and several have the same title or none.
+        ImGui::BeginChild(ImHashStr(g_sectionTitle ? g_sectionTitle : "card", 0, ImGui::GetID(g_pageTitle)), {0, 0},
                           ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_Borders |
                               ImGuiChildFlags_NavFlattened);
         ImGui::PopStyleVar(3);
@@ -125,10 +118,7 @@ float Px(float px) { return std::round(px * Font().uiScale); }
 
 void SetSearch(const std::string& query) {
     g_shown = 0;
-    g_search.clear();
-    for (char c : query)
-        if (!std::isspace((unsigned char)c) || !g_search.empty()) g_search += (char)std::tolower((unsigned char)c);
-    while (!g_search.empty() && std::isspace((unsigned char)g_search.back())) g_search.pop_back();
+    g_search = query.find_first_not_of(" \t") == std::string::npos ? std::string() : query;
 }
 bool Searching() { return !g_search.empty(); }
 
@@ -137,14 +127,11 @@ void BeginPage(const char* icon, const char* title, const char* about) {
     g_pageTitle = title;
     g_sectionTitle = nullptr;
     g_sectionPending = false;
-    g_sectionMatches = false;
     if (Searching()) {
         g_pagePending = true;
-        g_pageMatches = Matches(title);
         return;
     }
     g_pagePending = false;
-    g_pageMatches = true;
     ImGui::PushFont(Font().menuTitle);
     ImGui::TextColored(T().text, "%s", title);
     ImGui::PopFont();
@@ -166,13 +153,17 @@ void Section(const char* title) {
     CloseCard();
     g_sectionTitle = title;
     g_sectionPending = true;
-    g_sectionMatches = Searching() && Matches(title);
 }
 
 int Shown() { return g_shown; }
 
-bool Visible(const char* label, const char* desc) {
-    if (Searching() && !g_pageMatches && !g_sectionMatches && !Matches(label) && !Matches(desc)) return false;
+bool Visible(const char* label, const char* desc, const char* words) {
+    if (Searching()) {
+        std::string text;
+        for (const char* s : {g_pageTitle, g_sectionTitle, label, desc, words})
+            if (s) text += std::string(s) + "\n";
+        if (!search::Matches(g_search, text)) return false;
+    }
     ++g_shown;
     Flush();
     return true;
@@ -207,8 +198,8 @@ void RowEnd() {
     ImGui::Dummy({0, 0});
 }
 
-bool Block(const char* label, const char* desc) {
-    if (!Visible(label, desc)) return false;
+bool Block(const char* label, const char* desc, const char* words) {
+    if (!Visible(label, desc, words)) return false;
     Separate();
     ImGui::TextUnformatted(label, ImGui::FindRenderedTextEnd(label));
     Description(desc);
@@ -260,7 +251,7 @@ bool Switch(const char* label, const char* desc, bool* v) {
     ImVec4 track = Mix(T().raised, T().accent, t);
     if (hovered && !*v) track = Mix(track, T().text, 0.06f);
     dl->AddRectFilled(a, b, ImGui::GetColorU32(track), h * 0.5f);
-    if (t < 1) dl->AddRect(a, b, ImGui::GetColorU32(ImVec4{T().hairline.x, T().hairline.y, T().hairline.z, T().hairline.w * (1 - t)}), h * 0.5f);
+    if (t < 1) dl->AddRect(a, b, ImGui::GetColorU32(ImVec4{T().textDim.x, T().textDim.y, T().textDim.z, 1 - t}), h * 0.5f);  // an off switch has to show too
     const float r = h * 0.5f - Px(3);
     const float x = a.x + h * 0.5f + (w - h) * t;
     dl->AddCircleFilled({x, a.y + h * 0.5f}, r, ImGui::GetColorU32(Mix(T().textSoft, T().onAccent, t)));
@@ -270,7 +261,9 @@ bool Switch(const char* label, const char* desc, bool* v) {
 }
 
 bool Segmented(const char* label, const char* desc, int* v, std::initializer_list<const char*> options) {
-    if (!Visible(label, desc)) return false;
+    std::string words;
+    for (const char* o : options) words += std::string(o) + "\n";
+    if (!Visible(label, desc, words.c_str())) return false;
     const float pad = Px(12), inset = Px(2);
     float w = 0;
     for (const char* o : options) w = (std::max)(w, ImGui::CalcTextSize(o).x + pad * 2);
@@ -358,11 +351,11 @@ bool Input(const char* label, const char* desc, char* buf, size_t size, const ch
     RowStart(label, desc, field + bw);
     ImGui::PushID(label);
     ImGui::SetNextItemWidth(field);
-    bool changed = ImGui::InputTextWithHint("##v", hint ? hint : "", buf, size, secret ? ImGuiInputTextFlags_Password : 0);
+    bool changed = ImGui::InputTextWithHint("##v", hint ? hint : "", buf, size,
+                                            (secret ? ImGuiInputTextFlags_Password : 0) | (button ? ImGuiInputTextFlags_EnterReturnsTrue : 0));
     if (button) {
-        changed = false;
         ImGui::SameLine(0, Px(8));
-        changed = ImGui::Button(button);
+        changed |= ImGui::Button(button);
     }
     ImGui::PopID();
     RowEnd();

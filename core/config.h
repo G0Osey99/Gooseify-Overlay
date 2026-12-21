@@ -6,13 +6,15 @@
 
 namespace goose {
 
+constexpr float kMinHudOpacity = 0.7f;  // any lower and white text can't be read over snow
+
 // Where a HUD sits: its distance from the screen corner it's anchored to, in pixels at 1080p (so it
 // keeps its place when the window size changes), plus its own size and opacity.
 struct HudLayout {
     int anchor = 0;         // 0 top left, 1 top right, 2 bottom left, 3 bottom right
     float x = 12, y = 12;   // from that corner to the HUD's nearest corner
     float scale = 1;        // times the global HUD size
-    float opacity = 1;      // of its panel
+    float opacity = 1;      // of its panel, kMinHudOpacity to 1
 };
 
 // A saved arrangement: every HUD's layout and which HUDs are shown.

@@ -4,10 +4,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
+#include <optional>
 
 #include "imgui_internal.h"
 #include "ui/controls.h"
 #include "ui/icons.h"
+#include "ui/place.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -64,6 +67,12 @@ HudLayout FromRect(ImVec2 p, ImVec2 size, const HudLayout& keep) {
     l.y = (bottom ? d.y - p.y - size.y : p.y) / k;
     return l;
 }
+
+// Whether this HUD is where Gooseify put it (a starting place or a built-in profile's), not where the
+// user did.
+bool Unmoved(Id id);
+
+place::Box BoxOf(ImVec2 p, ImVec2 size) { return {p.x, p.y, size.x, size.y}; }
 
 // Moves p so the HUD lines up with a screen edge (at the margin), the centre, or another HUD's edge,
 // when one is within reach. Records the guide lines to draw.
@@ -180,6 +189,61 @@ LayoutProfile BuiltIn(const std::string& name) {
 }
 const char* const kBuiltIns[] = {"Default", "Minimal", "Streaming"};
 
+bool Unmoved(Id id) {
+    const HudLayout& l = Layout(id);
+    return std::any_of(std::begin(kBuiltIns), std::end(kBuiltIns), [&](const char* name) {
+        const HudLayout b = BuiltIn(name).layouts[kSpecs[id].key];
+        return b.anchor == l.anchor && std::fabs(b.x - l.x) < 0.5f && std::fabs(b.y - l.y) < 0.5f;
+    });
+}
+
+// Where a HUD goes: where its layout says, but one the user hasn't moved makes way for the others. How
+// tall they are depends on the lobby and the window, so no fixed starting places could fit them all.
+ImVec2 Place(Id id, ImVec2 size) {
+    const ImVec2 p = PosFor(Layout(id), size);
+    if (id == Overlay || size.x <= 0 || !Unmoved(id)) return p;
+    // Who goes first: the ones the user placed, then in this order.
+    static constexpr int kTurn[Count] = {0, 3, 2, 4, 1};  // overlay, session, game, quests, notifications
+    std::vector<place::Box> taken;
+    for (int i = 0; i < Count; ++i) {
+        const State& o = g_state[i];
+        if (i == id || !Drawn(i)) continue;
+        if (i == Overlay || !Unmoved((Id)i) || kTurn[i] < kTurn[id]) taken.push_back(BoxOf(o.pos, o.size));
+    }
+    const ImVec2 d = ImGui::GetIO().DisplaySize;
+    const float k = K();
+    const place::Box chat{0, d.y - 300 * k, d.x * 0.35f, 300 * k};
+    const place::Box b = place::Apart(BoxOf(p, size), taken, chat, d.x, d.y, 12 * k, 8 * k);
+    return {b.x, b.y};
+}
+
+// How much to scale the HUD fonts for a HUD of this size: never so small that its smallest text is
+// under 12 px, and exactly 1 when it's near it, which is sharpest.
+float TextScale(const HudLayout& l) {
+    const Fonts& f = Font();
+    const float wanted = std::clamp(f.height / 56.f, 12.f, 40.f) * Cfg().hudScale * l.scale / f.hud->FontSize;
+    const float scale = (std::max)(wanted, 12 / f.hudSmall->FontSize);
+    return std::fabs(scale - 1) < 0.04f ? 1.f : scale;
+}
+
+// What the last change to the profiles replaced.
+struct Before {
+    std::string what;
+    std::map<std::string, HudLayout> layouts;
+    std::vector<LayoutProfile> profiles;
+    bool visible[Count];
+};
+std::optional<Before> g_before;
+
+void Remember(std::string what) {
+    Before b{std::move(what), {}, Cfg().layoutProfiles, {}};
+    for (int i = 0; i < Count; ++i) {
+        b.layouts[kSpecs[i].key] = Layout((Id)i);
+        b.visible[i] = Visible((Id)i);
+    }
+    g_before = std::move(b);
+}
+
 }  // namespace
 
 const Spec& Get(Id id) { return kSpecs[id]; }
@@ -216,13 +280,28 @@ bool& Visible(Id id) {
     }
 }
 
-ImVec2 PlacedPos(Id id, ImVec2 size) { return PosFor(Layout(id), size); }
+ImVec2 PlacedPos(Id id, ImVec2 size) { return Place(id, size); }
+
+float PastOthers(Id id, float x, float y, ImVec2 size, bool up) {
+    const float gap = 8 * K();
+    for (int tries = 0; tries < Count; ++tries) {
+        bool moved = false;
+        for (int i = 0; i < Count; ++i) {
+            const State& o = g_state[i];
+            if (i == id || !Drawn(i) || place::Overlap(BoxOf({x, up ? y - size.y : y}, size), BoxOf(o.pos, o.size)) <= 0) continue;
+            y = up ? o.pos.y - gap : o.pos.y + o.size.y + gap;
+            moved = true;
+        }
+        if (!moved) break;
+    }
+    return y;
+}
 
 namespace {
 void PushPanel(const HudLayout& l, bool border, ImVec4 borderColor, float alpha) {
     const Theme& t = T();
     ImVec4 panel = t.hudPanel;
-    panel.w *= l.opacity;
+    panel.w *= (std::max)(l.opacity, kMinHudOpacity);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, panel);
     ImGui::PushStyleColor(ImGuiCol_Border, borderColor);
     ImGui::PushStyleColor(ImGuiCol_TableHeaderBg, t.none);
@@ -252,7 +331,7 @@ bool BeginExtra(Id id, const char* name, ImVec2 pos, ImVec2 pivot, float alpha) 
     ImGui::SetNextWindowPos(pos, ImGuiCond_Always, pivot);
     PushPanel(l, false, T().hudBorder, alpha);
     const bool open = ImGui::Begin(name, nullptr, kPanelFlags | ImGuiWindowFlags_NoInputs);
-    if (open) ImGui::SetWindowFontScale(Cfg().hudScale * l.scale / Font().hudRaster);
+    if (open) ImGui::SetWindowFontScale(TextScale(l));
     return open;
 }
 
@@ -275,7 +354,7 @@ bool Begin(Id id, bool menuOpen, bool hasData) {
     State& st = g_state[id];
     st.sample = g_editing || (menuOpen && !hasData);
     const HudLayout& l = Layout(id);
-    ImGui::SetNextWindowPos(PosFor(l, st.size), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(Place(id, st.size), ImGuiCond_Always);
     const bool selected = g_editing && g_selected == id;
     // Edges show while arranging; the selected HUD's in the accent.
     PushPanel(l, menuOpen, selected ? T().accent : T().hudBorder, 1);
@@ -284,7 +363,7 @@ bool Begin(Id id, bool menuOpen, bool hasData) {
     char name[48];
     snprintf(name, sizeof name, "##hud_%s", kSpecs[id].key);
     const bool open = ImGui::Begin(name, nullptr, flags);
-    if (open) ImGui::SetWindowFontScale(Cfg().hudScale * l.scale / Font().hudRaster);
+    if (open) ImGui::SetWindowFontScale(TextScale(l));
     return open;
 }
 
@@ -373,7 +452,9 @@ void EditorChrome() {
         atTop += Overlap(barTop, Covers(i));
         atBottom += Overlap(barBottom, Covers(i));
     }
-    const bool low = atTop > atBottom;
+    static bool low = false;
+    const bool pressed = ImGui::IsMouseDown(ImGuiMouseButton_Left);  // nothing moves out from under a held slider
+    if (!pressed) low = atTop > atBottom;
     ImGui::SetNextWindowPos({d.x * 0.5f, low ? d.y - edge : edge}, ImGuiCond_Always, {0.5f, low ? 1.f : 0.f});
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);  // so an empty checkbox can be seen
     ImGui::PushStyleColor(ImGuiCol_Border, t.hairline);
@@ -394,6 +475,11 @@ void EditorChrome() {
         ImGui::EndCombo();
     }
     ImGui::SameLine();
+    if (const std::string undo = UndoText(); !undo.empty()) {
+        if (ImGui::Button(ICON_ROTATE_CCW "  Undo")) Undo();
+        ImGui::SetItemTooltip("%s", undo.c_str());
+        ImGui::SameLine();
+    }
     if (ImGui::Button("Done")) SetEditing(false);
     ImGui::PushFont(Font().menuSmall);
     ImGui::TextColored(t.textDim, "Drag a HUD to move it. It snaps to edges, the centre and other HUDs; hold Alt to place it freely.");
@@ -415,7 +501,11 @@ void EditorChrome() {
     std::vector<ImRect> others = {low ? barBottom : barTop};
     for (int i = 0; i < Count; ++i)
         if (i != id && Drawn(i)) others.push_back(Covers(i));
-    ImGui::SetNextWindowPos(PlaceBeside(Covers(id), WindowSize("##hud_selected", {300 * scale, 150 * scale}), others));
+    static ImVec2 at;
+    static int atFrame = -10;
+    if (!pressed || atFrame < ImGui::GetFrameCount() - 1) at = PlaceBeside(Covers(id), WindowSize("##hud_selected", {300 * scale, 150 * scale}), others);
+    atFrame = ImGui::GetFrameCount();
+    ImGui::SetNextWindowPos(at);
     ImGui::Begin("##hud_selected", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing);
@@ -432,7 +522,7 @@ void EditorChrome() {
     };
     changed |= slider("Size", &l.scale, 0.6f, 1.6f, "%.2fx");
     float pct = l.opacity * 100;
-    if (slider("Opacity", &pct, 20, 100, "%.0f%%")) {
+    if (slider("Opacity", &pct, kMinHudOpacity * 100, 100, "%.0f%%")) {
         l.opacity = pct / 100;
         changed = true;
     }
@@ -465,6 +555,7 @@ bool IsBuiltInProfile(const std::string& name) {
 }
 
 void ApplyProfile(const std::string& name) {
+    Remember("Applied " + name);
     LayoutProfile p = BuiltIn(name);
     for (const auto& own : Cfg().layoutProfiles)
         if (own.name == name) p = own;
@@ -485,13 +576,32 @@ void SaveProfile(const std::string& name) {
         p.visible[kSpecs[i].key] = Visible((Id)i);
     }
     auto& list = Cfg().layoutProfiles;
+    if (std::any_of(list.begin(), list.end(), [&](const LayoutProfile& o) { return o.name == name; })) Remember("Replaced " + name);
     std::erase_if(list, [&](const LayoutProfile& o) { return o.name == name; });
     list.push_back(std::move(p));
     SaveConfig();
 }
 
 void DeleteProfile(const std::string& name) {
+    Remember("Deleted " + name);
     std::erase_if(Cfg().layoutProfiles, [&](const LayoutProfile& o) { return o.name == name; });
+    SaveConfig();
+}
+
+std::string UndoText() { return g_before ? g_before->what : std::string(); }
+
+void Undo() {
+    if (!g_before) return;
+    // A deleted or replaced profile comes back without moving anything; an applied one is taken off again.
+    if (g_before->what.rfind("Applied ", 0) == 0) {
+        for (int i = 0; i < Count; ++i) {
+            Layout((Id)i) = g_before->layouts[kSpecs[i].key];
+            Visible((Id)i) = g_before->visible[i];
+        }
+    } else {
+        Cfg().layoutProfiles = g_before->profiles;
+    }
+    g_before.reset();
     SaveConfig();
 }
 

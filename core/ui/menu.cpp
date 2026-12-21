@@ -112,7 +112,10 @@ void DrawOverlayPage() {
     changed |= c::Switch("Hub chat too", "Looks up everyone who talks in a hub. That uses up your Hypixel requests, so your next lobby can load slower. Off: only players already looked up", &Cfg().chatTagsInHubs);
     ImGui::EndDisabled();
 
-    c::Note("Type /gs and a name in chat for anyone's stats. Only you see them");
+    if (c::Visible("Look someone up", "Type /gs and a name in chat. Only you see the answer")) {
+        c::RowStart("Look someone up", "Type /gs and a name in chat. Only you see the answer", 0);
+        c::RowEnd();
+    }
 
     c::Section("Tab list");
     int mode = 2 - Cfg().tabMode;
@@ -135,25 +138,37 @@ void DrawOverlayPage() {
     if (Cfg().tabMode == 2 && c::Block("Tab list columns", "The same for Gooseify's tab list"))
         changed |= columns::Chooser("tab", shown, true);
     // Where a figure changes colour. Each mode has its own, since what counts as good differs.
-    auto steps = [&](const char* label, const char* desc, float (&v)[4], float speed, float most, const char* format) {
+    auto steps = [&](const char* label, const char* desc, float (&v)[4], const ImVec4 (&ramp)[5], float speed, float most, const char* format) {
         if (!c::Block(label, desc)) return;
-        ImGui::SetNextItemWidth(c::Px(320));
         ImGui::PushID(label);
-        ImGui::DragFloat4("##steps", v, speed, 0, most, format);
-        changed |= ImGui::IsItemDeactivatedAfterEdit();  // saved once it's let go
+        for (int i = 0; i < 4; ++i) {
+            // Each in the colour it starts, e.g. "from 5.0" in yellow.
+            if (i) ImGui::SameLine(0, c::Px(16));
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(ramp[i + 1], "from");
+            ImGui::SameLine(0, c::Px(6));
+            ImGui::SetNextItemWidth(c::Px(72));
+            ImGui::PushID(i);
+            ImGui::PushStyleColor(ImGuiCol_Text, ramp[i + 1]);
+            ImGui::DragFloat("##step", &v[i], speed, i ? v[i - 1] : 0, i < 3 ? v[i + 1] : most, format, ImGuiSliderFlags_AlwaysClamp);
+            ImGui::PopStyleColor();
+            changed |= ImGui::IsItemDeactivatedAfterEdit();  // saved once it's let go
+            ImGui::SetItemTooltip("Drag, or Ctrl+click to type");
+            ImGui::PopID();
+        }
         ImGui::PopID();
     };
     const bool all = c::Searching();  // a search finds every mode's
     if (all || shown == GameMode::Bedwars) {
-        steps("FKDR steps", "Where FKDR changes colour, from grey to red", Cfg().fkdrSteps, 0.05f, 100, "%.1f");
-        steps("Star steps", "The same for stars", Cfg().starSteps, 5, 5000, "%.0f");
+        steps("FKDR steps", "Where FKDR changes colour, from grey to red", Cfg().fkdrSteps, T().fkdr, 0.05f, 100, "%.1f");
+        steps("Star steps", "The same for stars", Cfg().starSteps, T().stars, 5, 5000, "%.0f");
     }
     if (all || shown == GameMode::SkyWars) {
-        steps("KDR steps", "Where KDR changes colour, from grey to red", Cfg().kdrSteps, 0.05f, 100, "%.1f");
-        steps("SkyWars star steps", "The same for stars", Cfg().skyStarSteps, 1, 5000, "%.0f");
+        steps("KDR steps", "Where KDR changes colour, from grey to red", Cfg().kdrSteps, T().fkdr, 0.05f, 100, "%.1f");
+        steps("SkyWars star steps", "The same for stars", Cfg().skyStarSteps, T().stars, 1, 5000, "%.0f");
     }
     if (all || shown == GameMode::Duels) {
-        steps("WLR steps", "Where WLR changes colour, from grey to red", Cfg().wlrSteps, 0.05f, 100, "%.1f");
+        steps("WLR steps", "Where WLR changes colour, from grey to red", Cfg().wlrSteps, T().fkdr, 0.05f, 100, "%.1f");
     }
     if (changed) SaveConfig();
     c::EndPage();
@@ -172,6 +187,7 @@ void DrawProfiles() {
         }
         c::RowEnd();
     }
+    if (const std::string undo = hud::UndoText(); !undo.empty() && c::Button("Undo the last change", undo.c_str(), ICON_ROTATE_CCW "  Undo")) hud::Undo();
     if (c::Input("Save the current layout", "Positions, sizes and which HUDs are shown", name, sizeof name, "Name", false, "Save") &&
         name[0] && !hud::IsBuiltInProfile(name)) {
         hud::SaveProfile(name);
@@ -187,10 +203,10 @@ void DrawHudsPage() {
     c::BeginPage(ICON_LAYOUT_DASHBOARD, "HUDs", "Session stats, the game HUD and quests. With this menu open, a HUD with nothing to show yet shows sample data");
     bool changed = false;
     c::Section("Layout");
-    if (c::Button("Edit HUD layout", "Drag each HUD where you want it; they snap to edges, the centre and each other",
+    if (c::Button("Edit HUD layout", "Drag each HUD where you want it, and set its own size and opacity. HUDs you haven't moved make way for each other",
                   ICON_LAYOUT_TEMPLATE "  Edit layout"))
         hud::SetEditing(true);
-    changed |= c::Slider("HUD size", "All HUDs; each also has its own size in the editor", &Cfg().hudScale, 0.5f, 1.6f, "%.2fx");
+    changed |= c::Slider("HUD size", "All HUDs; each also has its own size in the editor. Text never goes under 12 pixels", &Cfg().hudScale, 0.5f, 1.6f, "%.2fx");
     changed |= c::Switch("Snap while dragging", "Hold Alt to place freely", &Cfg().snapHuds);
 
     c::Section("Shown");
@@ -210,8 +226,10 @@ void DrawAlertsPage() {
     c::Section(nullptr);
     changed |= c::Switch("Show notifications", nullptr, &Cfg().notifications);
     changed |= c::Slider("Seconds on screen", nullptr, &Cfg().notifySeconds, 2.f, 15.f, "%.0f s");
+    ImGui::BeginDisabled(!Cfg().notifications);
     if (c::Button("Try it", "Shows a sample notification", "Show a test"))
-        notify::Push(notify::Kind::Party, "Test notification", "This is where they show up", T().accentRgb);
+        notify::PushTest("Test notification", "This is where they show up", T().accentRgb);
+    ImGui::EndDisabled();
 
     static const char* kAbout[] = {
         "A party joining your lobby",
@@ -388,11 +406,16 @@ void DrawHistoryPage() {
             ImGui::EndTable();
         }
     }
-    static bool confirm = false;
+    // Armed for a few seconds, and only while the page stays open.
+    static double armed = -10;
+    static int lastFrame = -10;
+    if (ImGui::GetFrameCount() > lastFrame + 1) armed = -10;
+    lastFrame = ImGui::GetFrameCount();
+    const bool confirm = ImGui::GetTime() - armed < 5;
     if (c::Button("Clear history", confirm ? "Press again to delete every encounter" : "Deletes every encounter",
                   confirm ? "Delete all" : ICON_TRASH_2 "  Clear", true)) {
         if (confirm) encounters::Clear();
-        confirm = !confirm;
+        armed = confirm ? -10 : ImGui::GetTime();
     }
     c::EndPage();
 }

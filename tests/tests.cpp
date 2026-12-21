@@ -17,7 +17,10 @@
 #include "stats/session_counts.h"
 #include "stats/tag_parse.h"
 #include "ui/overlay_gate.h"
+#include "ui/contrast.h"
+#include "ui/place.h"
 #include "ui/rows.h"
+#include "ui/search.h"
 
 namespace {
 int g_checks = 0, g_failures = 0;
@@ -346,6 +349,36 @@ void RowTests() {
         for (const auto& r : rows) out += r.s == &weak ? 'w' : r.s == &strong ? 's' : r.s == &nick ? 'n' : '-';
         return out;
     };
+    {
+        // While stats come in the order holds, then settles; newcomers go last; a new order applies at once.
+        auto a = player(Ok, 1, 100), b = player(Pending, 0, 0), c = player(Pending, 0, 0);
+        a.name = "a"; b.name = "b"; c.name = "c";
+        b.requested = c.requested = true;
+        SteadyOrder steady;
+        std::vector<const stats::PlayerStats*> in = {&a, &b, &c};
+        auto names = [&](int by, unsigned long long ms) {
+            std::vector<Row> rows;
+            for (const auto* p : in) rows.push_back({p});
+            steady.Sort(rows, by, {}, ms);
+            std::string out;
+            for (const auto& r : rows) out += r.s->name;
+            return out;
+        };
+        CHECK_EQ(names(1, 1000), std::string("abc"));
+        b = player(Ok, 9, 5);
+        b.name = "b";
+        CHECK_EQ(names(1, 1500), std::string("abc"));
+        CHECK_EQ(names(2, 1600), std::string("abc"));
+        CHECK_EQ(names(1, 1700), std::string("bac"));
+        auto d = player(Ok, 20, 5);
+        d.name = "d";
+        in.insert(in.begin(), &d);
+        CHECK_EQ(names(1, 1800), std::string("bacd"));
+        CHECK_EQ(names(1, 4000), std::string("dbac"));
+        c = player(Ok, 99, 5);
+        c.name = "c";
+        CHECK_EQ(names(1, 4100), std::string("cdba"));
+    }
     CHECK_EQ(order(1), std::string("nsw-"));
     CHECK_EQ(order(2), std::string("nws-"));
     CHECK_EQ(order(3), std::string("wns-"));
@@ -602,6 +635,45 @@ void TestCut() {
     CHECK(goose::text::Cut("abc\xE2\x9C\xAB", 5) == "abc" && goose::text::Cut("abc\xE2\x9C\xAB", 6) == "abc\xE2\x9C\xAB");
 }
 
+void PlaceTests() {
+    using namespace ui::place;
+    const Box chat{0, 0, 0, 0};
+    // Clear already: left alone. Covered: the nearest clear place.
+    CHECK_EQ(Apart({10, 300, 100, 50}, {{10, 10, 100, 200}}, chat, 800, 600, 10, 5).y, 300.f);
+    CHECK_EQ(Apart({10, 200, 100, 50}, {{10, 10, 100, 200}}, chat, 800, 600, 10, 5).y, 215.f);
+    // A lobby of 16 at the sizes people play at: Session Stats, Game HUD and Quests all find room.
+    for (const auto& [w, h] : {std::pair{854.f, 480.f}, {1280.f, 720.f}, {1920.f, 1080.f}}) {
+        const float k = h / 1080;
+        std::vector<Box> taken = {{5, 5, w * 0.54f, h * 0.72f}, {w - 230 * k - 5, 5, 230 * k, 50}};
+        for (Box want : {Box{w - 330 * k, h - 220 * k, 320 * k, 210 * k}, Box{5, h * 0.4f, w * 0.27f, h * 0.33f}, Box{w - 400 * k, 200 * k, 390 * k, 200 * k}}) {
+            const Box b = Apart(want, taken, {0, h - 300 * k, w * 0.35f, 300 * k}, w, h, 12 * k, 8 * k);
+            for (const Box& t : taken) CHECK_EQ(Overlap(b, t), 0.f);
+            CHECK(b.x >= 0 && b.y >= 0 && b.x + b.w <= w && b.y + b.h <= h);
+            taken.push_back(b);
+        }
+    }
+    // No room anywhere: still on the screen.
+    const Box tight = Apart({0, 0, 90, 90}, {{0, 0, 100, 100}}, chat, 100, 100, 2, 2);
+    CHECK(tight.x >= 0 && tight.x + tight.w <= 100);
+}
+
+void ColourAndSearchTests() {
+    const unsigned panel = 0x222223;  // a HUD over snow
+    for (unsigned c : {0x000000u, 0x0000AAu, 0xAA0000u, 0x555555u, 0x5555FFu, 0xFF5555u, 0xFFFFFFu}) CHECK(ui::Contrast(ui::Legible(c, panel), panel) >= 4.5f);
+    CHECK_EQ(ui::Legible(0x55FF55, panel), 0x55FF55u);  // bright enough: the game's own colour
+    CHECK(ui::Contrast(0x000000, 0xFFFFFF) > 20.9f);
+
+    using ui::search::Matches;
+    CHECK(Matches("color", "Columns and colours"));
+    CHECK(Matches("COLOUR", "color"));
+    CHECK(Matches("hud scale", "HUDs\nHUD size"));
+    CHECK(Matches("transparency", "its own size and opacity"));
+    CHECK(Matches("/gs", "Type /gs and a name in chat"));
+    CHECK(Matches("midnight", "Preset\nGooseify Dark\nMidnight"));
+    CHECK(!Matches("hud requeue", "HUD size"));
+    CHECK(!Matches("sc", "HUD size"));  // too short to guess from
+}
+
 int main() {
     TestMenuKey();
     TestCut();
@@ -627,6 +699,8 @@ int main() {
     XadiaTests();
     WatcherTests();
     BordicTests();
+    PlaceTests();
+    ColourAndSearchTests();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 #include <vector>
 
 #include "game/game.h"
@@ -22,6 +23,18 @@ struct Row {
 // Sorts by order (Config::overlaySort): 0 team, 1 the mode's ratio, 2 stars (wins in Duels), 3 tagged
 // first. Nicks come ahead of known players, since they could be anyone; players without stats yet come last.
 void Sort(std::vector<Row>& rows, int order, const stats::Playing& now = {});
+
+// Sort, without the rows jumping about while stats come in: the order holds for a couple of seconds at a
+// time until nobody is loading, with newcomers at the end. A new order or mode applies at once.
+class SteadyOrder {
+public:
+    void Sort(std::vector<Row>& rows, int order, const stats::Playing& now, unsigned long long ms);
+
+private:
+    std::vector<std::string> names_;
+    int order_ = -1, mode_ = -1, duel_ = -1;
+    unsigned long long at_ = 0;
+};
 
 struct Team {
     char team = 0, letter = 0;

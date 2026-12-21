@@ -111,6 +111,8 @@ add_library(gooseify_core SHARED
   core/ui/hud.cpp
   core/ui/columns.cpp
   core/ui/rows.cpp
+  core/ui/place.cpp
+  core/ui/search.cpp
   core/ui/controls.cpp
   core/ui/tablist.cpp
   core/ui/hud_overlay.cpp
@@ -160,6 +162,8 @@ if(GOOSE_TESTS)
     tests/tests.cpp
     core/game/parse.cpp
     core/ui/rows.cpp
+    core/ui/place.cpp
+    core/ui/search.cpp
     core/stats/calc.cpp
     core/stats/modes.cpp
     core/stats/tag_parse.cpp)

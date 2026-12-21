@@ -61,7 +61,8 @@ void DrawOverlay(bool menuOpen) {
         r.away = sampled ? s.name == sample::Away() : chat::Away(s.name);
         rows.push_back(r);
     }
-    columns::Sort(rows, Cfg().overlaySort, now);
+    static columns::SteadyOrder steady;
+    steady.Sort(rows, Cfg().overlaySort, now, GetTickCount64());
 
     hud::Header(players.empty() ? std::string() : std::to_string(players.size()) + " players", stats::Title(now).c_str());
     columns::DrawKeyProblem();

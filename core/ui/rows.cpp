@@ -24,6 +24,25 @@ void Sort(std::vector<Row>& rows, int order, const stats::Playing& now) {
     });
 }
 
+void SteadyOrder::Sort(std::vector<Row>& rows, int order, const stats::Playing& now, unsigned long long ms) {
+    constexpr unsigned long long kHoldMs = 2000;
+    const bool loading = std::any_of(rows.begin(), rows.end(), [](const Row& r) { return r.s->state == stats::State::Pending && r.s->requested; });
+    const bool same = order == order_ && (int)now.mode == mode_ && now.duel == duel_;
+    auto at = [&](const Row& r) { return std::find(names_.begin(), names_.end(), r.s->name) - names_.begin(); };
+    const bool anyKnown = std::any_of(rows.begin(), rows.end(), [&](const Row& r) { return at(r) < (long)names_.size(); });
+    columns::Sort(rows, order, now);
+    if (same && loading && anyKnown && ms - at_ < kHoldMs) {
+        std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) { return at(a) < at(b); });
+    } else {
+        at_ = ms;
+    }
+    order_ = order;
+    mode_ = (int)now.mode;
+    duel_ = now.duel;
+    names_.clear();
+    for (const Row& r : rows) names_.push_back(r.s->name);
+}
+
 std::vector<Team> Teams(const std::vector<Row>& rows, const stats::Playing& now) {
     if (now.mode == stats::GameMode::SkyWars) return {};
     std::vector<Team> teams;

@@ -72,14 +72,14 @@ ImVec4 Rgb(unsigned c, float alpha) {
     return {((c >> 16) & 0xFF) / 255.f, ((c >> 8) & 0xFF) / 255.f, (c & 0xFF) / 255.f, alpha};
 }
 
-// Coloured badges, e.g. "S BC"; unverified reports are dimmed. Hover (with the menu open) for details.
+// Coloured badges, e.g. "S BC"; an unverified report has a question mark, "BC?". Hover (with the menu open) for details.
 // A service that couldn't be asked shows as "?", one still to answer as "...": neither means clean.
 void DrawTags(const stats::PlayerStats& s) {
     bool first = true;
     for (const auto& t : s.tags) {
         if (!first) ImGui::SameLine(0, 4);
         first = false;
-        ImGui::TextColored(Rgb(t.color, t.verified ? 1.f : 0.45f), "%s", t.shortText.c_str());
+        ImGui::TextColored(Rgb(OnPanel(t.color)), "%s%s", t.shortText.c_str(), t.verified ? "" : "?");
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s: %s%s%s%s", t.source.c_str(), t.label.c_str(), t.verified ? "" : " (unverified)",
                               t.reason.empty() ? "" : "\n", t.reason.c_str());

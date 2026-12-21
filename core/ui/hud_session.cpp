@@ -34,13 +34,15 @@ namespace goose::ui {
 
 namespace {
 // One "label  session (overall)" row; the session value is green when it beats your overall ratio.
-void RatioRow(const char* label, double session, double overall) {
+// played: something to divide this session; until then there's no ratio, rather than a bad one.
+void RatioRow(const char* label, double session, double overall, bool played) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(label);
     ImGui::TableNextColumn();
     ImVec4 col = session >= overall ? T().good : T().worse;
-    ImGui::TextColored(col, "%.2f", session);
+    if (played) ImGui::TextColored(col, "%.2f", session);
+    else ImGui::TextColored(T().textUnknown, "-");
     ImGui::TableNextColumn();
     ImGui::TextDisabled("%.2f", overall);
 }
@@ -89,15 +91,15 @@ void DrawSession(bool menuOpen) {
         ImGui::TableSetupColumn("Overall");
         HeadersRow();
         if (bedwars) {
-            RatioRow("FKDR", d.Fkdr(), o.Fkdr());
-            RatioRow("WLR", d.Wlr(), o.Wlr());
-            RatioRow("BBLR", d.Bblr(), o.Bblr());
+            RatioRow("FKDR", d.Fkdr(), o.Fkdr(), d.finals + d.finalDeaths > 0);
+            RatioRow("WLR", d.Wlr(), o.Wlr(), d.wins + d.losses > 0);
+            RatioRow("BBLR", d.Bblr(), o.Bblr(), d.beds + d.bedsLost > 0);
             CountRow("Finals", d.finals, d.finalDeaths);
             CountRow("Wins", d.wins, d.losses);
             CountRow("Beds", d.beds, d.bedsLost);
         } else {
-            RatioRow("KDR", session.Kdr(), overall.Kdr());
-            RatioRow("WLR", session.Wlr(), overall.Wlr());
+            RatioRow("KDR", session.Kdr(), overall.Kdr(), session.kills + session.deaths > 0);
+            RatioRow("WLR", session.Wlr(), overall.Wlr(), session.wins + session.losses > 0);
             CountRow("Kills", session.kills, session.deaths);
             CountRow("Wins", session.wins, session.losses);
         }

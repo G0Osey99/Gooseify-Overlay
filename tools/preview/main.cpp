@@ -11,7 +11,9 @@
 #include <vector>
 
 #include "config.h"
+#include "game/chat.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "stats/hypixel.h"
 #include "ui/hud.h"
 #include "ui/screens.h"
@@ -19,6 +21,8 @@
 #include "ui/ui.h"
 
 extern unsigned long long g_previewNow;
+extern int g_previewExtra;
+extern goose::chat::Place g_previewPlace;
 namespace goose::stats {
 extern KeyState g_previewKey;
 extern bool g_previewLoaded;
@@ -199,6 +203,21 @@ std::function<void(int, ImGuiIO&)> Click(float x, float y) {
     };
 }
 
+// HUDs drawn over each other this frame, by name; the count.
+int Overlaps(const char* scene) {
+    std::vector<const ImGuiWindow*> huds;
+    for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+        if (w->Active && !w->Hidden && (std::strncmp(w->Name, "##hud_", 6) == 0 || std::strncmp(w->Name, "##notify", 8) == 0)) huds.push_back(w);
+    int found = 0;
+    for (size_t i = 0; i < huds.size(); ++i)
+        for (size_t j = i + 1; j < huds.size(); ++j)
+            if (huds[i]->Rect().Overlaps(huds[j]->Rect())) {
+                std::printf("  OVERLAP in %s: %s and %s\n", scene, huds[i]->Name, huds[j]->Name);
+                ++found;
+            }
+    return found;
+}
+
 int main(int argc, char** argv) {
     const std::string out = argc > 1 ? argv[1] : ".";
     const int w = argc > 3 ? std::atoi(argv[2]) : 1920, h = argc > 3 ? std::atoi(argv[3]) : 1080;
@@ -214,7 +233,22 @@ int main(int argc, char** argv) {
     io.Fonts->SetTexID((ImTextureID)1);
 
     using goose::Cfg;
+    auto full = [](const char* profile, goose::chat::Place place) {  // 16 players
+        g_previewExtra = 8;
+        g_previewPlace = place;
+        Cfg().tabMode = 0;
+        goose::ui::hud::ApplyProfile(profile);
+    };
+    using goose::chat::Place;
     const Scene scenes[] = {
+        {"full-game", [=] { full("Default", Place::Game); }, false, nullptr, 12},
+        {"full-lobby", [=] { full("Default", Place::Pregame); }, false, nullptr, 12},
+        {"full-streaming", [=] { full("Streaming", Place::Game); }, false, nullptr, 12},
+        {"full-streaming-lobby", [=] { full("Streaming", Place::Pregame); }, false, nullptr, 12},
+        {"full-minimal", [=] { full("Minimal", Place::Game); }, false, nullptr, 12},
+        {"tab-full", [] { Cfg().tabMode = 2; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = false; }, false},
+        {"tab-hub", [] { g_previewExtra = 72; g_previewPlace = Place::Hub; }, false, nullptr, 12},
+        {"reset", [=] { full("Default", Place::Game); g_previewExtra = 0; }, false, nullptr, 12},
         {"hud", [] { Cfg().tabMode = 0; }, false},
         // Everyone loaded: the strongest team has its trophy.
         {"hud-loaded", [] { goose::stats::g_previewLoaded = true; }, false},
@@ -225,7 +259,8 @@ int main(int argc, char** argv) {
         {"menu-services", [] { goose::ui::ShowMenuPage("Services"); }, true},
         {"menu-about", [] { goose::ui::ShowMenuPage("About"); }, true},
         {"menu-search", [] { goose::ui::ShowMenuPage("Overlay", "key"); }, true},
-        {"menu-large", [] { goose::ui::ShowMenuPage("Appearance"); Cfg().menuScale = 1.3f; }, true},
+        {"menu-columns", [] { Cfg().urchinKey.clear(); goose::ui::ShowMenuPage("Overlay", "colour"); }, true},
+        {"menu-large", [] { Cfg().urchinKey = "sample"; goose::ui::ShowMenuPage("Appearance"); Cfg().menuScale = 1.3f; }, true},
         {"menu-larger", [] { Cfg().menuScale = 1.5f; }, true},
         {"menu-small", [] { Cfg().menuScale = 0.8f; }, true},
         // Keyboard: Tab moves focus through the page; the focused switch shows the focus ring.
@@ -284,6 +319,7 @@ int main(int argc, char** argv) {
         {"theme-hypixel", [] { Cfg().theme = "hypixel"; goose::ui::ReloadTheme(); }, false},
         {"theme-colorblind", [] { Cfg().theme = "dark"; Cfg().colorblind = true; goose::ui::ReloadTheme(); }, false},
     };
+    int overlaps = 0;
     for (const Scene& s : scenes) {
         s.setup();
         // A setting that changes a font size (Menu size, HUD size): new fonts, as the game does between frames.
@@ -303,6 +339,7 @@ int main(int argc, char** argv) {
             goose::ui::Draw(s.menuOpen);
             ImGui::Render();
         }
+        if (!s.menuOpen) overlaps += Overlaps(s.name);
         Image img;
         img.w = w;
         img.h = h;
@@ -316,4 +353,5 @@ int main(int argc, char** argv) {
         }
     }
     ImGui::DestroyContext();
+    return overlaps ? 1 : 0;
 }

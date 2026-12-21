@@ -235,7 +235,7 @@ void LoadConfig() {
                 l.x = std::clamp(Value(v, "x", 12.f), -4000.f, 4000.f);
                 l.y = std::clamp(Value(v, "y", 12.f), -4000.f, 4000.f);
                 l.scale = std::clamp(Value(v, "scale", 1.f), 0.5f, 2.f);
-                l.opacity = std::clamp(Value(v, "opacity", 1.f), 0.2f, 1.f);
+                l.opacity = std::clamp(Value(v, "opacity", 1.f), kMinHudOpacity, 1.f);
                 out[it.key()] = l;
             }
             return out;
