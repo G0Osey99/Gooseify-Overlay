@@ -6,6 +6,8 @@
 #include <mutex>
 #include <regex>
 
+#include <windows.h>
+
 #include "game/autoplay.h"
 #include "game/game.h"
 #include "notify.h"
@@ -71,6 +73,38 @@ bool HasName(const std::string& msg, const std::string& name, size_t from = 0) {
 
 std::string FirstWord(const std::string& msg) { return msg.substr(0, msg.find(' ')); }
 
+std::string Lower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return (char)std::tolower(ch); });
+    return s;
+}
+
+// Your base's trap going off, from a chat line or an on-screen title. Hypixel announces it both
+// ways, so one alert covers both: a second one within a few seconds is the same trap.
+void TrapAlert(const std::string& lower) {
+    static ULONGLONG last = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now - last < 4000) return;
+    last = now;
+    // The four traps from the upgrades shop.
+    static const std::pair<const char*, const char*> kTraps[] = {
+        {"it's a trap", "It's a Trap! (blindness and slowness)"},
+        {"counter-offensive", "Counter-Offensive Trap (your team gets speed)"},
+        {"alarm", "Alarm Trap (invisible players revealed)"},
+        {"miner fatigue", "Miner Fatigue Trap"},
+    };
+    std::string which = "An enemy walked into your base";
+    for (const auto& [key, name] : kTraps)
+        if (lower.find(key) != std::string::npos) which = name;
+    notify::Push(notify::Kind::Trap, "Trap set off", which, 0xFFAA00);
+}
+
+// Buying or queueing a trap mentions it too; only "set off" / "triggered" mean it went off.
+bool TrapWentOff(const std::string& lower) {
+    return lower.find("trap") != std::string::npos &&
+           (lower.find("triggered") != std::string::npos || lower.find("set off") != std::string::npos) &&
+           lower.find("purchased") == std::string::npos;
+}
+
 // Server lines that warrant a corner notification: your bed going, or your base's trap going off.
 void NotifyFromChat(const std::string& msg) {
     if (msg.find(": ") != std::string::npos) return;  // player chat
@@ -78,13 +112,11 @@ void NotifyFromChat(const std::string& msg) {
         notify::Push(notify::Kind::Bed, "Your bed is gone", msg.substr(18), 0xFF5555);
         return;
     }
-    std::string lower = msg;
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) { return (char)std::tolower(ch); });
+    const std::string lower = Lower(msg);
     if (lower.find("trap") == std::string::npos) return;
-    // Hypixel's exact wording isn't pinned down yet: log trap lines so the match can be tightened.
+    // Kept in the log so the match can be checked against Hypixel's exact wording.
     GLOG("chat line about a trap: %s", msg.c_str());
-    if (lower.find("triggered") != std::string::npos || lower.find("set off") != std::string::npos)
-        notify::Push(notify::Kind::Trap, "Trap set off", msg, 0xFFAA00);
+    if (g_place == Place::Game && TrapWentOff(lower)) TrapAlert(lower);
 }
 
 // Kill feed and bed lines are server messages. Player chat has "name: text", so skip anything with ": ".
@@ -253,6 +285,14 @@ void SetPlayersFromTab(const std::vector<std::string>& names) {
     }
     for (const auto& n : names) stats::Request(n);
     if (!key.empty()) encounters::Record(names, key, session::Self());
+}
+
+void OnTitle(const std::string& title, const std::string& subtitle) {
+    const std::string t = StripColors(title), sub = StripColors(subtitle);
+    const std::string lower = Lower(t + " " + sub);
+    if (lower.find("trap") == std::string::npos) return;
+    GLOG("title about a trap: %s / %s", t.c_str(), sub.c_str());
+    if (g_place == Place::Game && TrapWentOff(lower)) TrapAlert(lower);
 }
 
 void SetSource(Source s) {

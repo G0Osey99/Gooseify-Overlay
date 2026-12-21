@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <thread>
 
+#include "stats/quests.h"
 #include "util/log.h"
 #include "util/threads.h"
 #include "util/crash.h"
@@ -106,7 +107,9 @@ void Loop() {
             g_refreshAt = 0;
         }
 
-        stats::BedwarsStats s = stats::LookupNow(self);
+        std::string questsJson;
+        stats::BedwarsStats s = stats::LookupNow(self, &questsJson);
+        if (s.state == stats::State::Ok) quests::Update(questsJson);  // outside g_mu: may fetch the quest list
         std::lock_guard lock(g_mu);
         if (s.state != stats::State::Ok) {
             g_status = s.state == stats::State::NoKey ? "add your Hypixel API key in the menu" : "couldn't load stats: " + s.error;

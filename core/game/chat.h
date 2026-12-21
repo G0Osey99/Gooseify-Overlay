@@ -33,6 +33,9 @@ std::string CurrentGameKey();  // what encounters counts this game under ("" out
 const char* Name(Place p);
 void SetPlayersFromTab(const std::vector<std::string>& names);  // game thread, only while in a game
 
+// A title shown on screen (the big centred text), colour codes included. Game thread.
+void OnTitle(const std::string& title, const std::string& subtitle);
+
 void SetSource(Source s);
 Source CurrentSource();
 const char* Name(Source s);

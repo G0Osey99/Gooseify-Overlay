@@ -157,7 +157,10 @@ inline constexpr MemberName kMethods[MethCount] = {
     X(thePlayer, "Minecraft.thePlayer", Minecraft, "thePlayer", "field_71439_g", "h", "Lnet/minecraft/client/entity/EntityPlayerSP;", false) \
     X(loadedEntityList, "World.loadedEntityList", World, "loadedEntityList", "field_72996_f", "f", "Ljava/util/List;", false) \
     X(posX, "Entity.posX", Entity, "posX", "field_70165_t", "s", "D", false) \
-    X(posZ, "Entity.posZ", Entity, "posZ", "field_70161_v", "u", "D", false)
+    X(posZ, "Entity.posZ", Entity, "posZ", "field_70161_v", "u", "D", false) \
+    X(displayedTitle, "GuiIngame.displayedTitle", GuiIngame, "displayedTitle", "field_175201_x", "x", "Ljava/lang/String;", false) \
+    X(displayedSubTitle, "GuiIngame.displayedSubTitle", GuiIngame, "displayedSubTitle", "field_175200_y", "y", "Ljava/lang/String;", false) \
+    X(titlesTimer, "GuiIngame.titlesTimer", GuiIngame, "titlesTimer", "field_175195_w", "w", "I", false)
 
 enum Fld {
 #define X(id, ...) id,

@@ -56,7 +56,7 @@ void Store(BedwarsStats s) {
     g_cache[Lower(s.name)] = std::move(s);
 }
 
-BedwarsStats Lookup(const std::string& name, const std::string& apiKey) {
+BedwarsStats Lookup(const std::string& name, const std::string& apiKey, std::string* questsJson = nullptr) {
     BedwarsStats s;
     s.name = name;
     if (apiKey.empty()) {
@@ -100,6 +100,7 @@ BedwarsStats Lookup(const std::string& name, const std::string& apiKey) {
         s.state = State::Ok;
         return s;
     }
+    if (questsJson && player.contains("quests") && player["quests"].is_object()) *questsJson = player["quests"].dump();
 
     const auto bw = player.contains("stats") && player["stats"].contains("Bedwars") ? player["stats"]["Bedwars"]
                                                                                    : nlohmann::json::object();
@@ -146,13 +147,13 @@ void WorkerLoop() {
 }
 }  // namespace
 
-BedwarsStats LookupNow(const std::string& name) {
+BedwarsStats LookupNow(const std::string& name, std::string* questsJson) {
     std::string key;
     {
         std::lock_guard lock(g_mu);
         key = g_apiKey;
     }
-    return Lookup(name, key);
+    return Lookup(name, key, questsJson);
 }
 
 double BedwarsStar(long long xp) {

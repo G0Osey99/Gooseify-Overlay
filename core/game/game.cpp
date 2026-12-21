@@ -1105,6 +1105,38 @@ void UpdateCustomTab(JNIEnv* env) {
     if (!wasVisible && !g_tabList.players.empty() && now - g_lastTabRead < 1500) return;
     if (now - g_lastTabRead >= 100 || g_tabList.players.empty()) read();
 }
+// ---- Titles: the big centred text (trap alerts) --------------------------------------------------
+// The game keeps the current title and subtitle in GuiIngame until they fade; a new pair while the
+// timer runs is a new title.
+ULONGLONG g_lastTitleRead = 0;
+std::string g_lastTitle;
+
+void WatchTitles(JNIEnv* env) {
+    if (!g_fld[displayedTitle] || !g_fld[displayedSubTitle] || !g_fld[titlesTimer] || !g_fld[ingameGUI]) return;
+    const ULONGLONG now = GetTickCount64();
+    if (now - g_lastTitleRead < 200) return;
+    g_lastTitleRead = now;
+    jobject gui = env->GetObjectField(g_mc, g_fld[ingameGUI]);
+    if (Failed(env) || !gui) return;
+    const int timer = env->GetIntField(gui, g_fld[titlesTimer]);
+    if (Failed(env)) return;
+    if (timer <= 0) {
+        g_lastTitle.clear();  // the same title shown again later counts as new
+        return;
+    }
+    auto title = static_cast<jstring>(env->GetObjectField(gui, g_fld[displayedTitle]));
+    if (Failed(env)) return;
+    auto sub = static_cast<jstring>(env->GetObjectField(gui, g_fld[displayedSubTitle]));
+    if (Failed(env)) return;
+    const std::string t = JavaString(env, title), s = JavaString(env, sub);
+    if (title) env->DeleteLocalRef(title);
+    if (sub) env->DeleteLocalRef(sub);
+    const std::string both = t + '\n' + s;
+    if (both == g_lastTitle) return;
+    g_lastTitle = both;
+    if (!t.empty() || !s.empty()) chat::OnTitle(t, s);
+}
+
 // ---- Game HUD: generator timers and your potion effects ----------------------------------------
 // Generator timers come from the floating text above each generator, the same text you'd read
 // in the world ("Diamond", "Tier II", "Spawns in 23 seconds!"), so only generators within the
@@ -1362,6 +1394,7 @@ void Tick() {
         UpdateTab(env);
         crash::Guard("tab list", [&] { UpdateCustomTab(env); });
         crash::Guard("place", [&] { UpdatePlace(env); });
+        crash::Guard("titles", [&] { WatchTitles(env); });
         if (g_fld[theWorld]) crash::Guard("game hud", [&] { UpdateGameHud(env); });
     }
     env->PopLocalFrame(nullptr);

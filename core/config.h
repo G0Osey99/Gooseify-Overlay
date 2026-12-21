@@ -13,6 +13,7 @@ struct Config {
     bool chatTags = true;    // [FKDR] in front of player chat lines
     float hudScale = 0.85f;  // size of the overlay, Session Stats, Game HUD and notifications
     bool gameHud = true;     // generator timers and your potion effects, in games
+    bool questsHud = true;   // your Bed Wars quests, in lobbies (not in games)
 
     // Automation. All off until you turn them on.
     bool autoGG = false;             // say ggText at the end of each game

@@ -60,7 +60,8 @@ void Update(const std::string& name, const std::function<void(BedwarsStats&)>& c
 std::vector<std::pair<std::string, std::string>> Resolved();
 
 // Fetches fresh stats right now, bypassing the cache. Blocking: worker threads only.
-BedwarsStats LookupNow(const std::string& name);
+// questsJson, if given, receives the player's "quests" object as JSON text ("" if none).
+BedwarsStats LookupNow(const std::string& name, std::string* questsJson = nullptr);
 
 // Bed Wars level from Hypixel's Experience value.
 double BedwarsStar(long long experience);
