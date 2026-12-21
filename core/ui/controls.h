@@ -33,6 +33,9 @@ void BlockEnd();
 
 bool Switch(const char* label, const char* desc, bool* v);
 bool Segmented(const char* label, const char* desc, int* v, std::initializer_list<const char*> options);
+// The value, then a slider beside it (not under its handle), on the current line. The slider is the last
+// item. True on every frame it moves.
+bool ValueSlider(const char* id, float* v, float min, float max, const char* format, float sliderWidth);
 // Moves *v as it's dragged; returns true once it's let go, which is when to save.
 bool Slider(const char* label, const char* desc, float* v, float min, float max, const char* format);
 // A text field. With a button label, edits only count when it's pressed (for keys, paths).

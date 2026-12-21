@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "imgui_internal.h"
+#include "ui/controls.h"
 #include "ui/icons.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
@@ -27,11 +28,15 @@ struct State {
     ImVec2 pos{0, 0}, size{0, 0};
     int frame = -1;  // ImGui frame it was last drawn on
     bool sample = false;
+    ImRect extras;  // around the extra windows it placed (notifications), as of extrasFrame
+    int extrasFrame = -1;
 };
 State g_state[Count];
 Id g_current = Overlay;
 bool g_editing = false;
 int g_selected = -1;
+bool g_moving = false;  // a HUD is being dragged
+Id g_extra = Overlay;   // whose extra window is being drawn
 ImVec2 g_dragStart;
 bool g_dirty = false;
 std::vector<std::pair<ImVec2, ImVec2>> g_guides;  // lines to draw this frame (snapped edges)
@@ -101,6 +106,55 @@ ImVec2 Snap(Id id, ImVec2 p, ImVec2 size) {
         g_guides.push_back({{0, c->line}, {d.x, c->line}});
     }
     return p;
+}
+
+float Overlap(const ImRect& a, const ImRect& b) {
+    const float w = (std::min)(a.Max.x, b.Max.x) - (std::max)(a.Min.x, b.Min.x);
+    const float h = (std::min)(a.Max.y, b.Max.y) - (std::max)(a.Min.y, b.Min.y);
+    return w > 0 && h > 0 ? w * h : 0;
+}
+
+bool Drawn(int id) { return g_state[id].frame >= ImGui::GetFrameCount() - 1; }
+
+// Everything a HUD covers: its panel and the extra windows around it.
+ImRect Covers(int id) {
+    const State& st = g_state[id];
+    ImRect r(st.pos, {st.pos.x + st.size.x, st.pos.y + st.size.y});
+    if (st.extrasFrame >= ImGui::GetFrameCount() - 1) r.Add(st.extras);
+    return r;
+}
+
+// Where a panel of this size goes beside `subject`: wholly on screen, never over the subject if there's
+// any other place, and over as little of `others` as possible. Below it first, then above, then beside.
+ImVec2 PlaceBeside(const ImRect& subject, ImVec2 size, const std::vector<ImRect>& others) {
+    const ImVec2 d = ImGui::GetIO().DisplaySize;
+    const float gap = 8 * K(), margin = 12 * K();
+    const float left = subject.Min.x, right = subject.Max.x - size.x, top = subject.Min.y, bottom = subject.Max.y - size.y;
+    const float below = subject.Max.y + gap, above = subject.Min.y - gap - size.y;
+    const float after = subject.Max.x + gap, before = subject.Min.x - gap - size.x;
+    const ImVec2 places[] = {{left, below},  {right, below}, {left, above},    {right, above},
+                             {after, top},   {before, top},  {after, bottom},  {before, bottom},
+                             {(d.x - size.x) * 0.5f, (d.y - size.y) * 0.5f}};
+    ImVec2 best;
+    float bestCost = FLT_MAX;
+    for (ImVec2 p : places) {
+        p.x = std::floor(std::clamp(p.x, margin, (std::max)(margin, d.x - margin - size.x)));
+        p.y = std::floor(std::clamp(p.y, margin, (std::max)(margin, d.y - margin - size.y)));
+        const ImRect r(p, {p.x + size.x, p.y + size.y});
+        float cost = Overlap(r, subject) * 1000;
+        for (const ImRect& o : others) cost += Overlap(r, o);
+        if (cost < bestCost) {
+            best = p;
+            bestCost = cost;
+        }
+    }
+    return best;
+}
+
+// An editor window's size last frame, or a guess before it has been drawn.
+ImVec2 WindowSize(const char* name, ImVec2 guess) {
+    const ImGuiWindow* w = ImGui::FindWindowByName(name);
+    return w && w->Size.x > 32 ? w->Size : guess;
 }
 
 // Profiles that ship with Gooseify.
@@ -194,6 +248,7 @@ constexpr ImGuiWindowFlags kPanelFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWind
 
 bool BeginExtra(Id id, const char* name, ImVec2 pos, ImVec2 pivot, float alpha) {
     const HudLayout& l = Layout(id);
+    g_extra = id;
     ImGui::SetNextWindowPos(pos, ImGuiCond_Always, pivot);
     PushPanel(l, false, T().hudBorder, alpha);
     const bool open = ImGui::Begin(name, nullptr, kPanelFlags | ImGuiWindowFlags_NoInputs);
@@ -202,6 +257,12 @@ bool BeginExtra(Id id, const char* name, ImVec2 pos, ImVec2 pivot, float alpha) 
 }
 
 void EndExtra() {
+    const ImGuiWindow* w = ImGui::GetCurrentWindow();
+    const ImRect r(w->Pos, {w->Pos.x + w->Size.x, w->Pos.y + w->Size.y});
+    State& st = g_state[g_extra];
+    if (st.extrasFrame == ImGui::GetFrameCount()) st.extras.Add(r);
+    else st.extras = r;
+    st.extrasFrame = ImGui::GetFrameCount();
     ImGui::End();
     PopPanel();
 }
@@ -263,6 +324,7 @@ void End() {
             const ImVec2 p = Snap(id, {g_dragStart.x + delta.x, g_dragStart.y + delta.y}, st.size);
             Layout(id) = FromRect(p, st.size, Layout(id));
             g_dirty = true;
+            g_moving |= ImGui::IsMouseDragging(ImGuiMouseButton_Left);  // past a click's wobble
         }
         if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         if (hovered && g_selected != id)
@@ -283,6 +345,7 @@ void SetEditing(bool on) {
     g_editing = on;
     g_selected = -1;
     g_dirty = false;
+    g_moving = false;
 }
 
 void EditorBackdrop() {
@@ -297,11 +360,27 @@ void EditorChrome() {
     ImDrawList* fg = ImGui::GetForegroundDrawList();
     for (const auto& [a, b] : g_guides) fg->AddLine(a, b, ImGui::GetColorU32(ImVec4{t.accent.x, t.accent.y, t.accent.z, 0.8f}), 1);
 
-    // The toolbar, top centre.
-    ImGui::SetNextWindowPos({d.x * 0.5f, 12 * K()}, ImGuiCond_Always, {0.5f, 0});
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) g_moving = false;
+
+    // The toolbar: top centre, or bottom centre when a HUD is in the way there.
+    const float edge = 12 * K(), scale = Font().uiScale;
+    const ImVec2 bar = WindowSize("##hud_editor", {520 * scale, 110 * scale});
+    ImRect barTop({(d.x - bar.x) * 0.5f, edge}, {(d.x + bar.x) * 0.5f, edge + bar.y});
+    ImRect barBottom({barTop.Min.x, d.y - edge - bar.y}, {barTop.Max.x, d.y - edge});
+    float atTop = 0, atBottom = 0;
+    for (int i = 0; i < Count; ++i) {
+        if (!Drawn(i)) continue;
+        atTop += Overlap(barTop, Covers(i));
+        atBottom += Overlap(barBottom, Covers(i));
+    }
+    const bool low = atTop > atBottom;
+    ImGui::SetNextWindowPos({d.x * 0.5f, low ? d.y - edge : edge}, ImGuiCond_Always, {0.5f, low ? 1.f : 0.f});
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);  // so an empty checkbox can be seen
+    ImGui::PushStyleColor(ImGuiCol_Border, t.hairline);
     ImGui::Begin("##hud_editor", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing);
+    ImGui::AlignTextToFramePadding();  // on the buttons' line
     ImGui::PushFont(Font().menuStrong);
     ImGui::TextUnformatted(ICON_LAYOUT_TEMPLATE "  Edit HUD layout");
     ImGui::PopFont();
@@ -320,21 +399,23 @@ void EditorChrome() {
     ImGui::TextColored(t.textDim, "Drag a HUD to move it. It snaps to edges, the centre and other HUDs; hold Alt to place it freely.");
     // Every HUD, to show or hide it.
     for (int i = 0; i < Count; ++i) {
-        if (i) ImGui::SameLine();
+        if (i) ImGui::SameLine(0, 16 * scale);  // further from the last label than from its own
         bool& on = Visible((Id)i);
         if (ImGui::Checkbox(kSpecs[i].name, &on)) SaveConfig();
     }
     ImGui::PopFont();
     ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
 
-    // Settings for the selected HUD, under it (or above it near the bottom of the screen).
-    if (g_selected < 0) return;
+    // Settings for the selected HUD, beside it. Out of the way while it's being moved.
+    if (g_selected < 0 || g_moving) return;
     const Id id = (Id)g_selected;
-    const State& st = g_state[id];
-    if (st.frame < ImGui::GetFrameCount() - 1) return;  // hidden
-    const bool above = st.pos.y + st.size.y > d.y * 0.6f;
-    ImGui::SetNextWindowPos({st.pos.x, above ? st.pos.y - 8 : st.pos.y + st.size.y + 8}, ImGuiCond_Always,
-                            {0, above ? 1.f : 0.f});
+    if (!Drawn(id)) return;  // hidden
+    std::vector<ImRect> others = {low ? barBottom : barTop};
+    for (int i = 0; i < Count; ++i)
+        if (i != id && Drawn(i)) others.push_back(Covers(i));
+    ImGui::SetNextWindowPos(PlaceBeside(Covers(id), WindowSize("##hud_selected", {300 * scale, 150 * scale}), others));
     ImGui::Begin("##hud_selected", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing);
@@ -343,11 +424,15 @@ void EditorChrome() {
     ImGui::TextUnformatted(kSpecs[id].name);
     ImGui::PopFont();
     bool changed = false;
-    ImGui::SetNextItemWidth(160 * Font().uiScale);
-    changed |= ImGui::SliderFloat("Size", &l.scale, 0.6f, 1.6f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SetNextItemWidth(160 * Font().uiScale);
+    auto slider = [&](const char* label, float* v, float min, float max, const char* format) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        ImGui::SameLine(ImGui::GetStyle().WindowPadding.x + 56 * scale);
+        return controls::ValueSlider(label, v, min, max, format, 160 * scale);
+    };
+    changed |= slider("Size", &l.scale, 0.6f, 1.6f, "%.2fx");
     float pct = l.opacity * 100;
-    if (ImGui::SliderFloat("Opacity", &pct, 20, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) {
+    if (slider("Opacity", &pct, 20, 100, "%.0f%%")) {
         l.opacity = pct / 100;
         changed = true;
     }

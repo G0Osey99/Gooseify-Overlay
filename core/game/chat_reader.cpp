@@ -96,6 +96,7 @@ void ApplyTags(JNIEnv* env) {
         const auto& s = snaps[i];
         const bool ready = s.state == stats::State::Ok || s.state == stats::State::Nicked;
         if (!ready) {
+            if (s.state == stats::State::Pending) stats::Request(p.name);  // tries again if the service was down
             if (s.state == stats::State::Error || s.state == stats::State::NoKey || now > p.expires) DropTag(env, p);
             continue;
         }

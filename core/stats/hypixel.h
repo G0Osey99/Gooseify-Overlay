@@ -28,6 +28,8 @@ struct BedwarsStats {
     std::string tabUuid;  // the tab list's UUID for them when they were looked up, if it was known. Not saved
     State state = State::Pending;
     std::string error;
+    bool serviceDown = false;  // the error is the service's (5xx, no connection), not about this player. Not saved
+    bool requested = true;     // false: nobody has asked for them, so nothing is on its way (Snapshot)
     double stars = 0;
     int finals = 0, finalDeaths = 0, wins = 0, losses = 0, beds = 0, bedsLost = 0;
     int winstreak = -1;  // -1: hidden (the player turned off winstreak in their API settings)

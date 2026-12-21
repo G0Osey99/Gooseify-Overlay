@@ -69,7 +69,7 @@ std::vector<stats::BedwarsStats> Lobby() {
     out[5].state = stats::State::Nicked;
     out[7].state = stats::State::Pending;
     out[1].state = stats::State::Error;
-    out[1].error = "hypixel 502";
+    out[1].error = "Hypixel is down";
     out[6].tagsFailed = 1;  // a tag service that couldn't answer
     out[3].monthlyFinals = 820;
     out[3].monthlyFinalDeaths = 190;

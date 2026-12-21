@@ -99,6 +99,9 @@ Goal: Gooseify should look like a designed product, not a styled ImGui demo, on 
 - Encounters are saved in the background, not on the game thread.
 - A damaged config.json is kept as a copy, and one bad setting no longer resets the ones after it.
 - The FKDR and star steps apply to chat tags and to the game's own tab list too.
+- A game's shop NPCs, listed as players for its first seconds, are no longer looked up or shown as nicks.
+- Hypixel or Mojang being down for a moment (a 502) no longer puts an error on every row.
+- HUD editor: the selected HUD's settings stay on screen and off the HUD. Menu controls are centred in their rows.
 - Launcher: cleans up its old DLL copies and says where Unload is. MinHook is pinned to a release.
 
 ### Core mechanics

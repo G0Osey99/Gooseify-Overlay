@@ -114,6 +114,11 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, bool menuOp
     const stats::BedwarsStats& s = *r.s;
     const bool ok = s.state == stats::State::Ok;
     const float skeleton = ImGui::GetFontSize() * 1.6f;
+    // Placeholder bars only while stats are coming: names in hubs and pregame lobbies aren't looked up.
+    auto pending = [&] {
+        if (s.requested) Skeleton(skeleton);
+        else RightText(T().textUnknown, "-");
+    };
     bool stateShown = false;  // the row's state is said once, in the first stats column
     for (const Column* col : cols) {
         ImGui::TableNextColumn();
@@ -144,12 +149,12 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, bool menuOp
         }
         if (!ok) {
             if (stateShown) {
-                if (s.state == stats::State::Pending) Skeleton(skeleton);
+                if (s.state == stats::State::Pending) pending();
                 continue;
             }
             stateShown = true;
             switch (s.state) {
-                case stats::State::Pending: Skeleton(skeleton); break;
+                case stats::State::Pending: pending(); break;
                 case stats::State::Nicked: Badge("Nick", T().bad); break;
                 case stats::State::NoKey: RightText(T().textUnknown, "-"); break;  // DrawKeyProblem says why
                 case stats::State::Error: {

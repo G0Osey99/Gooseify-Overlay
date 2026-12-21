@@ -63,8 +63,8 @@ Lucide, merged into every font, drawn in the muted text colour. Only the icons l
 A 220 px sidebar on the darkest surface (mark and wordmark, search, three groups of pages, the close
 key as a keycap) and the page on the window surface. A page is a title, a line about it, then
 sections: a title over a card of rows. A row is a label with a muted description under it and the
-control on the right, rows split by hairlines. Controls: switches (accent when on), segmented
-controls for modes, sliders, fields with a Save button where a half-typed value mustn't apply,
+control on the right, both centred in the row's height, rows split by hairlines. Controls: switches (accent when on), segmented
+controls for modes, sliders with their value beside the track (never under the handle), fields with a Save button where a half-typed value mustn't apply,
 swatches for the accent. The active nav item is a surface step with a hairline, its icon in the
 accent. Search shows matching rows from every page under small page labels.
 
@@ -74,6 +74,9 @@ Every HUD is one component (`core/ui/hud.cpp`): panel, header (muted icon, title
 rows, empty state. Default places keep clear of the chat (bottom left) and the hotbar (bottom
 centre): overlay top left, notifications and quests top right, Session Stats above the chat, Game
 HUD bottom right. Positions are stored as distances from the nearest corner in 1080p pixels.
+
+In the editor, the selected HUD's settings sit beside it, never over it or past the screen edge, and
+hide during a drag. The toolbar moves to the bottom when a HUD is under it.
 
 ## Legibility floors
 
@@ -91,7 +94,7 @@ HUD bottom right. Positions are stored as distances from the nearest corner in 1
 One column set (`core/ui/columns.cpp`) draws both the overlay and the tab list. The signature lives
 here: a 3 px stripe in the player's team colour at the start of each row, in the panel's padding,
 so the names stay aligned. Your own row uses the strong weight. States: loading is placeholder bars
-(no spinner), a nick is a small tinted badge, an error is muted text with an icon-only retry.
+(no spinner), a player nobody is looking up is a dash, a nick is a small tinted badge, an error is muted text with an icon-only retry.
 
 ## Motion
 
