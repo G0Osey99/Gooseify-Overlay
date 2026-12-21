@@ -216,8 +216,7 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, const stats
                 if (color.x * 0.3f + color.y * 0.6f + color.z * 0.1f < 0.4f) color = ImLerp(color, ImVec4{1, 1, 1, 1}, 0.4f);
                 ImGui::TextColored(color, "%s", title.text.c_str());
             }
-        }
-        else if (id == "fkdr") Ratio(s.Fkdr(), FkdrColor(s.Fkdr()));
+        } else if (id == "fkdr") Ratio(s.Fkdr(), FkdrColor(s.Fkdr()));
         else if (id == "mfkdr") {
             if (!s.HasMonthly() || (s.monthlyFinals == 0 && s.monthlyFinalDeaths == 0))
                 RightText(T().textUnknown, "-");
