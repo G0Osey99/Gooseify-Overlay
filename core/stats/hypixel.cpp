@@ -3,7 +3,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <condition_variable>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <deque>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -29,6 +33,145 @@ std::unordered_map<std::string, BedwarsStats> g_cache;  // key: lowercase name
 std::atomic<bool> g_running{false};
 std::thread g_worker;
 std::string g_apiKey;  // guarded by g_mu
+bool g_dirty = false;  // the cache changed since it was last saved (guarded by g_mu)
+std::string Lower(std::string s);  // below
+ULONGLONG g_lastDiskSave = 0;
+
+// Stats are kept on disk for a while, so re-injecting doesn't look the whole lobby up again.
+constexpr long long kDiskCacheSec = 30 * 60;
+constexpr ULONGLONG kDiskSaveEveryMs = 30'000;
+std::filesystem::path CacheFile() { return paths::DataDir() / L"stats_cache.json"; }
+
+// ---- Hypixel's rate limit ------------------------------------------------------------------
+// Every reply says how many requests are left in the current window (RateLimit-Remaining) and how
+// many seconds until it resets (RateLimit-Reset). When none are left, wait for the reset instead of
+// being refused; after a 429, wait as long as Hypixel says.
+std::mutex g_rateMu;
+int g_rateRemaining = -1;       // -1: not known yet
+ULONGLONG g_rateResetAt = 0;    // GetTickCount64 when the window resets
+
+int HeaderInt(const http::Response& r, const char* name) {
+    const std::string v = r.Header(name);
+    return v.empty() ? -1 : std::atoi(v.c_str());
+}
+
+void WaitForRateLimit() {
+    ULONGLONG wait = 0;
+    {
+        std::lock_guard lock(g_rateMu);
+        const ULONGLONG now = GetTickCount64();
+        if (g_rateRemaining == 0 && now < g_rateResetAt) wait = (std::min)(g_rateResetAt - now, (ULONGLONG)120'000);
+    }
+    if (wait) {
+        GLOG("hypixel: rate limit reached, waiting %llus", wait / 1000);
+        std::this_thread::sleep_for(std::chrono::milliseconds(wait));
+    }
+}
+
+void NoteRateLimit(const http::Response& r) {
+    std::lock_guard lock(g_rateMu);
+    const ULONGLONG now = GetTickCount64();
+    const int remaining = HeaderInt(r, "RateLimit-Remaining");
+    const int reset = HeaderInt(r, "RateLimit-Reset");
+    if (r.status == 429) {
+        const int retry = HeaderInt(r, "Retry-After");
+        g_rateRemaining = 0;
+        g_rateResetAt = now + 1000ULL * (reset > 0 ? reset : retry > 0 ? retry : 10);
+        return;
+    }
+    if (remaining >= 0) g_rateRemaining = remaining;
+    if (reset >= 0) g_rateResetAt = now + 1000ULL * reset;
+}
+
+// ---- Disk cache ----------------------------------------------------------------------------
+nlohmann::json ToJson(const BedwarsStats& s) {
+    nlohmann::json tags = nlohmann::json::array();
+    for (const auto& t : s.tags)
+        tags.push_back({{"source", t.source}, {"short", t.shortText}, {"label", t.label}, {"reason", t.reason},
+                        {"color", t.color}, {"verified", t.verified}, {"info", t.info},
+                        {"legendBadge", t.legendBadge}, {"legendText", t.legendText}});
+    return {{"name", s.name}, {"uuid", s.uuid}, {"nicked", s.state == State::Nicked}, {"stars", s.stars},
+            {"finals", s.finals}, {"finalDeaths", s.finalDeaths}, {"wins", s.wins}, {"losses", s.losses},
+            {"beds", s.beds}, {"bedsLost", s.bedsLost}, {"winstreak", s.winstreak},
+            {"winstreakFromBordic", s.winstreakFromBordic}, {"winstreakApprox", s.winstreakApprox},
+            {"monthlyFinals", s.monthlyFinals}, {"monthlyFinalDeaths", s.monthlyFinalDeaths},
+            {"pingAvg", s.pingAvg}, {"pingMin", s.pingMin}, {"pingMax", s.pingMax}, {"pingDay", s.pingDay},
+            {"tags", tags}, {"fetchedAt", s.fetchedAt}};
+}
+
+BedwarsStats FromJson(const nlohmann::json& j) {
+    BedwarsStats s;
+    s.name = j.value("name", "");
+    s.uuid = j.value("uuid", "");
+    s.state = j.value("nicked", false) ? State::Nicked : State::Ok;
+    s.stars = j.value("stars", 0.0);
+    s.finals = j.value("finals", 0);
+    s.finalDeaths = j.value("finalDeaths", 0);
+    s.wins = j.value("wins", 0);
+    s.losses = j.value("losses", 0);
+    s.beds = j.value("beds", 0);
+    s.bedsLost = j.value("bedsLost", 0);
+    s.winstreak = j.value("winstreak", -1);
+    s.winstreakFromBordic = j.value("winstreakFromBordic", false);
+    s.winstreakApprox = j.value("winstreakApprox", false);
+    s.monthlyFinals = j.value("monthlyFinals", -1);
+    s.monthlyFinalDeaths = j.value("monthlyFinalDeaths", -1);
+    s.pingAvg = j.value("pingAvg", -1);
+    s.pingMin = j.value("pingMin", -1);
+    s.pingMax = j.value("pingMax", -1);
+    s.pingDay = j.value("pingDay", "");
+    s.fetchedAt = j.value("fetchedAt", 0LL);
+    if (j.contains("tags") && j["tags"].is_array())
+        for (const auto& t : j["tags"]) {
+            if (!t.is_object()) continue;
+            Tag tag;
+            tag.source = t.value("source", "");
+            tag.shortText = t.value("short", "");
+            tag.label = t.value("label", "");
+            tag.reason = t.value("reason", "");
+            tag.color = t.value("color", 0xFF5555u);
+            tag.verified = t.value("verified", true);
+            tag.info = t.value("info", false);
+            tag.legendBadge = t.value("legendBadge", "");
+            tag.legendText = t.value("legendText", "");
+            s.tags.push_back(std::move(tag));
+        }
+    return s;
+}
+
+void LoadDiskCache() {
+    std::ifstream in(CacheFile());
+    if (!in) return;
+    const auto j = nlohmann::json::parse(in, nullptr, false);
+    if (!j.is_object() || !j.contains("players") || !j["players"].is_array()) return;
+    const long long now = (long long)std::time(nullptr);
+    int kept = 0;
+    std::lock_guard lock(g_mu);
+    for (const auto& p : j["players"]) {
+        if (!p.is_object()) continue;
+        BedwarsStats s = FromJson(p);
+        if (s.name.empty() || now - s.fetchedAt > kDiskCacheSec) continue;  // too old: look it up again
+        g_cache[Lower(s.name)] = std::move(s);
+        ++kept;
+    }
+    GLOG("stats cache: %d players from the last %d minutes", kept, (int)(kDiskCacheSec / 60));
+}
+
+void SaveDiskCache() {
+    nlohmann::json players = nlohmann::json::array();
+    {
+        std::lock_guard lock(g_mu);
+        if (!g_dirty) return;
+        g_dirty = false;
+        const long long now = (long long)std::time(nullptr);
+        for (const auto& [key, s] : g_cache)
+            if ((s.state == State::Ok || s.state == State::Nicked) && now - s.fetchedAt <= kDiskCacheSec)
+                players.push_back(ToJson(s));
+    }
+    g_lastDiskSave = GetTickCount64();
+    if (!paths::WriteAtomic(CacheFile(), nlohmann::json{{"version", 1}, {"players", players}}.dump()))
+        GLOG("couldn't save stats_cache.json");
+}
 
 std::string Lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
@@ -54,6 +197,7 @@ void Store(BedwarsStats s) {
         }
     }
     g_cache[Lower(s.name)] = std::move(s);
+    g_dirty = true;
 }
 
 BedwarsStats Lookup(const std::string& name, const std::string& apiKey, std::string* questsJson = nullptr) {
@@ -67,6 +211,7 @@ BedwarsStats Lookup(const std::string& name, const std::string& apiKey, std::str
     auto mojang = http::Get("https://api.mojang.com/users/profiles/minecraft/" + name);
     if (mojang.status == 204 || mojang.status == 404) {
         s.state = State::Nicked;  // no Mojang account with this name: almost always a Hypixel nick
+        s.fetchedAt = (long long)std::time(nullptr);
         return s;
     }
     if (mojang.status != 200) {
@@ -83,7 +228,9 @@ BedwarsStats Lookup(const std::string& name, const std::string& apiKey, std::str
     }
     s.uuid = uuid;
 
+    WaitForRateLimit();
     auto hyp = http::Get("https://api.hypixel.net/v2/player?uuid=" + uuid, {{L"API-Key", paths::Widen(apiKey)}});
+    NoteRateLimit(hyp);
     if (hyp.status != 200) {
         s.state = State::Error;
         s.error = hyp.status == 403 ? "invalid API key" : hyp.status == 429 ? "rate limited" : "hypixel " + std::to_string(hyp.status);
@@ -96,6 +243,7 @@ BedwarsStats Lookup(const std::string& name, const std::string& apiKey, std::str
         return s;
     }
     const nlohmann::json player = j.contains("player") ? j["player"] : nlohmann::json();
+    s.fetchedAt = (long long)std::time(nullptr);
     if (!player.is_object()) {  // real account that has never joined Hypixel
         s.state = State::Ok;
         return s;
@@ -122,15 +270,20 @@ void WorkerLoop() {
         std::string name, apiKey;
         {
             std::unique_lock lock(g_mu);
-            g_cv.wait(lock, [] { return !g_queue.empty() || !g_running; });
+            g_cv.wait_for(lock, std::chrono::seconds(5), [] { return !g_queue.empty() || !g_running; });
             if (!g_running) break;
+            if (g_queue.empty()) {  // idle: a good moment to save the cache
+                lock.unlock();
+                if (GetTickCount64() - g_lastDiskSave >= kDiskSaveEveryMs) SaveDiskCache();
+                continue;
+            }
             name = g_queue.front();
             g_queue.pop_front();
             apiKey = g_apiKey;
         }
         BedwarsStats s = Lookup(name, apiKey);
-        if (s.error == "rate limited") {
-            std::this_thread::sleep_for(std::chrono::seconds(5));
+        if (s.error == "rate limited") {  // the next lookup waits for the window to reset
+            std::this_thread::sleep_for(std::chrono::seconds(1));
             std::lock_guard lock(g_mu);
             g_queue.push_back(name);  // try again later
             continue;
@@ -172,6 +325,7 @@ double BedwarsStar(long long xp) {
 
 void Start() {
     if (g_running.exchange(true)) return;
+    LoadDiskCache();
     g_worker = std::thread([] {
         crash::InstallTerminateHandler();
         while (g_running && !crash::Guard("stats worker", WorkerLoop)) Sleep(1000);  // restart after a logged error
@@ -186,6 +340,7 @@ void Stop() {
     }
     g_cv.notify_all();
     if (g_worker.joinable()) g_worker.join();
+    SaveDiskCache();
 }
 
 void Request(const std::string& name) {
@@ -221,7 +376,10 @@ std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
 void Update(const std::string& name, const std::function<void(BedwarsStats&)>& change) {
     std::lock_guard lock(g_mu);
     auto it = g_cache.find(Lower(name));
-    if (it != g_cache.end()) change(it->second);
+    if (it != g_cache.end()) {
+        change(it->second);
+        g_dirty = true;
+    }
 }
 
 std::vector<std::pair<std::string, std::string>> Resolved() {
@@ -236,6 +394,9 @@ void ClearCache() {
     std::lock_guard lock(g_mu);
     g_cache.clear();
     g_queue.clear();
+    g_dirty = false;
+    std::error_code ec;
+    std::filesystem::remove(CacheFile(), ec);
 }
 
 void SetApiKey(const std::string& key) {

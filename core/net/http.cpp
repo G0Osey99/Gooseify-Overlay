@@ -3,6 +3,9 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include <algorithm>
+#include <cctype>
+
 #include "util/paths.h"
 
 namespace goose::http {
@@ -19,6 +22,17 @@ HINTERNET Session() {
     return session;
 }
 }  // namespace
+
+std::string Response::Header(const std::string& name) const {
+    auto lower = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        return s;
+    };
+    const std::string want = lower(name);
+    for (const auto& [k, v] : headers)
+        if (lower(k) == want) return v;
+    return {};
+}
 
 Response Get(const std::string& url, const Headers& headers) {
     Response res;
@@ -65,6 +79,29 @@ Response Get(const std::string& url, const Headers& headers) {
     WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                         &status, &size, WINHTTP_NO_HEADER_INDEX);
     res.status = (int)status;
+
+    DWORD headerBytes = 0;
+    WinHttpQueryHeaders(req.h, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER,
+                        &headerBytes, WINHTTP_NO_HEADER_INDEX);
+    if (headerBytes > 0) {
+        std::wstring raw(headerBytes / sizeof(wchar_t), L'\0');
+        if (WinHttpQueryHeaders(req.h, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, raw.data(),
+                                &headerBytes, WINHTTP_NO_HEADER_INDEX)) {
+            const std::string text = paths::Narrow(raw.c_str());
+            size_t start = text.find("\r\n");  // skip the status line
+            while (start != std::string::npos && start + 2 < text.size()) {
+                start += 2;
+                const size_t end = text.find("\r\n", start);
+                const std::string line = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+                if (const size_t colon = line.find(':'); colon != std::string::npos) {
+                    size_t v = colon + 1;
+                    while (v < line.size() && line[v] == ' ') ++v;
+                    res.headers.emplace_back(line.substr(0, colon), line.substr(v));
+                }
+                start = end;
+            }
+        }
+    }
 
     for (;;) {
         DWORD avail = 0;

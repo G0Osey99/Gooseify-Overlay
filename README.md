@@ -41,7 +41,9 @@ The first configure downloads ImGui, MinHook and nlohmann/json. The output goes 
 
 **Unload Gooseify** in the menu removes it from the game, so you can rebuild and inject again without restarting Minecraft.
 
-The log, config and ImGui layout live in `%LOCALAPPDATA%\Gooseify\`.
+The log, config, Session Stats, encounters, stats cache and ImGui layout live in `%LOCALAPPDATA%\Gooseify\`. Files are written to a temporary file first and then swapped in, so a crash mid-save can't corrupt them. `config.json` carries a version number, and settings from older Gooseify versions are carried over when they're renamed.
+
+Players' stats are kept in `stats_cache.json` for 30 minutes, so re-injecting doesn't look the whole lobby up again. **Clear stats cache** in the menu empties it. Gooseify follows Hypixel's rate-limit headers: when the current window has no requests left, lookups wait for it to reset instead of being refused.
 
 ## In-game features (M4, in progress)
 

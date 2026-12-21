@@ -36,6 +36,7 @@ struct BedwarsStats {
     int pingAvg = -1, pingMin = -1, pingMax = -1;     // Bordic's newest day of ping history; -1 unknown
     std::string pingDay;                              // that day, "YYYY-MM-DD"
     std::vector<Tag> tags;
+    long long fetchedAt = 0;  // unix seconds of the Hypixel lookup; 0 while pending
     double Fkdr() const { return finalDeaths ? (double)finals / finalDeaths : finals; }
     bool HasMonthly() const { return monthlyFinals >= 0 && monthlyFinalDeaths >= 0; }
     double Mfkdr() const { return monthlyFinalDeaths ? (double)monthlyFinals / monthlyFinalDeaths : monthlyFinals; }

@@ -28,16 +28,7 @@ void Save() {  // g_mu held
     nlohmann::json arr = nlohmann::json::array();
     for (const auto& [key, e] : g_byKey)
         arr.push_back({{"name", e.name}, {"games", e.games}, {"first", e.first}, {"last", e.last}, {"server", e.lastServer}});
-    // Write a temp file and swap it in, so a crash mid-write can't lose the history.
-    const auto tmp = paths::DataDir() / L"encounters.json.tmp";
-    {
-        std::ofstream out(tmp, std::ios::trunc);
-        if (!out) return;
-        out << arr.dump();
-    }
-    std::error_code ec;
-    std::filesystem::rename(tmp, File(), ec);
-    if (ec) GLOG("couldn't save encounters: %s", ec.message().c_str());
+    if (!paths::WriteAtomic(File(), arr.dump())) GLOG("couldn't save encounters.json");
 }
 }  // namespace
 

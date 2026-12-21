@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <stdexcept>
 #include <vector>
 #include <nlohmann/json.hpp>
 
@@ -13,6 +14,25 @@ namespace goose {
 
 namespace {
 Config g_cfg;
+
+// Bump when a setting is renamed, moved or changes meaning, and add a step to Migrate.
+constexpr int kConfigVersion = 1;
+
+// Brings a config written by an older Gooseify up to kConfigVersion, one step at a time.
+void Migrate(nlohmann::json& j) {
+    const int from = j.value("version", 0);
+    if (from > kConfigVersion) {
+        GLOG("config.json is from a newer Gooseify (version %d); reading what this one knows", from);
+        return;
+    }
+    if (from < 1) {
+        // Before versioning: "tabStats" (on/off) became "tabMode" (0 game's own, 2 Gooseify's).
+        if (!j.contains("tabMode") && j.contains("tabStats")) j["tabMode"] = j.value("tabStats", true) ? 2 : 0;
+        j.erase("tabStats");
+    }
+    if (from != kConfigVersion) GLOG("config.json migrated from version %d to %d", from, kConfigVersion);
+    j["version"] = kConfigVersion;
+}
 std::filesystem::path ConfigPath() { return paths::DataDir() / L"config.json"; }
 }  // namespace
 
@@ -23,10 +43,12 @@ void LoadConfig() {
     if (!in) return;
     try {
         auto j = nlohmann::json::parse(in);
+        if (!j.is_object()) throw std::runtime_error("not an object");
+        Migrate(j);
         g_cfg.hypixelApiKey = j.value("hypixelApiKey", "");
         g_cfg.menuKey = j.value("menuKey", g_cfg.menuKey);
         g_cfg.overlayVisible = j.value("overlayVisible", g_cfg.overlayVisible);
-        g_cfg.tabMode = j.contains("tabMode") ? j.value("tabMode", 2) : (j.value("tabStats", true) ? 2 : 0);
+        g_cfg.tabMode = std::clamp(j.value("tabMode", g_cfg.tabMode), 0, 2);
         g_cfg.tabScale = std::clamp(j.value("tabScale", g_cfg.tabScale), 0.6f, 2.0f);
         g_cfg.sessionHud = j.value("sessionHud", g_cfg.sessionHud);
         g_cfg.chatTags = j.value("chatTags", g_cfg.chatTags);
@@ -65,6 +87,7 @@ void LoadConfig() {
 
 void SaveConfig() {
     nlohmann::json j = {
+        {"version", kConfigVersion},
         {"hypixelApiKey", g_cfg.hypixelApiKey},
         {"menuKey", g_cfg.menuKey},
         {"overlayVisible", g_cfg.overlayVisible},
@@ -98,7 +121,7 @@ void SaveConfig() {
         {"xadiaVerifiedOnly", g_cfg.xadiaVerifiedOnly},
         {"bordicWinstreak", g_cfg.bordicWinstreak},
     };
-    std::ofstream(ConfigPath()) << j.dump(2);
+    if (!paths::WriteAtomic(ConfigPath(), j.dump(2))) GLOG("couldn't save config.json");
 }
 
 }  // namespace goose

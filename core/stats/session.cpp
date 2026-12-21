@@ -76,7 +76,7 @@ stats::BedwarsStats FromJson(const nlohmann::json& j) {
 
 void Save() {  // g_mu held
     nlohmann::json j = {{"player", g_self}, {"startedAt", g_startedAt}, {"lastSeen", Now()}, {"base", ToJson(g_base)}};
-    std::ofstream(SessionFile()) << j.dump(2);
+    if (!paths::WriteAtomic(SessionFile(), j.dump(2))) GLOG("couldn't save session.json");
 }
 
 // A session saved by an earlier injection, if it's for this player and recent enough.
