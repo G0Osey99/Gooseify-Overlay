@@ -68,10 +68,10 @@ Goal: Gooseify should look like a designed product, not a styled ImGui demo, on 
 - *(done, part 3)* **Layout profiles** (e.g. *Streaming*, *Minimal*).
 
 ### 7.5 Stats overlay and tab list
-- **Column chooser and order** (from the spec): pick and drag columns. Stats colours follow configurable thresholds.
-- **Your own row in bold**, **team grouping** with team-colour stripes, and a **threat sort** (by FKDR, stars or tags).
-- **Density**: compact or comfortable rows.
-- Clearer loading, nicked and error states than plain text: skeleton rows, a nick badge, a retry button.
+- *(done, part 4)* **Column chooser and order** (from the spec): pick and drag columns. Stats colours follow configurable thresholds.
+- *(done, part 4)* **Your own row in bold**, **team grouping** with team-colour stripes, and a **threat sort** (by FKDR, stars or tags).
+- *(done, part 4)* **Density**: compact or comfortable rows.
+- *(done, part 4)* Clearer loading, nicked and error states than plain text: skeleton rows, a nick badge, a retry button.
 
 ### 7.6 Themes
 - *(done, part 2)* Presets, all in the same clean dark style: *Gooseify Dark* (the default), *Midnight* (OLED black), *Hypixel* (aqua and gold accents).

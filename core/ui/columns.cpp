@@ -1,0 +1,254 @@
+#include "ui/columns.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+
+#include "config.h"
+#include "imgui_internal.h"
+#include "stats/session.h"
+#include "ui/icons.h"
+#include "ui/theme.h"
+#include "ui/widgets.h"
+
+namespace goose::ui::columns {
+
+const std::vector<Column>& All() {
+    static const std::vector<Column> all = {
+        {"hp", "HP", "Health", true},
+        {"seen", "Seen", "Games together before"},
+        {"stars", "Stars", "Stars"},
+        {"fkdr", "FKDR", "FKDR"},
+        {"mfkdr", "MFKDR", "Monthly FKDR (Urchin)"},
+        {"wlr", "WLR", "Win/loss ratio"},
+        {"bblr", "BBLR", "Beds broken/lost"},
+        {"finals", "Finals", "Final kills"},
+        {"wins", "Wins", "Wins"},
+        {"beds", "Beds", "Beds broken"},
+        {"ws", "WS", "Winstreak"},
+        {"ping", "Ping", "Ping (Bordic)"},
+        {"tags", "Tags", "Blacklist tags"},
+    };
+    return all;
+}
+
+const Column* Find(const std::string& id) {
+    for (const auto& c : All())
+        if (id == c.id) return &c;
+    return nullptr;
+}
+
+std::vector<const Column*> Visible(const std::vector<std::string>& configured, bool tab) {
+    const Config& c = Cfg();
+    const bool monthly = !c.urchinKey.empty() && c.urchinMonthly;
+    const bool tags = !c.urchinKey.empty() || !c.xadiaKey.empty() || !c.watcherKey.empty() || !c.bordicKey.empty();
+    std::vector<const Column*> out;
+    for (const auto& id : configured) {
+        const Column* col = Find(id);
+        if (!col || (col->tabOnly && !tab) || (id == "mfkdr" && !monthly) || (id == "tags" && !tags)) continue;
+        out.push_back(col);
+    }
+    return out;
+}
+
+float RowPaddingY() { return Cfg().compactRows ? 1.f : 4.f; }
+
+namespace {
+
+// A placeholder bar while a player's stats load.
+void Skeleton(float width) {
+    const float h = ImGui::GetTextLineHeight();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 a{p.x, p.y + h * 0.25f}, b{p.x + width, p.y + h * 0.75f};
+    ImGui::GetWindowDrawList()->AddRectFilled(a, b, ImGui::GetColorU32(ImVec4{1, 1, 1, 0.08f}), h * 0.25f);
+    ImGui::Dummy({width, h});
+}
+
+// A small filled label, e.g. "Nick".
+void Badge(const char* text, const ImVec4& color) {
+    const ImVec2 size = ImGui::CalcTextSize(text);
+    const float padX = ImGui::GetFontSize() * 0.35f;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddRectFilled(p, {p.x + size.x + padX * 2, p.y + size.y},
+                                              ImGui::GetColorU32(ImVec4{color.x, color.y, color.z, 0.18f}),
+                                              T().smallRounding);
+    ImGui::SetCursorScreenPos({p.x + padX, p.y});
+    ImGui::TextColored(color, "%s", text);
+    ImGui::SameLine(0, padX);
+    ImGui::Dummy({0, 0});
+}
+
+void Ratio(double v, const ImVec4& color) { ImGui::TextColored(color, "%.2f", v); }
+
+}  // namespace
+
+void TeamStripe(char team) {
+    if (!team) return;
+    const int idx = team >= '0' && team <= '9' ? team - '0' : team - 'a' + 10;
+    if (idx < 0 || idx > 15) return;
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    const float h = ImGui::GetTextLineHeight();
+    const float y = ImGui::GetCursorScreenPos().y;
+    const float x = w->Pos.x + T().hudPadding.x * 0.4f;
+    w->DrawList->AddRectFilled({x, y + 1}, {x + 3, y + h - 1}, ImGui::GetColorU32(Rgb(T().mcPalette[idx])), 1.5f);
+}
+
+void DrawCells(const Row& r, const std::vector<const Column*>& cols, bool menuOpen) {
+    const stats::BedwarsStats& s = *r.s;
+    const bool ok = s.state == stats::State::Ok;
+    const float skeleton = ImGui::GetFontSize() * 1.6f;
+    bool stateShown = false;  // the row's state is said once, in the first stats column
+    for (const Column* col : cols) {
+        ImGui::TableNextColumn();
+        const std::string id = col->id;
+        if (id == "hp") {
+            if (r.tab && r.tab->health >= 0)
+                ImGui::TextColored(r.tab->health >= 15 ? T().good : r.tab->health >= 8 ? T().mild : T().bad, "%d", r.tab->health);
+            continue;
+        }
+        if (id == "seen") {
+            if (r.seen > 0) ImGui::TextColored(r.seen >= 3 ? T().caution : T().textSoft, "%dx", r.seen);
+            continue;
+        }
+        if (id == "ping") {
+            // Hypixel sends every player's ping as 1 or 0, so prefer Bordic's recorded average.
+            if (s.pingAvg > 0) {
+                ImGui::TextColored(PingColor(s.pingAvg), "%d", s.pingAvg);
+                if (const std::string age = PingAge(s.pingDay); !age.empty()) {  // how old Bordic's figure is
+                    ImGui::SameLine(0, 4);
+                    ImGui::TextColored(T().textDim, "%s", age.c_str());
+                }
+            } else if (r.tab && r.tab->ping > 1) {
+                ImGui::TextColored(PingColor(r.tab->ping), "%d", r.tab->ping);
+            } else {
+                ImGui::TextColored(T().textUnknown, "-");
+            }
+            continue;
+        }
+        if (id == "tags") {
+            DrawTags(s.tags);
+            continue;
+        }
+        if (!ok) {
+            if (stateShown) {
+                if (s.state == stats::State::Pending) Skeleton(skeleton);
+                continue;
+            }
+            stateShown = true;
+            switch (s.state) {
+                case stats::State::Pending: Skeleton(skeleton); break;
+                case stats::State::Nicked: Badge("Nick", T().bad); break;
+                case stats::State::NoKey: ImGui::TextColored(T().textDim, "No API key"); break;
+                case stats::State::Error: {
+                    std::string text = s.error.empty() ? "Lookup failed" : s.error;
+                    text[0] = (char)std::toupper((unsigned char)text[0]);
+                    ImGui::TextColored(T().textDim, "%s", text.c_str());
+                    if (menuOpen) {  // the HUDs only take clicks while the menu is open
+                        ImGui::SameLine(0, 4);
+                        ImGui::PushID(s.name.c_str());
+                        ImGui::PushStyleColor(ImGuiCol_Button, T().none);
+                        ImGui::PushStyleColor(ImGuiCol_Text, T().textSoft);
+                        if (ImGui::SmallButton(ICON_ROTATE_CCW)) stats::Retry(s.name);
+                        ImGui::PopStyleColor(2);
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Look up %s again", s.name.c_str());
+                        ImGui::PopID();
+                    }
+                    break;
+                }
+                default: break;
+            }
+            continue;
+        }
+        if (id == "stars") ImGui::TextColored(StarColor(s.stars), "%d", (int)s.stars);
+        else if (id == "fkdr") Ratio(s.Fkdr(), FkdrColor(s.Fkdr()));
+        else if (id == "mfkdr") {
+            if (!s.HasMonthly() || (s.monthlyFinals == 0 && s.monthlyFinalDeaths == 0))
+                ImGui::TextColored(T().textUnknown, "-");
+            else
+                Ratio(s.Mfkdr(), FkdrColor(s.Mfkdr()));
+        } else if (id == "wlr") Ratio(s.Wlr(), r.self ? T().textBright : T().text);
+        else if (id == "bblr") Ratio(s.Bblr(), r.self ? T().textBright : T().text);
+        else if (id == "finals") ImGui::Text("%d", s.finals);
+        else if (id == "wins") ImGui::Text("%d", s.wins);
+        else if (id == "beds") ImGui::Text("%d", s.beds);
+        else if (id == "ws") DrawWinstreak(s);
+    }
+}
+
+void Sort(std::vector<Row>& rows) {
+    const int mode = Cfg().overlaySort;
+    auto threat = [](const Row& r) { return r.s->Fkdr(); };
+    auto tagged = [](const Row& r) {
+        return std::any_of(r.s->tags.begin(), r.s->tags.end(), [](const stats::Tag& t) { return !t.info && t.verified; });
+    };
+    std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) {
+        const bool okA = a.s->state == stats::State::Ok, okB = b.s->state == stats::State::Ok;
+        if (mode == 0 && a.team != b.team) {  // teams together; players without a team last
+            if (!a.team || !b.team) return a.team != 0;
+            return a.team < b.team;
+        }
+        if (okA != okB) return okA;
+        if (mode == 3 && tagged(a) != tagged(b)) return tagged(a);
+        if (mode == 2) return a.s->stars > b.s->stars;
+        return threat(a) > threat(b);
+    });
+}
+
+bool Chooser(const char* id, std::vector<std::string>& configured, bool tab) {
+    bool changed = false;
+    ImGui::PushID(id);
+    // Shown columns first, in their order (draggable), then the hidden ones.
+    std::vector<std::string> order = configured;
+    for (const auto& c : All())
+        if ((!c.tabOnly || tab) && std::find(order.begin(), order.end(), c.id) == order.end()) order.push_back(c.id);
+    const float pad = ImGui::GetStyle().FramePadding.x;
+    float x = 0;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    for (size_t i = 0; i < order.size(); ++i) {
+        const Column* col = Find(order[i]);
+        if (!col) continue;
+        const bool on = std::find(configured.begin(), configured.end(), order[i]) != configured.end();
+        const float w = ImGui::CalcTextSize(col->header).x + pad * 2 + ImGui::GetFontSize() * 1.4f;
+        if (i && x + w < avail) ImGui::SameLine(0, 6);
+        else x = 0;
+        x += w + 6;
+        ImGui::PushID((int)i);
+        ImGui::PushStyleColor(ImGuiCol_Button, on ? T().raised : T().none);
+        ImGui::PushStyleColor(ImGuiCol_Text, on ? T().text : T().textDim);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);
+        ImGui::PushStyleColor(ImGuiCol_Border, on ? T().hairline : ImVec4{T().text.x, T().text.y, T().text.z, 0.12f});
+        std::string label = std::string(on ? ICON_CHECK " " : ICON_X " ") + col->header;
+        if (ImGui::Button(label.c_str())) {
+            if (on) std::erase(configured, order[i]);
+            else configured.push_back(order[i]);
+            changed = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s%s", col->name, on ? "\nDrag to reorder" : "");
+        if (on && ImGui::BeginDragDropSource()) {
+            ImGui::SetDragDropPayload("goose_col", order[i].c_str(), order[i].size() + 1);
+            ImGui::TextUnformatted(col->header);
+            ImGui::EndDragDropSource();
+        }
+        if (on && ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("goose_col")) {
+                const std::string moved = (const char*)p->Data;
+                auto from = std::find(configured.begin(), configured.end(), moved);
+                auto to = std::find(configured.begin(), configured.end(), order[i]);
+                if (from != configured.end() && to != configured.end() && from != to) {
+                    const size_t ti = to - configured.begin();
+                    configured.erase(from);
+                    configured.insert(configured.begin() + (std::min)(ti, configured.size()), moved);
+                    changed = true;
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
+        ImGui::PopStyleColor(3);
+        ImGui::PopStyleVar();
+        ImGui::PopID();
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+}  // namespace goose::ui::columns

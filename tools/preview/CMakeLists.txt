@@ -25,6 +25,7 @@ add_executable(gooseify_preview
   main.cpp
   stubs.cpp
   ${ui_sources}
+  ${ROOT}/core/game/parse.cpp
   ${CMAKE_BINARY_DIR}/generated/fonts_data.cpp
   ${imgui_SOURCE_DIR}/imgui.cpp
   ${imgui_SOURCE_DIR}/imgui_draw.cpp

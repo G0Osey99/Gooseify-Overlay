@@ -2,6 +2,7 @@
 #include "game/internal.h"
 
 #include <algorithm>
+#include <unordered_map>
 #include <cctype>
 #include <regex>
 #include <vector>
@@ -62,8 +63,11 @@ std::vector<std::string> SidebarLines(JNIEnv* env) {
 }
 
 // Player names in the tab list (real Minecraft names only).
+std::unordered_map<std::string, char> g_teamColors;  // name -> team colour code, from the last TabNames
+
 std::vector<std::string> TabNames(JNIEnv* env) {
     std::vector<std::string> names;
+    g_teamColors.clear();
     if (!Has(getNetHandler) || !Has(getPlayerInfoMap) || !Has(getGameProfile) || !Has(profileName)) return names;
     jobject net = env->CallObjectMethod(g_mc, g_meth[getNetHandler]);
     if (Failed(env) || !net) return names;
@@ -86,6 +90,18 @@ std::vector<std::string> TabNames(JNIEnv* env) {
             std::string s = JavaString(env, jname);
             const bool valid = !s.empty() && s.size() <= 16 &&
                                std::all_of(s.begin(), s.end(), [](char c) { return std::isalnum((unsigned char)c) || c == '_'; });
+            // The team's colour, for the overlay's team grouping and stripes.
+            if (valid && Has(getPlayerTeam)) {
+                jobject team = env->CallObjectMethod(info, g_meth[getPlayerTeam]);
+                if (Failed(env)) team = nullptr;
+                char code = 0;
+                if (team) {
+                    auto f = static_cast<jstring>(
+                        env->CallStaticObjectMethod(g_cls[ScorePlayerTeam], g_meth[formatPlayerName], team, jname));
+                    if (!Failed(env) && f) code = chat::TeamColorCode(JavaString(env, f));
+                }
+                g_teamColors[s] = code;
+            }
             if (valid) names.push_back(std::move(s));
         }
         env->PopLocalFrame(nullptr);
@@ -133,3 +149,10 @@ void UpdatePlace(JNIEnv* env) {
 }
 
 }  // namespace goose::game::detail
+
+namespace goose::game {
+char TeamColor(const std::string& name) {
+    const auto it = detail::g_teamColors.find(name);
+    return it == detail::g_teamColors.end() ? 0 : it->second;
+}
+}  // namespace goose::game

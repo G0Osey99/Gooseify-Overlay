@@ -78,6 +78,13 @@ void TrapTests() {
     CHECK_EQ(chat::TrapName("trap triggered!"), std::string());
 }
 
+void TeamColorTests() {
+    CHECK_EQ(chat::TeamColorCode(S + "c" + S + "lR " + S + "cGooseling"), 'c');
+    CHECK_EQ(chat::TeamColorCode(S + "lB " + S + "9Name"), '9');  // bold isn't a colour
+    CHECK_EQ(chat::TeamColorCode("Plain"), (char)0);
+    CHECK_EQ(chat::TeamColorCode(S + "A" + "x"), 'a');
+}
+
 void StarTests() {
     CHECK_EQ(stats::BedwarsStar(0), 0.0);
     CHECK_EQ(stats::BedwarsStar(500), 1.0);
@@ -176,6 +183,7 @@ int main() {
     ChatSenderTests();
     SidebarTests();
     TrapTests();
+    TeamColorTests();
     StarTests();
     QuestResetTests();
     UrchinTests();

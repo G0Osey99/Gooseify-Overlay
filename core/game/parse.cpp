@@ -1,5 +1,6 @@
 #include "game/parse.h"
 
+#include <cctype>
 #include <regex>
 #include <unordered_set>
 
@@ -49,6 +50,15 @@ Place ClassifySidebar(const std::vector<std::string>& lines, std::string& server
            : teams          ? Place::Game
            : players && map ? Place::Pregame
                             : Place::Hub;
+}
+
+char TeamColorCode(const std::string& formatted) {
+    for (size_t i = 0; i + 2 < formatted.size(); ++i) {
+        if ((unsigned char)formatted[i] != 0xC2 || (unsigned char)formatted[i + 1] != 0xA7) continue;
+        const char c = (char)std::tolower((unsigned char)formatted[i + 2]);
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) return c;
+    }
+    return 0;
 }
 
 bool TrapWentOff(const std::string& lower) {

@@ -1,4 +1,5 @@
 // The menu (Right Shift): settings, services, automation, encounters and debug.
+#include "ui/columns.h"
 #include "ui/hud.h"
 #include "ui/icons.h"
 #include "ui/screens.h"
@@ -249,6 +250,18 @@ void DrawMenu() {
                 if (ImGui::SliderFloat("Tab list size", &Cfg().tabScale, 0.6f, 2.0f, "%.1fx")) SaveConfig();
             }
             if (ImGui::Checkbox("FKDR tags in chat", &Cfg().chatTags)) SaveConfig();
+            ImGui::SeparatorText("Player tables");
+            ImGui::TextDisabled("Overlay columns: click to show or hide, drag to reorder");
+            if (columns::Chooser("overlay", Cfg().overlayColumns, false)) SaveConfig();
+            ImGui::TextDisabled("Tab list columns");
+            if (columns::Chooser("tab", Cfg().tabColumns, true)) SaveConfig();
+            ImGui::SetNextItemWidth(220);
+            if (ImGui::Combo("Order", &Cfg().overlaySort, "By team\0By FKDR\0By stars\0Tagged players first\0")) SaveConfig();
+            if (ImGui::Checkbox("Compact rows", &Cfg().compactRows)) SaveConfig();
+            ImGui::SetNextItemWidth(300);
+            if (ImGui::DragFloat4("FKDR colour steps", Cfg().fkdrSteps, 0.05f, 0, 100, "%.1f")) SaveConfig();
+            ImGui::SetNextItemWidth(300);
+            if (ImGui::DragFloat4("Star colour steps", Cfg().starSteps, 5, 0, 5000, "%.0f")) SaveConfig();
             if (ImGui::Checkbox("Session Stats", &Cfg().sessionHud)) SaveConfig();
             if (ImGui::Checkbox("Game HUD (generator timers, your potions)", &Cfg().gameHud)) SaveConfig();
             if (ImGui::Checkbox("Quests (in lobbies)", &Cfg().questsHud)) SaveConfig();

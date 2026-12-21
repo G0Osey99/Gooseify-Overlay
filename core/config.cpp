@@ -80,6 +80,26 @@ void LoadConfig() {
         g_cfg.urchinMonthly = j.value("urchinMonthly", g_cfg.urchinMonthly);
         g_cfg.xadiaVerifiedOnly = j.value("xadiaVerifiedOnly", g_cfg.xadiaVerifiedOnly);
         g_cfg.bordicWinstreak = j.value("bordicWinstreak", g_cfg.bordicWinstreak);
+        auto readList = [&](const char* key, std::vector<std::string>& out) {
+            auto it = j.find(key);
+            if (it == j.end() || !it->is_array()) return;
+            out.clear();
+            for (const auto& v : *it)
+                if (v.is_string() && out.size() < 20) out.push_back(v.get<std::string>());
+        };
+        readList("overlayColumns", g_cfg.overlayColumns);
+        readList("tabColumns", g_cfg.tabColumns);
+        g_cfg.overlaySort = std::clamp(j.value("overlaySort", 0), 0, 3);
+        g_cfg.compactRows = j.value("compactRows", false);
+        auto readSteps = [&](const char* key, float (&out)[4]) {
+            auto it = j.find(key);
+            if (it == j.end() || !it->is_array() || it->size() != 4) return;
+            for (int i = 0; i < 4; ++i)
+                if ((*it)[i].is_number()) out[i] = std::clamp((*it)[i].get<float>(), 0.f, 100000.f);
+            std::sort(std::begin(out), std::end(out));
+        };
+        readSteps("fkdrSteps", g_cfg.fkdrSteps);
+        readSteps("starSteps", g_cfg.starSteps);
         g_cfg.snapHuds = j.value("snapHuds", true);
         g_cfg.reduceMotion = j.value("reduceMotion", false);
         auto readLayouts = [](const nlohmann::json& o) {
@@ -168,6 +188,12 @@ void SaveConfig() {
             o[k] = {{"anchor", l.anchor}, {"x", l.x}, {"y", l.y}, {"scale", l.scale}, {"opacity", l.opacity}};
         return o;
     };
+    j["overlayColumns"] = g_cfg.overlayColumns;
+    j["tabColumns"] = g_cfg.tabColumns;
+    j["overlaySort"] = g_cfg.overlaySort;
+    j["compactRows"] = g_cfg.compactRows;
+    j["fkdrSteps"] = std::vector<float>(std::begin(g_cfg.fkdrSteps), std::end(g_cfg.fkdrSteps));
+    j["starSteps"] = std::vector<float>(std::begin(g_cfg.starSteps), std::end(g_cfg.starSteps));
     j["snapHuds"] = g_cfg.snapHuds;
     j["reduceMotion"] = g_cfg.reduceMotion;
     j["hudLayouts"] = writeLayouts(g_cfg.hudLayouts);

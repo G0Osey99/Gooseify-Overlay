@@ -376,6 +376,14 @@ std::vector<std::pair<std::string, std::string>> Resolved() {
     return out;
 }
 
+void Retry(const std::string& name) {
+    {
+        std::lock_guard lock(g_mu);
+        g_cache.erase(Lower(name));
+    }
+    Request(name);
+}
+
 void ClearCache() {
     std::lock_guard lock(g_mu);
     g_cache.clear();

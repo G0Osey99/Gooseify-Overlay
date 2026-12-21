@@ -1,5 +1,7 @@
 // Gooseify's own tab list, with the tag legend under it.
 #include "ui/screens.h"
+#include "game/parse.h"
+#include "ui/columns.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -96,14 +98,9 @@ void DrawTabList() {
     names.reserve(tab.players.size());
     for (const auto& p : tab.players) names.push_back(p.name);
     const auto stats = stats::Snapshot(names);
-
-    const bool showMonthly = !Cfg().urchinKey.empty() && Cfg().urchinMonthly;
-    const bool showTags = !Cfg().urchinKey.empty() || !Cfg().xadiaKey.empty() || !Cfg().watcherKey.empty() ||
-                          !Cfg().bordicKey.empty();
-    std::vector<const char*> headers = {"", "Player", "HP", "Stars", "FKDR"};
-    if (showMonthly) headers.push_back("MFKDR");
-    for (const char* h : {"WLR", "WS", "Ping"}) headers.push_back(h);
-    if (showTags) headers.push_back("Tags");
+    const std::string self = session::Self();
+    const auto cols = columns::Visible(Cfg().tabColumns, true);
+    const bool showTags = std::any_of(cols.begin(), cols.end(), [](const columns::Column* c) { return std::string(c->id) == "tags"; });
 
     // Some clients (Lunar) keep drawing their own list, so ours is opaque and at least as big as theirs.
     const ImGuiIO& io = ImGui::GetIO();
@@ -120,7 +117,7 @@ void DrawTabList() {
     ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, t.rowStripe);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, t.hudRounding);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, t.hudPadding);
-    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, t.tabCellPadding);
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {t.tabCellPadding.x, columns::RowPaddingY() + 1});
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
                                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
@@ -134,16 +131,19 @@ void DrawTabList() {
         static float tableWidth = 0;
         const float avail = ImGui::GetContentRegionAvail().x;
         if (tableWidth > 0 && avail > tableWidth) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - tableWidth) * 0.5f);
-        if (ImGui::BeginTable("tab", (int)headers.size(), ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
-            for (const char* h : headers) ImGui::TableSetupColumn(h);
+        if (ImGui::BeginTable("tab", 2 + (int)cols.size(), ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+            ImGui::TableSetupColumn("");
+            ImGui::TableSetupColumn("Player");
+            for (const auto* c : cols) ImGui::TableSetupColumn(c->header);
             HeadersRow();  // real headers, so their width counts when sizing columns
             const float head = ImGui::GetTextLineHeight();
             for (size_t i = 0; i < tab.players.size(); ++i) {
                 const auto& p = tab.players[i];
-                const auto& s = stats[i];
+                columns::Row r{&stats[i], &p, chat::TeamColorCode(p.formatted), !self.empty() && p.name == self};
                 ImGui::TableNextRow();
 
                 ImGui::TableNextColumn();  // face, then the hat layer on top (64x64 skin layout)
+                columns::TeamStripe(r.team);
                 if (p.skin) {
                     const auto tex = (ImTextureID)(uintptr_t)p.skin;
                     ImGui::Image(tex, {head, head}, {8 / 64.f, 8 / 64.f}, {16 / 64.f, 16 / 64.f});
@@ -154,46 +154,10 @@ void DrawTabList() {
                 }
 
                 ImGui::TableNextColumn();
+                if (r.self) ImGui::PushFont(Font().tabStrong);
                 McText(p.formatted);
-
-                ImGui::TableNextColumn();
-                if (p.health >= 0)
-                    ImGui::TextColored(p.health >= 15 ? T().good : p.health >= 8 ? T().mild : T().bad, "%d",
-                                       p.health);
-
-                const bool ok = s.state == stats::State::Ok;
-                ImGui::TableNextColumn();
-                if (ok)
-                    ImGui::TextColored(StarColor(s.stars), "%d", (int)s.stars);
-                else if (s.state == stats::State::Nicked)
-                    ImGui::TextColored(T().bad, "Nick");
-                ImGui::TableNextColumn();
-                if (ok) ImGui::TextColored(FkdrColor(s.Fkdr()), "%.2f", s.Fkdr());
-                if (showMonthly) {
-                    ImGui::TableNextColumn();
-                    if (ok && s.HasMonthly() && (s.monthlyFinals || s.monthlyFinalDeaths))
-                        ImGui::TextColored(FkdrColor(s.Mfkdr()), "%.2f", s.Mfkdr());
-                }
-                ImGui::TableNextColumn();
-                if (ok) ImGui::Text("%.2f", s.Wlr());
-                ImGui::TableNextColumn();
-                if (ok) DrawWinstreak(s);
-                // Hypixel sends every player's ping as 1 or 0, so prefer Bordic's recorded average.
-                ImGui::TableNextColumn();
-                if (s.pingAvg > 0) {
-                    ImGui::TextColored(PingColor(s.pingAvg), "%d", s.pingAvg);
-                    if (const std::string age = PingAge(s.pingDay); !age.empty()) {  // how old Bordic's figure is
-                        ImGui::SameLine(0, 5);
-                        ImGui::TextDisabled("%s", age.c_str());
-                    }
-                } else if (p.ping > 1)
-                    ImGui::TextColored(PingColor(p.ping), "%d", p.ping);
-                else
-                    ImGui::TextDisabled("-");
-                if (showTags) {
-                    ImGui::TableNextColumn();
-                    DrawTags(s.tags);
-                }
+                if (r.self) ImGui::PopFont();
+                columns::DrawCells(r, cols, false);
             }
             ImGui::EndTable();
             tableWidth = ImGui::GetItemRectSize().x;

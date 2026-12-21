@@ -63,6 +63,10 @@ struct MappingStatus {
     bool ok;
 };
 std::vector<MappingStatus> Mappings();
+
+// The section-sign colour code of a player's team in the current game ('c' red, '9' blue...), or 0
+// when unknown (not in a game, or no team). Game thread, which is also where the UI draws.
+char TeamColor(const std::string& name);
 bool ChatReadable();
 
 }  // namespace goose::game

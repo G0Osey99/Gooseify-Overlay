@@ -54,6 +54,14 @@ struct Config {
     int tabKeyUnboundFrom = 0;
     std::string logPathOverride;  // empty = auto-detect latest.log
 
+    // Player tables (core/ui/columns.cpp). Columns are listed in order; a column not listed is hidden.
+    std::vector<std::string> overlayColumns{"seen", "stars", "fkdr", "mfkdr", "wlr", "finals", "wins", "ws", "tags"};
+    std::vector<std::string> tabColumns{"hp", "stars", "fkdr", "mfkdr", "wlr", "ws", "ping", "tags"};
+    int overlaySort = 0;      // 0 by team, 1 by FKDR, 2 by stars, 3 tagged players first
+    bool compactRows = false;  // tighter rows in the overlay and tab list
+    float fkdrSteps[4] = {1, 3, 5, 10};          // where FKDR's colour changes, low to high
+    float starSteps[4] = {100, 300, 500, 1000};  // the same for stars
+
     // HUD layout (core/ui/hud.cpp), keyed by HUD: "overlay", "session", "game", "quests", "notify".
     std::map<std::string, HudLayout> hudLayouts;
     std::vector<LayoutProfile> layoutProfiles;  // the user's own; built-in ones live in the code

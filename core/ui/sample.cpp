@@ -32,6 +32,12 @@ std::vector<std::string> LobbyNames() {
 
 std::string Self() { return kRows[0].name; }
 
+char TeamOf(const std::string& name) {
+    for (const auto& r : kRows)
+        if (name == r.name) return r.team[2];
+    return 0;
+}
+
 std::vector<stats::BedwarsStats> Lobby() {
     std::vector<stats::BedwarsStats> out;
     for (int i = 0; i < kCount; ++i) {
@@ -56,6 +62,8 @@ std::vector<stats::BedwarsStats> Lobby() {
     out[4].state = stats::State::Ok;
     out[5].state = stats::State::Nicked;
     out[7].state = stats::State::Pending;
+    out[1].state = stats::State::Error;
+    out[1].error = "hypixel 502";
     out[3].monthlyFinals = 820;
     out[3].monthlyFinalDeaths = 190;
     return out;

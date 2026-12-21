@@ -52,6 +52,8 @@ void Request(const std::string& name);
 // Copy of the cached stats for these names, in the same order.
 std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names);
 void ClearCache();
+// Looks a player up again (after an error), dropping what's cached for them.
+void Retry(const std::string& name);
 // Call when the key changes. Retries players that failed for lack of a key.
 void SetApiKey(const std::string& key);
 

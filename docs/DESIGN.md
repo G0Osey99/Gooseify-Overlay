@@ -65,6 +65,13 @@ rows, empty state. Default places keep clear of the chat (bottom left) and the h
 centre): overlay top left, notifications and quests top right, Session Stats above the chat, Game
 HUD bottom right. Positions are stored as distances from the nearest corner in 1080p pixels.
 
+## Player tables
+
+One column set (`core/ui/columns.cpp`) draws both the overlay and the tab list. The signature lives
+here: a 3 px stripe in the player's team colour at the start of each row, in the panel's padding,
+so the names stay aligned. Your own row uses the strong weight. States: loading is placeholder bars
+(no spinner), a nick is a small tinted badge, an error is muted text with an icon-only retry.
+
 ## Motion
 
 Short and purposeful: 120 to 200 ms, one ease-out curve. Hover and press change colour; the menu

@@ -77,6 +77,7 @@ const TabList& CurrentTab() {
     return t;
 }
 int GameFramebuffer() { return 0; }
+char TeamColor(const std::string& name) { return ui::sample::TeamOf(name); }
 std::vector<MappingStatus> Mappings() { return {{"Minecraft", true}, {"GuiIngame", true}}; }
 void PrintChat(const std::string&) {}
 }  // namespace goose::game
@@ -116,6 +117,7 @@ std::string Self() { return ui::sample::Self(); }
 
 namespace goose::stats {
 void ClearCache() {}
+void Retry(const std::string&) {}
 void SetApiKey(const std::string&) {}
 std::vector<BedwarsStats> Snapshot(const std::vector<std::string>& names) {
     const auto lobby = ui::sample::Lobby();

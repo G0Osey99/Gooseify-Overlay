@@ -102,6 +102,7 @@ add_library(gooseify_core SHARED
   core/ui/theme.cpp
   core/ui/widgets.cpp
   core/ui/hud.cpp
+  core/ui/columns.cpp
   core/ui/tablist.cpp
   core/ui/hud_overlay.cpp
   core/ui/hud_session.cpp

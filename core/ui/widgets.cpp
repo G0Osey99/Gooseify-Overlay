@@ -48,15 +48,17 @@ std::string Ago(long long unixSeconds) {
     return std::to_string(s / 86400) + "d ago";
 }
 
-ImVec4 FkdrColor(double v) {
-    const auto& r = T().fkdr;
-    return v < 1 ? r[0] : v < 3 ? r[1] : v < 5 ? r[2] : v < 10 ? r[3] : r[4];
+namespace {
+// The ramp step for v, given the four thresholds where the colour changes.
+int Step(double v, const float (&steps)[4]) {
+    int i = 0;
+    while (i < 4 && v >= steps[i]) ++i;
+    return i;
 }
+}  // namespace
 
-ImVec4 StarColor(double stars) {
-    const auto& r = T().stars;
-    return stars < 100 ? r[0] : stars < 300 ? r[1] : stars < 500 ? r[2] : stars < 1000 ? r[3] : r[4];
-}
+ImVec4 FkdrColor(double v) { return T().fkdr[Step(v, Cfg().fkdrSteps)]; }
+ImVec4 StarColor(double stars) { return T().stars[Step(stars, Cfg().starSteps)]; }
 
 ImVec4 Rgb(unsigned c, float alpha) {
     return {((c >> 16) & 0xFF) / 255.f, ((c >> 8) & 0xFF) / 255.f, (c & 0xFF) / 255.f, alpha};
