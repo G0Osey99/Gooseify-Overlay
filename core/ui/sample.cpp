@@ -92,6 +92,8 @@ session::View Session() {
     v.delta.losses = 6;
     v.delta.beds = 19;
     v.delta.bedsLost = 7;
+    v.delta.sky.all = {4, 13, 31, 14};
+    for (auto& r : v.delta.duels.types) r = {9, 5, 12, 8};
     return v;
 }
 

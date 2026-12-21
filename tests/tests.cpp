@@ -11,6 +11,7 @@
 #include "game/parse.h"
 #include "stats/hypixel.h"
 #include "stats/quests.h"
+#include "stats/session_base.h"
 #include "stats/session_counts.h"
 #include "stats/tag_parse.h"
 #include "ui/overlay_gate.h"
@@ -335,6 +336,30 @@ void RowTests() {
     CHECK_EQ(stats::Title({GameMode::Duels}), std::string("Duels"));
 }
 
+// A session covers every mode, and one saved before SkyWars and Duels were read starts those from now.
+void SessionBaseTests() {
+    using namespace goose;
+    const int bridge = stats::DuelTypeFrom("bridge");
+    stats::PlayerStats start;
+    start.finals = 10;
+    start.sky = {12.5, {3, 40, 90, 41}};
+    start.duels.types[bridge] = {20, 10, 0, 0, 4, 9};
+    stats::PlayerStats now = start;
+    now.sky.all = {4, 42, 97, 43};
+    now.duels.types[bridge] = {22, 11, 0, 0, 1, 9};
+
+    const auto back = session::FromJson(session::ToJson(start), now);
+    CHECK_EQ(back.finals, 10);
+    CHECK_EQ(back.sky.stars, 12.5);
+    CHECK((session::Since(now.sky.all, back.sky.all) == stats::Record{1, 2, 7, 2, -1, -1}));
+    CHECK((session::Since(now.duels.Of(bridge), back.duels.Of(bridge)) == stats::Record{2, 1, 0, 0, 1, 9}));
+
+    const auto old = session::FromJson({{"finals", 10}, {"wins", 2}}, now);
+    CHECK_EQ(old.finals, 10);
+    CHECK_EQ(session::Since(now.sky.all, old.sky.all).Games(), 0);
+    CHECK_EQ(session::Since(now.duels.Of(bridge), old.duels.Of(bridge)).Games(), 0);
+}
+
 void TrapTests() {
     CHECK(chat::TrapWentOff("your alarm trap was set off!"));
     CHECK(chat::TrapWentOff("trap triggered! your it's a trap! has been set off"));
@@ -460,6 +485,7 @@ int main() {
     SessionCountTests();
     OverlayGateTests();
     RowTests();
+    SessionBaseTests();
     TrapTests();
     TeamColorTests();
     StarTests();
