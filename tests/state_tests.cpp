@@ -236,6 +236,8 @@ void CardTests() {
     CHECK(text({}, 1) == "Ace in Bed Wars|1184\xE2\x9C\xAB  FKDR 13.06  WLR 4.36|Finals 51,200  Wins 9,640  BBLR 0.00  WS ?|"
                          "Sniper from Xadia (unverified) - queues|Played together 1 time before|");
     CHECK(text({stats::GameMode::Duels}).find("WLR 2.00  KDR 2.00|Wins 60  Kills 100  WS ?  Best 12|") != std::string::npos);
+    s.tags[0].reason = "two\nlines \xF0\x9F\x98\x80!";
+    CHECK(text({}).find("- two lines ?!|") != std::string::npos);
     s.state = State::Error;
     s.error = "Hypixel is down";
     CHECK(text({}).rfind("Ace couldn't be looked up (Hypixel is down)|", 0) == 0);

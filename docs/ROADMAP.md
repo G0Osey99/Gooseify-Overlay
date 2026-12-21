@@ -9,10 +9,10 @@ Order and why:
 1. **M5 — Finish Extras** *(done)*
 2. **M6 — Foundations** *(done)*
 3. **M7 — UI refresh** *(built; its checks in the game are part of the private beta)*
-4. **M7.5 — Reliability** — fix what the review found, before more is built on top.
+4. **M7.5 — Reliability** *(done)* — fix what the review found, before more is built on top.
 5. **Private beta** — check it on real launchers, windows and scaling.
-6. **M9 — Lobby tools** — helps the Bed Wars players Gooseify already serves.
-7. **M8 — SkyWars and Duels** — needs a stats model per mode first.
+6. **M9 — Lobby tools** *(built; to be checked in game)* — helps the Bed Wars players Gooseify already serves.
+7. **M8 — SkyWars and Duels** *(built; to be checked in game)* — needs a stats model per mode first.
 8. **M10 — Public release** — parked until the Hypixel key question is settled (see M10).
 
 Features added after M6 use the new design system, so they don't need restyling in M7.

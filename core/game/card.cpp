@@ -26,6 +26,21 @@ std::string Commas(int v) {
 std::string Item(const char* label, const std::string& value) { return kDim + label + " " + value; }
 std::string Streak(int ws) { return kPlain + (ws < 0 ? "?" : Commas(ws)); }  // "?": hidden
 
+// Text a service or you wrote, for one line of chat: no line breaks, and "?" for emoji, which neither
+// the game's font nor JNI's string encoding has.
+std::string OneLine(const std::string& text) {
+    std::string out;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (c < 0x20 || c == 0x7F) out += ' ';
+        else if (c >= 0xF0) {
+            out += '?';
+            while (i + 1 < text.size() && (static_cast<unsigned char>(text[i + 1]) & 0xC0) == 0x80) ++i;
+        } else out += text[i];
+    }
+    return out;
+}
+
 char TagColor(unsigned rgb) {
     const int r = rgb >> 16 & 0xFF, g = rgb >> 8 & 0xFF, b = rgb & 0xFF;
     if (r > 0xC0) return g > 0xC0 ? (b > 0xC0 ? 'f' : 'e') : g > 0x80 ? '6' : b > 0xC0 ? 'd' : 'c';
@@ -94,10 +109,10 @@ std::vector<std::string> Lines(const stats::PlayerStats& s, const stats::Playing
         case State::Pending: out.push_back(name + kDim + "couldn't be looked up in time. Try again in a moment"); break;
     }
     for (const stats::Tag& t : s.tags) {
-        std::string line = std::string(SS) + TagColor(t.color) + t.label + kDim;
+        std::string line = std::string(SS) + TagColor(t.color) + OneLine(t.label) + kDim;
         if (t.source != notes::kSource) line += " from " + t.source;
         if (!t.verified) line += " (unverified)";
-        if (!t.reason.empty()) line += " - " + t.reason;
+        if (!t.reason.empty()) line += " - " + OneLine(t.reason);
         out.push_back(line);
     }
     if (s.state == State::Ok && (s.tagsFailed || s.tagsPending)) out.push_back(kDim + "Not every tag service answered");
@@ -110,7 +125,7 @@ std::string InviteLine(const stats::PlayerStats& s, const std::string& what) {
     std::string line = SS "b" + s.name + " " + kDim + what + "  ";
     if (s.state == State::Ok) line += Headline(s, {});
     else line += s.state == State::Nicked ? SS "c" "nicked" : "no stats";
-    for (const stats::Tag& t : s.tags) line += std::string("  " SS) + TagColor(t.color) + t.label + (t.verified ? "" : " (unverified)");
+    for (const stats::Tag& t : s.tags) line += std::string("  " SS) + TagColor(t.color) + OneLine(t.label) + (t.verified ? "" : " (unverified)");
     if (s.state == State::Ok && (s.tagsFailed || s.tagsPending)) line += "  " + kDim + "not every tag service answered";
     return line;
 }
