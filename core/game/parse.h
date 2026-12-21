@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -33,6 +34,11 @@ struct Sidebar {
     stats::GameMode mode = stats::GameMode::Bedwars;  // also in that mode's lobby; Bed Wars anywhere else
     int duel = 0;          // stats::DuelName's number, 0 when it doesn't say
     std::string serverId;  // from the date line: "12/21/26 m181CJ" -> "m181CJ"
+    // Bed Wars only:
+    int teams = 0;            // in the game
+    int diamondTier = 0, emeraldTier = 0;  // 1 to 3, from the next event ("Emerald II in 3:20"); 0 if it doesn't say
+    bool teamMode = false;    // more than one player a team (known in the pregame lobby)
+    bool foreign = false;     // a game or pregame lobby in a language Gooseify can't read
 };
 // Pregame and game are Bed Wars, SkyWars or Duels; any other game reads as a hub. An empty title
 // (unreadable) is taken for Bed Wars unless the lines say otherwise.
@@ -66,5 +72,36 @@ private:
 // "set off" / "triggered" mean it went off.
 bool TrapWentOff(const std::string& lower);
 std::string TrapName(const std::string& lower);  // "Alarm Trap (...)", or "" if it doesn't say
+std::string TrapSetOffBy(const std::string& plain);  // "Bob from Red team" or "Red team"; "" if it doesn't say
+
+// Whether a line is the server's own. Anyone can type what the server says, but then it has "name: " first.
+bool ServerLine(const std::string& plain);
+// The summary at the end of a duel: "Bridge Duel - 05:31", or "WINNER!" next to a name.
+bool DuelEnded(const std::string& plain);
+
+// "mini12A" and "m12A" are one server: the first from "Sending you to", the second from the sidebar.
+std::string ShortServer(const std::string& server);
+
+// A line of latest.log as UTF-8. Java writes it in Windows' own code page on some set-ups, where the
+// colour-code sign is a single byte.
+std::string FromLog(const std::string& raw);
+
+// Everyone who has been in the current game. The tab list drops players while they're dead, but they're
+// still in the game.
+class GameRoster {
+public:
+    void Clear() { players_.clear(); }
+    // now: the tab list. Returns the whole roster, by name.
+    std::vector<stats::LobbyPlayer> See(const std::vector<stats::LobbyPlayer>& now);
+    bool Away(const std::string& name) const;  // in the game, but not in the last list
+
+private:
+    struct Seen {
+        std::string uuid;
+        int times = 0;
+        bool here = false;
+    };
+    std::map<std::string, Seen> players_;
+};
 
 }  // namespace goose::chat

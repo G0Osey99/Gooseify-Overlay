@@ -58,6 +58,7 @@ void DrawOverlay(bool menuOpen) {
         r.letter = sampled ? sample::TeamLetterOf(s.name) : game::TeamLetter(s.name);
         r.self = !self.empty() && s.name == self;
         r.seen = sampled ? (s.name == "Larkspur_" ? 4 : 0) : s.state == stats::State::Nicked ? 0 : encounters::TimesBefore(s.name, s.uuid, server);
+        r.away = sampled ? s.name == sample::Away() : chat::Away(s.name);
         rows.push_back(r);
     }
     columns::Sort(rows, Cfg().overlaySort, now);
@@ -98,6 +99,7 @@ void DrawOverlay(bool menuOpen) {
                 if (ImGui::IsMouseClicked(1)) 
                     OpenNoteEditor(r.s->name, r.s->state == stats::State::Ok ? r.s->uuid : "", r.s->state == stats::State::Nicked);
             }
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (r.away ? 0.5f : 1.f));
             columns::TeamStripe(r.team);
             if (r.letter) {  // the team's letter as well as its colour, as in the game's tab list
                 ImGui::PushFont(FontFor(Font().hudStrong));
@@ -110,6 +112,7 @@ void DrawOverlay(bool menuOpen) {
             if (r.self) ImGui::PopFont();
             else if (menuOpen && !sampled && ImGui::IsItemHovered()) ImGui::SetTooltip("Right-click to write a note");
             columns::DrawCells(r, cols, now, menuOpen);
+            ImGui::PopStyleVar();
         }
         ImGui::EndTable();
     }

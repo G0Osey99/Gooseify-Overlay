@@ -6,6 +6,7 @@
 #include <regex>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -76,14 +77,21 @@ struct TeamMark {
     char color = 0;   // section-sign colour code
     char letter = 0;  // the letter Hypixel puts before the name (R, B, G, Y...)
 };
-std::unordered_map<std::string, TeamMark> g_teams;  // name -> team, from the last TabPlayers
+std::unordered_map<std::string, TeamMark> g_teams;  // name -> team, this game
+
+chat::Sidebar g_sidebar;  // as last read
 
 chat::TeamRoster g_roster;  // everyone who has had a team this game
+
+// Someone who is dead has left the list, or has no team in it, but still belongs to theirs.
+void Mark(const std::string& name, TeamMark mark) {
+    TeamMark& had = g_teams[name];
+    if (mark.letter || !had.letter) had = mark;
+}
 
 // shops: there may be shop NPCs in the list, to be left out.
 std::vector<stats::LobbyPlayer> TabPlayers(JNIEnv* env, bool shops) {
     std::vector<stats::LobbyPlayer> names;
-    g_teams.clear();
     if (!Has(getNetHandler) || !Has(getPlayerInfoMap) || !Has(getGameProfile) || !Has(profileName)) return names;
     jobject net = env->CallObjectMethod(g_mc, g_meth[getNetHandler]);
     if (Failed(env) || !net) return names;
@@ -119,7 +127,7 @@ std::vector<stats::LobbyPlayer> TabPlayers(JNIEnv* env, bool shops) {
                         mark = {chat::TeamColorCode(formatted), chat::TeamLetter(formatted)};
                     }
                 }
-                g_teams[s] = mark;
+                Mark(s, mark);
                 if (shops) g_roster.See(s, mark.letter);
             }
             std::string uuid;
@@ -162,6 +170,8 @@ bool IsGamePlayer(const std::string& name, const std::string& formatted) {
     return chat::CurrentPlace() != chat::Place::Game || g_roster.IsPlayer(name, chat::TeamLetter(formatted), session::Self());
 }
 
+const chat::Sidebar& LastSidebar() { return g_sidebar; }
+
 void UpdatePlace(JNIEnv* env) {
     if (!PlaceSupported()) return;
     const ULONGLONG now = GetTickCount64();
@@ -175,7 +185,21 @@ void UpdatePlace(JNIEnv* env) {
     static std::unordered_set<std::string> seenTitles;  // logged once each, to check the wording
     if (!title.empty() && seenTitles.size() < 30 && seenTitles.insert(title).second) GLOG("sidebar title: %s", title.c_str());
     LogDuel(sidebar, lines);
-    chat::SetPlace(place, sidebar.serverId, sidebar.mode, sidebar.duel);
+    if (sidebar.foreign && g_sidebar.foreign) {
+        static bool told = false;
+        if (!std::exchange(told, true)) {
+            PrintChat("Hypixel isn't in English here, and Gooseify only reads English. Change it with /language.");
+            GLOG("the sidebar isn't in English");
+        }
+    }
+    g_sidebar = sidebar;
+    static std::string teamsServer;  // where g_teams is from
+    if (place == chat::Place::Hub || place == chat::Place::Pregame || (!sidebar.serverId.empty() && sidebar.serverId != teamsServer)) {
+        g_teams.clear();
+        g_roster.Clear();
+        teamsServer = sidebar.serverId;
+    }
+    chat::SetPlace(place, sidebar.serverId, sidebar.mode, sidebar.duel, sidebar.teamMode);
     // For a moment after the game starts the tab list still holds the scrambled pregame names
     // (random 10-character names); wait for the real ones before using it.
     // Once none of the names the game started with is left (yours isn't scrambled, so one may stay),
@@ -185,7 +209,6 @@ void UpdatePlace(JNIEnv* env) {
     if (place != chat::Place::Game) {
         gameSince = 0;
         startNames.clear();
-        g_roster.Clear();
     } else {
         // Bed Wars, and its duels: the only games with shop NPCs, and a letter on every player.
         const bool shops = sidebar.mode == stats::GameMode::Bedwars || std::string(stats::DuelId(sidebar.duel)) == "bedwars";

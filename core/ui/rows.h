@@ -16,6 +16,7 @@ struct Row {
     char letter = 0;   // the team's letter, drawn before the name so the team isn't colour alone
     bool self = false;
     int seen = 0;      // earlier games together
+    bool away = false; // dead, watching or gone: still in the game, not in its tab list
 };
 
 // Sorts by order (Config::overlaySort): 0 team, 1 the mode's ratio, 2 stars (wins in Duels), 3 tagged

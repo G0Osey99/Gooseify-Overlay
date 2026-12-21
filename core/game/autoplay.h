@@ -5,7 +5,7 @@
 // turned on in the menu. Everything here is thread-safe; Tick runs on the game thread.
 namespace goose::autoplay {
 
-void GameStarted();    // "Protect your bed..." line
+void GameStarted();    // "Protect your bed..." line; in SkyWars and Duels, pregame lobby to game
 void GameEnded();      // the end-of-game summary
 void Eliminated();     // "You have been eliminated!"
 void LeftServer();     // "Sending you to ..." line: whatever was pending is for the old server

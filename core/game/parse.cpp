@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <regex>
 #include <unordered_set>
 
@@ -24,13 +25,17 @@ std::string StripColors(const std::string& s) {
 // Covers "[150✫] [MVP+] Name: hi", "Party > [VIP] Name: hi", "Guild > Name [TAG]: hi", "From [MVP+] Name: hi".
 std::string ChatSender(const std::string& plain) {
     static const std::regex re(
-        R"(^(?:(?:Party|Guild|Officer) > |From |To )?((?:\[[^\]]+\] )*)([A-Za-z0-9_]{1,16})(?: \[[^\]]+\])?: )");
+        R"(^(?:(?:Party|Guild|Officer|Team|TEAM) > |From |To )?((?:\[[^\]]+\] )*)([A-Za-z0-9_]{1,16})(?: \[[^\]]+\])?: )");
     std::smatch m;
     if (!std::regex_search(plain, m, re)) return {};
     if (m[1].str().find("[NPC]") != std::string::npos) return {};
     // Server lines shaped like chat ("ONLINE: a, b" from /who, "Tip: ...").
     static const std::unordered_set<std::string> kServerWords = {"ONLINE", "Tip", "TIP", "Note", "NOTE", "Warning",
-                                                                 "WARNING", "Hint", "Reminder", "Objective"};
+                                                                 "WARNING", "Hint", "Reminder", "Objective",
+                                                                 "Winner", "Winners", "WINNER", "Kills", "Leader", "Team", "Teams",
+                                                                 "Discord", "Website", "Store", "Forums", "Map", "Mode", "Players",
+                                                                 "Server", "Time", "Rewards", "Damage", "Health", "Moderators",
+                                                                 "Members", "Reason", "Link", "Click", "Friends", "https", "http"};
     if (m[1].length() == 0 && kServerWords.count(m[2].str())) return {};
     return m[2].str();
 }
@@ -68,12 +73,16 @@ Sidebar ReadSidebar(const std::vector<std::string>& lines, const std::string& ti
     static const std::regex idLine(R"(^\d\d/\d\d/\d\d\s+([A-Za-z0-9]+))");
     Sidebar out;
     if (lines.empty()) return out;
+    static const std::regex anyTeam(R"(^[A-Z] ?[^:0-9]{2,16}: ?)"), counted(R"(^[^:]{3,16}: ?\d+/(\d+)$)");
     bool teams = false, players = false, map = false;  // Bed Wars' teams; "Players: 3/8"; "Map: Lighthouse"
+    int most = 0, like = 0;  // the most players the lobby takes; lines shaped like a team's in any language
     bool left = false, opponent = false, clock = false, streaks = false;
     std::string modeLine;
     for (const auto& l : lines) {
         std::smatch m;
-        if (std::regex_search(l, team)) teams = true;
+        if (std::regex_search(l, team)) teams = true, ++out.teams;
+        like += std::regex_search(l, anyTeam) && l.size() > 1 && l[1] == ' ';
+        if (std::regex_match(l, m, counted)) most = std::atoi(m[1].str().c_str());
         if (out.serverId.empty() && std::regex_search(l, m, idLine)) out.serverId = m[1].str();
         std::string s = l;
         std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
@@ -86,12 +95,20 @@ Sidebar ReadSidebar(const std::vector<std::string>& lines, const std::string& ti
         clock |= starts("time left");
         streaks |= starts("overall winstreak") || starts("mode winstreak");
         if (starts("mode: ")) modeLine = s.substr(6);
+        // The next event says which tiers the generators are at.
+        static const struct {
+            const char* event;
+            int diamond, emerald;
+        } kEvents[] = {{"diamond ii in", 1, 1}, {"emerald ii in", 2, 1}, {"diamond iii in", 2, 2}, {"emerald iii in", 3, 2},
+                       {"bed gone in", 3, 3},   {"sudden death in", 3, 3}, {"game end in", 3, 3}};
+        for (const auto& e : kEvents)
+            if (starts(e.event)) out.diamondTier = e.diamond, out.emeraldTier = e.emerald;
     }
     auto titled = [&](const char* with) { return title.find(with) != std::string::npos; };
     const int duel = stats::DuelTypeFrom(modeLine);
     const bool bedwars = titled("BED WARS"), skywars = titled("SKYWARS") || titled("SKY WARS");
     // A duel's title is DUELS or its type's ("SUMO"); its lines then say "Mode: Sumo Duel".
-    if (titled("DUEL") || streaks || modeLine.find("duel") != std::string::npos || (duel && !bedwars && !skywars)) {
+    if (titled("DUEL") || streaks || modeLine.find("duel") != std::string::npos || (duel && (title.empty() || stats::DuelTypeFrom(title)) && !bedwars && !skywars)) {
         out.mode = GameMode::Duels;
         out.duel = duel ? duel : stats::DuelTypeFrom(title);
         out.place = players && map                                        ? Place::Pregame
@@ -103,6 +120,8 @@ Sidebar ReadSidebar(const std::vector<std::string>& lines, const std::string& ti
     } else {
         const bool ours = bedwars || title.empty();
         out.place = ours && teams ? Place::Game : ours && players && map ? Place::Pregame : Place::Hub;
+        out.teamMode = out.place == Place::Pregame && (modeLine.empty() ? most > 8 : modeLine.find("solo") == std::string::npos);
+        out.foreign = bedwars && out.place == Place::Hub && !players && like >= 2;
     }
     return out;
 }
@@ -129,17 +148,79 @@ bool TrapWentOff(const std::string& lower) {
 }
 
 std::string TrapName(const std::string& lower) {
-    // The four traps from the upgrades shop.
+    // The traps from the upgrades shop, by all the names they've had.
     static const std::pair<const char*, const char*> kTraps[] = {
         {"it's a trap", "It's a Trap! (blindness and slowness)"},
         {"counter-offensive", "Counter-Offensive Trap (your team gets speed)"},
         {"alarm", "Alarm Trap (invisible players revealed)"},
         {"miner fatigue", "Miner Fatigue Trap"},
+        {"blindness trap", "Blindness Trap"},
+        {"reveal", "Reveal Trap (the intruder is shown to you)"},
     };
     std::string which;
     for (const auto& [key, name] : kTraps)
         if (lower.find(key) != std::string::npos) which = name;
     return which;
+}
+
+std::string TrapSetOffBy(const std::string& plain) {
+    static const std::regex re(R"(set off by (\w[\w ]{0,40}?) ?!)", std::regex::icase);
+    std::smatch m;
+    return std::regex_search(plain, m, re) ? m[1].str() : std::string();
+}
+
+bool ServerLine(const std::string& plain) {
+    static const std::regex castle(R"(^(?:Red|Blue|Green|Yellow|Aqua|White|Pink|Gray) Bed: [^:]*$)");  // Castle names the bed first
+    return plain.find(": ") == std::string::npos || std::regex_match(plain, castle);
+}
+
+bool DuelEnded(const std::string& plain) {
+    static const std::regex summary(R"(^ *[A-Za-z' ]*Duels? - \d+:\d\d(?:\.\d+)? *$)");
+    return ServerLine(plain) && (plain.find("WINNER!") != std::string::npos || std::regex_match(plain, summary));
+}
+
+std::string ShortServer(const std::string& s) {
+    return s.rfind("mini", 0) == 0 ? "m" + s.substr(4) : s.rfind("mega", 0) == 0 ? "M" + s.substr(4) : s;
+}
+
+std::string FromLog(const std::string& raw) {
+    // Valid UTF-8 already?
+    bool utf8 = true;
+    for (size_t i = 0; i < raw.size() && utf8;) {
+        const unsigned char c = raw[i];
+        const size_t more = c < 0x80 ? 0 : c >= 0xC2 && c < 0xE0 ? 1 : c >= 0xE0 && c < 0xF0 ? 2 : c >= 0xF0 && c < 0xF5 ? 3 : 9;
+        utf8 = i + more < raw.size();
+        for (size_t k = 1; utf8 && k <= more; ++k) utf8 = ((unsigned char)raw[i + k] & 0xC0) == 0x80;
+        i += more + 1;
+    }
+    if (utf8) return raw;
+    std::string out;
+    for (const char ch : raw) {
+        const unsigned char c = ch;
+        if (c < 0x80) out += ch;
+        else out += (char)(0xC0 | c >> 6), out += (char)(0x80 | (c & 0x3F));
+    }
+    return out;
+}
+
+std::vector<stats::LobbyPlayer> GameRoster::See(const std::vector<stats::LobbyPlayer>& now) {
+    constexpr int kSure = 5;  // reads: a name gone before that was a placeholder from the start of the game
+    for (auto& [name, s] : players_) s.here = false;
+    for (const auto& p : now) {
+        Seen& s = players_[p.name];
+        s.here = true;
+        ++s.times;
+        if (!p.uuid.empty()) s.uuid = p.uuid;
+    }
+    std::erase_if(players_, [&](const auto& p) { return !p.second.here && p.second.times < kSure; });
+    std::vector<stats::LobbyPlayer> all;
+    for (const auto& [name, s] : players_) all.push_back({name, s.uuid});
+    return all;
+}
+
+bool GameRoster::Away(const std::string& name) const {
+    const auto it = players_.find(name);
+    return it != players_.end() && !it->second.here;
 }
 
 }  // namespace goose::chat

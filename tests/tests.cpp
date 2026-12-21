@@ -62,6 +62,19 @@ void ChatSenderTests() {
     CHECK_EQ(chat::ChatSender("[NPC] Bed Wars: welcome"), std::string());  // NPC
     CHECK_EQ(chat::ChatSender("Someone has joined (3/8)!"), std::string());
     CHECK_EQ(chat::ChatSender("Protect your bed and destroy the enemy beds."), std::string());
+    for (const char* line : {"Winner: Red", "Winners: Bob, Al", "Kills: 3", "Leader: [MVP+] X", "Discord: https://x", "Team: hi"})
+        CHECK_EQ(chat::ChatSender(line), std::string());
+    CHECK_EQ(chat::ChatSender("TEAM > [RED] [VIP] Bob: hi"), std::string("Bob"));
+    CHECK_EQ(chat::ChatSender("[SHOUT] [RED] [MVP+] Dog: hi"), std::string("Dog"));
+    // A server line isn't something a player typed.
+    CHECK(chat::ServerLine("Red Bed: Reveal trap set off by Bob from Blue team!"));
+    CHECK(!chat::ServerLine("[RED] Bed: Reveal trap set off by Bob"));
+    CHECK(chat::DuelEnded("                 Sumo Duel - 00:27"));
+    CHECK(!chat::DuelEnded("[MVP+] Bob: WINNER!"));
+    CHECK_EQ(chat::ShortServer("mini12A"), std::string("m12A"));
+    // latest.log in Windows' own code page, and in UTF-8.
+    CHECK_EQ(chat::StripColors(chat::FromLog("\xA7" "bHi")), std::string("Hi"));
+    CHECK_EQ(chat::FromLog("\xC2\xA7" "bH\xC3\xA9"), std::string("\xC2\xA7" "bH\xC3\xA9"));
 }
 
 void PartyInviteTests() {
@@ -123,6 +136,19 @@ void SidebarTitleTests() {
     CHECK(ReadSidebar(game, "BED WARS").place == Place::Game);
     CHECK(ReadSidebar(game, "BED WARS").mode == GameMode::Bedwars);
     CHECK(ReadSidebar(pregame, "MURDER MYSTERY").place == Place::Hub);  // a game Gooseify doesn't cover
+    // Its modes can be named like a duel's.
+    const auto classic = ReadSidebar({"12/21/26 m1A", "Map: Tomb", "Players: 3/16", "Mode: Classic"}, "MURDER MYSTERY");
+    CHECK(classic.place == Place::Hub && classic.mode != GameMode::Duels);
+    CHECK(ReadSidebar({"Map: X", "Players: 3/16", "Mode: Capture the Flag"}, "WARLORDS").mode != GameMode::Duels);
+    // The generators' tiers, from the next event.
+    const auto later = ReadSidebar({"Emerald III in 2:10", "R Red: 1", "B Blue: 1", "G Green: 1", "Y Yellow: 1"}, "BED WARS");
+    CHECK(later.diamondTier == 3 && later.emeraldTier == 2 && later.teams == 4);
+    CHECK(ReadSidebar({"Diamond II in 5:59", "R Red: 1"}, "BED WARS").diamondTier == 1);
+    CHECK(!ReadSidebar({"Map: X", "Players: 3/8", "Mode: Solo"}, "BED WARS").teamMode);
+    CHECK(ReadSidebar({"Map: X", "Players: 3/16", "Mode: Doubles"}, "BED WARS").teamMode);
+    // Hypixel in German.
+    CHECK(ReadSidebar({"21/12/26 m1A", "R Rot: ", "B Blau: ", "G Grn: "}, "BED WARS").foreign);
+    CHECK(!ReadSidebar({"12/21/26 L4C", "Level: 120", "Progress: 900/5k", "Tickets: 12/75"}, "BED WARS").foreign);
     CHECK_EQ(ReadSidebar(pregame, "MURDER MYSTERY").serverId, std::string("m181CJ"));
     CHECK(chat::PrivateChat("Party > [VIP] Some_Guy: hi"));
     CHECK(!chat::PrivateChat("[MVP+] Notch: From here"));
@@ -410,6 +436,10 @@ void TrapTests() {
     CHECK(!chat::TrapWentOff("trap queue: 1/3"));
     CHECK_EQ(chat::TrapName("your miner fatigue trap was set off"), std::string("Miner Fatigue Trap"));
     CHECK_EQ(chat::TrapName("trap triggered!"), std::string());
+    CHECK_EQ(chat::TrapName("your blindness trap has been set off!"), std::string("Blindness Trap"));
+    CHECK(chat::TrapName("it's a trap! (blindness and slowness) was set off").find("It's a Trap") == 0);
+    CHECK_EQ(chat::TrapSetOffBy("Reveal trap set off by Red team!"), std::string("Red team"));
+    CHECK_EQ(chat::TrapSetOffBy("Your Alarm Trap has been set off!"), std::string());
 }
 
 void TeamColorTests() {

@@ -160,6 +160,12 @@ void ClearPendingTags(JNIEnv* env) {
 }  // namespace
 
 void PollChat(JNIEnv* env) {
+    // Called every frame, so a long gap is the game hanging, as it does when it loads a world.
+    static ULONGLONG last = 0, stalledUntil = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (last && now - last > 300) stalledUntil = now + 1000;
+    last = now;
+    chat::SetStalled(now < stalledUntil);
     jobject chatGui = ChatGui(env);
     if (!chatGui) return;
     jobject lines = env->GetObjectField(chatGui, g_fld[chatLines]);

@@ -104,7 +104,7 @@ void CheckTaggedPlayers() {
     const unsigned long long now = GetTickCount64();
     if (now - last < 1000) return;
     last = now;
-    if (const std::string s = chat::Server(); s != server) {
+    if (const std::string s = chat::CurrentGameKey(); s != server) {
         server = s;
         told.clear();
     }

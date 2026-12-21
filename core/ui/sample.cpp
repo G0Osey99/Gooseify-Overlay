@@ -31,6 +31,7 @@ std::vector<std::string> LobbyNames() {
 }
 
 std::string Self() { return kRows[0].name; }
+std::string Away() { return "EmberVale"; }
 
 char TeamLetterOf(const std::string& name) {
     for (const auto& r : kRows)

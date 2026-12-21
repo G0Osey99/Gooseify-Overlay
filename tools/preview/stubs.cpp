@@ -51,6 +51,7 @@ std::string ModeName(const std::string&) { return "Doubles"; }
 namespace goose::chat {
 std::string CurrentGameKey() { return "m181CJ"; }
 Place CurrentPlace() { return Place::Game; }
+bool Away(const std::string&) { return false; }
 stats::GameMode g_mode = stats::GameMode::Bedwars;
 int g_duel = 0;
 stats::GameMode CurrentMode() { return g_mode; }

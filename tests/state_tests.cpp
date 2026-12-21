@@ -106,6 +106,8 @@ Place CurrentPlace() { return g_place; }
 stats::GameMode CurrentMode() { return g_gameMode; }
 int CurrentDuel() { return 0; }
 std::string CurrentGameKey() { return "m1A"; }
+bool GameHere() { return g_place == Place::Game; }
+bool TeamMode() { return false; }
 }
 namespace goose::game {
 bool ChatReadable() { return true; }

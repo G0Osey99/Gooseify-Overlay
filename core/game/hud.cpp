@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <iterator>
 #include <map>
 #include <string>
@@ -11,6 +12,7 @@
 #include <windows.h>
 
 #include "game/chat.h"
+#include "game/generators.h"
 #include "notify.h"
 #include "util/log.h"
 
@@ -65,47 +67,7 @@ ULONGLONG g_effectsReadAt = 0;             // when that read was
 ULONGLONG g_gameSince = 0;                 // when this game's HUD reads started
 bool g_loggedStands = false;               // logged this game's floating text names yet
 
-// The server only sends a generator's floating text while you're near it, so each kind's last
-// reading is kept and counted on from when you walk away. All generators of a kind share a timer.
-struct GenMemory {
-    int seconds = -1;   // last reading
-    ULONGLONG at = 0;   // when
-    int interval = 0;   // seconds between spawns, learned when the timer wraps; 0 = not seen yet
-    std::string tier;
-};
-GenMemory g_memDiamond, g_memEmerald;
-
-// Hypixel's spawn intervals by tier, used until a wrap has been seen.
-int DefaultInterval(bool diamond, const std::string& tier) {
-    const int t = tier == "III" ? 2 : tier == "II" ? 1 : 0;
-    static const int kDiamond[] = {30, 23, 12}, kEmerald[] = {65, 50, 35};
-    return diamond ? kDiamond[t] : kEmerald[t];
-}
-
-void RememberOrEstimate(Generator& g, GenMemory& m, bool diamond, ULONGLONG now) {
-    if (g.count > 0 && g.seconds >= 0) {
-        if (m.seconds >= 0 && now - m.at < 5000 && g.seconds > m.seconds + 2) {  // wrapped: a spawn just happened
-            // Count the seconds since the last reading too, in case the wrap happened out of range.
-            m.interval = g.seconds + (int)((now - m.at) / 1000) - m.seconds + 1;
-            for (const char* t : {"I", "II", "III"})  // snap to a known interval if it's within a second or two
-                if (std::abs(DefaultInterval(diamond, t) - m.interval) <= 2) m.interval = DefaultInterval(diamond, t);
-        }
-        if (!g.tier.empty() && g.tier != m.tier) {
-            if (!m.tier.empty()) m.interval = 0;  // tier went up: relearn
-            m.tier = g.tier;
-        }
-        m.seconds = g.seconds;
-        m.at = now;
-        return;
-    }
-    if (m.seconds < 0) return;  // never seen this game
-    const int interval = m.interval > 0 ? m.interval : DefaultInterval(diamond, m.tier);
-    long long left = m.seconds - (long long)((now - m.at) / 1000);
-    if (left < 0) left = ((left % interval) + interval) % interval;
-    g.seconds = (int)left;
-    g.tier = m.tier;
-    g.estimated = true;
-}
+GeneratorClock g_diamondClock{true}, g_emeraldClock{false};
 
 const char* PotionName(int id) {
     static const char* const kNames[] = {"",           "Speed",         "Slowness",        "Haste",
@@ -257,8 +219,8 @@ void UpdateGameHud(JNIEnv* env) {
         if (g_hud.inGame) {
             g_hud = {};
             g_effectsBefore.clear();  // the next game starts fresh, not diffed against this one
-            g_memDiamond = {};
-            g_memEmerald = {};
+            g_diamondClock.Reset();
+            g_emeraldClock.Reset();
         }
         return;
     }
@@ -278,8 +240,9 @@ void UpdateGameHud(JNIEnv* env) {
     }
     if (chat::CurrentMode() == stats::GameMode::Bedwars) {
         ReadGenerators(env, world);
-        RememberOrEstimate(g_hud.diamond, g_memDiamond, true, now);
-        RememberOrEstimate(g_hud.emerald, g_memEmerald, false, now);
+        const chat::Sidebar& sidebar = LastSidebar();
+        g_diamondClock.Update(g_hud.diamond, sidebar.diamondTier, sidebar.teams <= 4, now);
+        g_emeraldClock.Update(g_hud.emerald, sidebar.emeraldTier, sidebar.teams <= 4, now);
     }
     ReadEffects(env, now);
     env->PopLocalFrame(nullptr);

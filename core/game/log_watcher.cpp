@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "game/chat.h"
+#include "game/parse.h"
 #include "util/log.h"
 #include "util/threads.h"
 #include "util/crash.h"
@@ -50,17 +51,35 @@ fs::path FindLog() {
     std::error_code dirEc;
     for (const auto& profile : fs::directory_iterator(home / L".lunarclient" / L"profiles", dirEc))
         candidates.push_back(profile.path() / L"logs" / L"latest.log");
+    // Another launcher's log may be there too, even newer than this game's. This game's own folder wins if
+    // it has a log written since the game started; then any written since; then the newest.
+    FILETIME started{}, unused{};
+    GetProcessTimes(GetCurrentProcess(), &started, &unused, &unused, &unused);
+    auto number = [](const FILETIME& t) { return (ULONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime; };
     fs::path best;
-    fs::file_time_type bestTime{};
+    ULONGLONG bestTime = 0;
     for (const auto& p : candidates) {
-        std::error_code ec;
-        auto t = fs::last_write_time(p, ec);
-        if (!ec && (best.empty() || t > bestTime)) {
+        WIN32_FILE_ATTRIBUTE_DATA info{};
+        if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &info)) continue;
+        const ULONGLONG written = number(info.ftLastWriteTime);
+        if (&p == &candidates[0] && written >= number(started)) return p;
+        if (best.empty() || written > bestTime) {
             best = p;
-            bestTime = t;
+            bestTime = written;
         }
     }
     return best;
+}
+
+HANDLE Open(const fs::path& path) {
+    return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+
+bool SameFile(HANDLE a, HANDLE b) {
+    BY_HANDLE_FILE_INFORMATION x{}, y{};
+    return GetFileInformationByHandle(a, &x) && GetFileInformationByHandle(b, &y) && x.dwVolumeSerialNumber == y.dwVolumeSerialNumber &&
+           x.nFileIndexHigh == y.nFileIndexHigh && x.nFileIndexLow == y.nFileIndexLow;
 }
 
 void HandleLine(const std::string& raw) {
@@ -68,7 +87,7 @@ void HandleLine(const std::string& raw) {
     size_t at = raw.find(tag);
     if (at == std::string::npos) return;
     // Once the game's own chat is readable (M3), the log is only a fallback.
-    if (chat::CurrentSource() == chat::Source::Log) chat::OnMessage(raw.substr(at + tag.size()));
+    if (chat::CurrentSource() == chat::Source::Log) chat::OnMessage(chat::FromLog(raw.substr(at + tag.size())));
 }
 
 void Loop() {
@@ -78,16 +97,38 @@ void Loop() {
     std::string partial;
     ULONGLONG lastSearch = 0;
 
+    auto readNew = [&] {
+        if (file == INVALID_HANDLE_VALUE) return;
+        LARGE_INTEGER size{};
+        GetFileSizeEx(file, &size);
+        if (size.QuadPart < offset) offset = 0;  // the game started a new log
+        while (size.QuadPart > offset) {
+            char buf[16384];
+            LARGE_INTEGER pos{};
+            pos.QuadPart = offset;
+            SetFilePointerEx(file, pos, nullptr, FILE_BEGIN);
+            DWORD want = (DWORD)std::min<LONGLONG>(sizeof buf, size.QuadPart - offset), got = 0;
+            if (!ReadFile(file, buf, want, &got, nullptr) || got == 0) break;
+            offset += got;
+            partial.append(buf, got);
+            size_t nl;
+            while ((nl = partial.find('\n')) != std::string::npos) {
+                HandleLine(partial.substr(0, nl));
+                partial.erase(0, nl + 1);
+            }
+        }
+    };
+
     while (g_running) {
-        // Look for a newer log every 10 s (the player may switch instances).
+        // Look for a newer log every 10 s: you may have switched instances, and at midnight the game
+        // moves its log away and starts another under the same name.
         if (GetTickCount64() - lastSearch > 10000) {
             lastSearch = GetTickCount64();
-            fs::path found = FindLog();
-            if (!found.empty() && found != path) {
+            const fs::path found = FindLog();
+            if (!found.empty() && (found != path || file == INVALID_HANDLE_VALUE)) {
                 if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
                 path = found;
-                file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                file = Open(path);
                 LARGE_INTEGER size{};
                 if (file != INVALID_HANDLE_VALUE) GetFileSizeEx(file, &size);
                 offset = size.QuadPart;  // only new lines from here on
@@ -95,29 +136,21 @@ void Loop() {
                 std::lock_guard lock(g_mu);
                 g_activePath = paths::Narrow(path.wstring());
                 GLOG("following %s", g_activePath.c_str());
-            }
-        }
-
-        if (file != INVALID_HANDLE_VALUE) {
-            LARGE_INTEGER size{};
-            GetFileSizeEx(file, &size);
-            if (size.QuadPart < offset) offset = 0;  // the game started a new log
-            while (size.QuadPart > offset) {
-                char buf[16384];
-                LARGE_INTEGER pos{};
-                pos.QuadPart = offset;
-                SetFilePointerEx(file, pos, nullptr, FILE_BEGIN);
-                DWORD want = (DWORD)std::min<LONGLONG>(sizeof buf, size.QuadPart - offset), got = 0;
-                if (!ReadFile(file, buf, want, &got, nullptr) || got == 0) break;
-                offset += got;
-                partial.append(buf, got);
-                size_t nl;
-                while ((nl = partial.find('\n')) != std::string::npos) {
-                    HandleLine(partial.substr(0, nl));
-                    partial.erase(0, nl + 1);
+            } else if (!found.empty()) {
+                const HANDLE now = Open(path);
+                if (now != INVALID_HANDLE_VALUE && !SameFile(now, file)) {
+                    readNew();  // the old one's last lines
+                    CloseHandle(file);
+                    file = now;
+                    offset = 0;
+                    partial.clear();
+                    GLOG("the game started a new log");
+                } else if (now != INVALID_HANDLE_VALUE) {
+                    CloseHandle(now);
                 }
             }
         }
+        readNew();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);

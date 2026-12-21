@@ -103,6 +103,7 @@ add_library(gooseify_core SHARED
   core/game/sidebar.cpp
   core/game/tablist.cpp
   core/game/hud.cpp
+  core/game/generators.cpp
   core/game/log_watcher.cpp
   core/render/hook.cpp
   core/ui/theme.cpp
@@ -187,4 +188,18 @@ if(GOOSE_TESTS)
   target_compile_definitions(gooseify_state_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
   target_link_libraries(gooseify_state_tests PRIVATE nlohmann_json::nlohmann_json)
   add_test(NAME state COMMAND gooseify_state_tests)
+
+  # Chat, the sidebar and the tab list as they come in, and what's sent because of them.
+  add_executable(gooseify_chat_tests
+    tests/chat_tests.cpp
+    core/game/autoplay.cpp
+    core/game/chat.cpp
+    core/game/generators.cpp
+    core/game/parse.cpp
+    core/stats/calc.cpp
+    core/stats/modes.cpp)
+  target_include_directories(gooseify_chat_tests PRIVATE core)
+  target_compile_definitions(gooseify_chat_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+  target_link_libraries(gooseify_chat_tests PRIVATE nlohmann_json::nlohmann_json)
+  add_test(NAME chat COMMAND gooseify_chat_tests)
 endif()

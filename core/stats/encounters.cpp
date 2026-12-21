@@ -1,4 +1,5 @@
 #include "stats/encounters.h"
+#include "game/parse.h"
 
 #include <algorithm>
 #include <atomic>
@@ -33,9 +34,7 @@ std::string Lower(std::string s) {
 }
 
 // One name for a server: chat says "mini12A" and "mega3B" where the sidebar says "m12A" and "M3B".
-std::string ServerId(const std::string& s) {
-    return s.rfind("mini", 0) == 0 ? "m" + s.substr(4) : s.rfind("mega", 0) == 0 ? "M" + s.substr(4) : s;
-}
+std::string ServerId(const std::string& s) { return chat::ShortServer(s); }
 
 struct Kept : Entry {
     int added = 0;       // games counted since the last save
