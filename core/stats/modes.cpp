@@ -82,6 +82,11 @@ GameMode ModeFromId(const std::string& id) {
     return id == "skywars" ? GameMode::SkyWars : id == "duels" ? GameMode::Duels : GameMode::Bedwars;
 }
 
+std::string Title(const Playing& p) {
+    return p.mode == GameMode::Duels && p.duel ? std::string(DuelName(p.duel)) + " Duels" : Name(p.mode);
+}
+const char* RatioName(GameMode m) { return m == GameMode::SkyWars ? "KDR" : m == GameMode::Duels ? "WLR" : "FKDR"; }
+
 const char* DuelId(int type) { return At(type).id; }
 const char* DuelName(int type) { return At(type).name; }
 

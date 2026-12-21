@@ -60,6 +60,10 @@ std::vector<stats::PlayerStats> Lobby() {
         s.beds = r.wins * 2;
         s.bedsLost = r.losses + r.wins / 3;
         s.pingAvg = r.ping;
+        // SkyWars and Duels, on their own scales: levels in the tens, more even fights.
+        s.sky.stars = r.stars / 14 + 3;
+        s.sky.all = {r.wins / 2, r.losses * 5, r.finals * 2 / 3, r.finalDeaths * 5 / 4};
+        for (int t = 0; t < stats::kDuelTypes; ++t) s.duels.types[t] = {r.wins / (t ? 2 : 1), r.losses * 2 / (t ? 3 : 1), r.finals / 2, r.losses, r.ws, r.ws < 0 ? -1 : r.ws + 9};
         s.fetchedAt = 1;
         out.push_back(s);
     }

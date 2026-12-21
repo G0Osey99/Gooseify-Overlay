@@ -6,6 +6,7 @@
 #include "game/chat.h"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "ui/columns.h"
 #include "ui/hud.h"
 #include "ui/overlay_gate.h"
 #include "ui/screens.h"
@@ -33,6 +34,7 @@ void Draw(bool menuOpen, bool overlayKeyDown) {
             ClearMenuSearch();
     }
     if (!menuOpen && hud::Editing()) hud::SetEditing(false);  // closing the menu ends editing
+    if (!menuOpen) columns::ShowPlayed();
     const bool editing = hud::Editing();
     if (editing) hud::EditorBackdrop();
     if (Cfg().tabMode == 2 && !editing) DrawTabList();

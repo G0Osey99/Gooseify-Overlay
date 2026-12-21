@@ -243,6 +243,18 @@ void ConfigTests() {
         CHECK(saved()["hypixelApiKey"].get<std::string>().rfind("dpapi:", 0) == 0);
     }
     CHECK(!Config{}.bordicWinstreak);
+
+    // Each mode's columns and colour steps are kept; a config from before M8 gets the defaults.
+    std::ofstream(Folder() / "config.json") << R"({"overlayColumns": ["fkdr"], "duelsColumns": ["wlr", "best"], "wlrSteps": [4, 1, 2, 3]})";
+    Cfg() = {};
+    LoadConfig();
+    CHECK(Cfg().skywarsColumns == Config{}.skywarsColumns);
+    CHECK(Cfg().overlayColumns == std::vector<std::string>{"fkdr"});
+    SaveConfig();
+    Cfg() = {};
+    LoadConfig();
+    CHECK((Cfg().duelsColumns == std::vector<std::string>{"wlr", "best"}));
+    CHECK(Cfg().wlrSteps[0] == 1 && Cfg().wlrSteps[3] == 4);
 }
 
 // Runs autoplay's per-frame tick for a while; true once `line` has been sent.

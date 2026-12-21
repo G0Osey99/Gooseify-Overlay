@@ -301,11 +301,38 @@ void RowTests() {
     const auto teams = Teams(duos);
     CHECK_EQ(teams.size(), (size_t)2);
     CHECK_EQ(teams[0].letter, 'B');
-    CHECK_EQ(teams[0].fkdr, 9.0);  // the nick isn't in the average
+    CHECK_EQ(teams[0].ratio, 9.0);  // the nick isn't in the average
     CHECK_EQ(teams[0].known, 1);
-    CHECK_EQ(teams[1].fkdr, 5.0);
+    CHECK_EQ(teams[1].ratio, 5.0);
     CHECK(teams[1].self && !teams[0].self);
     CHECK(Teams({{&weak, nullptr, 'c', 'R'}, {&strong, nullptr, '9', 'B'}}).empty());  // solos
+
+    // Each mode by its own figures.
+    using stats::GameMode;
+    auto fighter = [](int skyKills, double skyStars, int bridgeWins, int losses) {
+        stats::PlayerStats s;
+        s.state = Ok;
+        s.sky.stars = skyStars;
+        s.sky.all = {0, 0, skyKills, 1};
+        s.duels.types[stats::DuelTypeFrom("bridge")] = {bridgeWins, losses, 0, 0};
+        return s;
+    };
+    const auto a = fighter(9, 5, 100, 100), b = fighter(2, 50, 60, 10);
+    auto first = [&](int by, stats::Playing now) {
+        std::vector<Row> rows = {{&a}, {&b}};
+        Sort(rows, by, now);
+        return rows[0].s == &a ? 'a' : 'b';
+    };
+    const stats::Playing sky{GameMode::SkyWars}, bridge{GameMode::Duels, stats::DuelTypeFrom("bridge")};
+    CHECK_EQ(first(1, sky), 'a');
+    CHECK_EQ(first(2, sky), 'b');
+    CHECK_EQ(first(1, bridge), 'b');
+    CHECK_EQ(first(2, bridge), 'a');
+    const std::vector<Row> doubles = {{&a, nullptr, 'a', 0, true}, {&b, nullptr, 'c'}, {&b, nullptr, 'c'}};
+    CHECK_EQ(Teams(doubles, bridge).at(0).ratio, 6.0);
+    CHECK(Teams(doubles, sky).empty());  // red is every enemy there, not a team
+    CHECK_EQ(stats::Title(bridge), std::string("Bridge Duels"));
+    CHECK_EQ(stats::Title({GameMode::Duels}), std::string("Duels"));
 }
 
 void TrapTests() {

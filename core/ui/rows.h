@@ -18,18 +18,18 @@ struct Row {
     int seen = 0;      // earlier games together
 };
 
-// Sorts by mode (Config::overlaySort): 0 team, 1 FKDR, 2 stars, 3 tagged first. Nicks come ahead of
-// known players, since they could be anyone; players without stats yet come last.
-void Sort(std::vector<Row>& rows, int mode);
+// Sorts by order (Config::overlaySort): 0 team, 1 the mode's ratio, 2 stars (wins in Duels), 3 tagged
+// first. Nicks come ahead of known players, since they could be anyone; players without stats yet come last.
+void Sort(std::vector<Row>& rows, int order, const stats::Playing& now = {});
 
 struct Team {
     char team = 0, letter = 0;
     int players = 0, known = 0;  // known: with stats, so in the average
-    double fkdr = 0;             // average of the known players'
+    double ratio = 0;            // average of the known players' (FKDR; WLR in Duels)
     bool self = false;           // yours
 };
 // The biggest threat first. Empty unless some team has more than one player: with teams of one it
-// would only repeat the table.
-std::vector<Team> Teams(const std::vector<Row>& rows);
+// would only repeat the table. Empty in SkyWars too, where every enemy has the same colour.
+std::vector<Team> Teams(const std::vector<Row>& rows, const stats::Playing& now = {});
 
 }  // namespace goose::ui::columns

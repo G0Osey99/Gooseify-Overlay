@@ -62,10 +62,17 @@ struct Config {
     // Player tables (core/ui/columns.cpp). Columns are listed in order; a column not listed is hidden.
     std::vector<std::string> overlayColumns{"seen", "stars", "fkdr", "mfkdr", "wlr", "finals", "wins", "ws", "tags"};
     std::vector<std::string> tabColumns{"hp", "stars", "fkdr", "mfkdr", "wlr", "ws", "ping", "tags"};
-    int overlaySort = 0;      // 0 by team, 1 by FKDR, 2 by stars, 3 tagged players first
+    std::vector<std::string> skywarsColumns{"seen", "stars", "kdr", "wlr", "wins", "tags"};  // the overlay in SkyWars
+    std::vector<std::string> skywarsTabColumns{"hp", "stars", "kdr", "wlr", "wins", "ping", "tags"};
+    std::vector<std::string> duelsColumns{"seen", "title", "wins", "wlr", "best", "tags"};
+    std::vector<std::string> duelsTabColumns{"hp", "title", "wins", "wlr", "best", "ping", "tags"};
+    int overlaySort = 0;      // 0 by team, 1 by the mode's ratio, 2 by stars (wins in Duels), 3 tagged players first
     bool compactRows = false;  // tighter rows in the overlay and tab list
     float fkdrSteps[4] = {1, 3, 5, 10};          // where FKDR's colour changes, low to high
     float starSteps[4] = {100, 300, 500, 1000};  // the same for stars
+    float kdrSteps[4] = {1, 2, 3, 5};            // SkyWars' KDR
+    float skyStarSteps[4] = {10, 25, 50, 100};   // and stars, which run lower than Bed Wars'
+    float wlrSteps[4] = {1, 2, 3, 5};            // Duels' WLR
 
     // HUD layout (core/ui/hud.cpp), keyed by HUD: "overlay", "session", "game", "quests", "notify".
     std::map<std::string, HudLayout> hudLayouts;

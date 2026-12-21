@@ -61,9 +61,10 @@ void ConsiderForTag(JNIEnv* env, jobject line, const std::string& text) {
 std::string ChatTag(const stats::PlayerStats& s) {
     const std::string dark = "\xC2\xA7" "8";
     if (s.state == stats::State::Nicked) return dark + "[" + "\xC2\xA7" "c" "NICK" + dark + "] " + "\xC2\xA7" "r";
-    char fkdr[32];
-    snprintf(fkdr, sizeof fkdr, "%.2f", s.Fkdr());
-    return dark + "[" + FkdrColor(s.Fkdr()) + fkdr + dark + "] " + "\xC2\xA7" "r";
+    const stats::Playing now = chat::NowPlaying();
+    char ratio[32];
+    snprintf(ratio, sizeof ratio, "%.2f", s.Ratio(now));
+    return dark + "[" + RatioColor(now.mode, s.Ratio(now)) + ratio + dark + "] " + "\xC2\xA7" "r";
 }
 
 void DropTag(JNIEnv* env, PendingTag& p) {

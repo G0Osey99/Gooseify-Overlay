@@ -60,6 +60,13 @@ int Step(double v, const float (&steps)[4]) {
 
 ImVec4 FkdrColor(double v) { return T().fkdr[Step(v, Cfg().fkdrSteps)]; }
 ImVec4 StarColor(double stars) { return T().stars[Step(stars, Cfg().starSteps)]; }
+ImVec4 RatioColor(stats::GameMode mode, double v) {
+    if (mode == stats::GameMode::Bedwars) return FkdrColor(v);
+    return T().fkdr[Step(v, mode == stats::GameMode::SkyWars ? Cfg().kdrSteps : Cfg().wlrSteps)];
+}
+ImVec4 StarColor(stats::GameMode mode, double stars) {
+    return mode == stats::GameMode::SkyWars ? T().stars[Step(stars, Cfg().skyStarSteps)] : StarColor(stars);
+}
 
 ImVec4 Rgb(unsigned c, float alpha) {
     return {((c >> 16) & 0xFF) / 255.f, ((c >> 8) & 0xFF) / 255.f, (c & 0xFF) / 255.f, alpha};

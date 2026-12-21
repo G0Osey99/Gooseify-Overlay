@@ -14,6 +14,15 @@ const char* Name(GameMode m);  // "Bed Wars"
 const char* Id(GameMode m);    // "bedwars", as saved in files
 GameMode ModeFromId(const std::string& id);  // Bed Wars for anything unknown
 
+// What is being played, and so which of a player's figures to show.
+struct Playing {
+    GameMode mode = GameMode::Bedwars;
+    int duel = 0;  // the duel type (DuelName) in Duels
+    bool operator==(const Playing&) const = default;
+};
+std::string Title(const Playing& p);          // "Bed Wars", "SkyWars", "Bridge Duels", "Duels"
+const char* RatioName(GameMode m);            // the ratio that says most in it: "FKDR", "KDR", "WLR"
+
 struct Record {
     int wins = 0, losses = 0, kills = 0, deaths = 0;
     int winstreak = -1, bestWinstreak = -1;  // -1: hidden, or the mode has none (SkyWars)

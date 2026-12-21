@@ -17,7 +17,7 @@ namespace {
 
 // Starting places, clear of the chat (bottom left) and the hotbar (bottom centre).
 const Spec kSpecs[Count] = {
-    {"overlay", "Bed Wars overlay", "Bed Wars", ICON_SWORDS, "Bed Wars", {0, 12, 12}},
+    {"overlay", "Player overlay", "Players", ICON_SWORDS, "Bed Wars", {0, 12, 12}},
     {"session", "Session Stats", "Session", ICON_TROPHY, "Session Stats", {2, 12, 300}},
     {"game", "Game HUD", "Game", ICON_TIMER, "Game", {3, 12, 12}},
     {"quests", "Quests", "Quests", ICON_LIST_CHECKS, "Quests", {1, 12, 200}},
@@ -290,9 +290,9 @@ bool Begin(Id id, bool menuOpen, bool hasData) {
 
 bool Sample() { return g_state[g_current].sample; }
 
-void Header(const std::string& detail) {
+void Header(const std::string& detail, const char* title) {
     const bool label = Sample() && !g_editing;  // live preview in the menu: say it's made up
-    HudTitle(kSpecs[g_current].icon, kSpecs[g_current].title, label ? (detail.empty() ? "Sample" : detail + "  \xC2\xB7  sample") : detail);
+    HudTitle(kSpecs[g_current].icon, title ? title : kSpecs[g_current].title, label ? (detail.empty() ? "Sample" : detail + "  \xC2\xB7  sample") : detail);
 }
 
 void Empty(const char* text) {

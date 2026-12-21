@@ -100,7 +100,8 @@ void DrawTabList() {
     for (const auto& p : tab.players) names.push_back(p.name);
     const auto stats = stats::Snapshot(names);
     const std::string self = session::Self();
-    const auto cols = columns::Visible(Cfg().tabColumns, true);
+    const stats::Playing now = chat::NowPlaying();
+    const auto cols = columns::Visible(now.mode, true);
     const bool showTags = std::any_of(cols.begin(), cols.end(), [](const columns::Column* c) { return std::string(c->id) == "tags"; });
 
     // Some clients (Lunar) keep drawing their own list, so ours is opaque and at least as big as theirs.
@@ -133,7 +134,7 @@ void DrawTabList() {
         static float tableWidth = 0;
         const float avail = ImGui::GetContentRegionAvail().x;
         if (tableWidth > 0 && avail > tableWidth) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - tableWidth) * 0.5f);
-        if (ImGui::BeginTable("tab", 2 + (int)cols.size(), ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+        if (ImGui::BeginTable(stats::Id(now.mode), 2 + (int)cols.size(), ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
             ImGui::TableSetupColumn("");
             ImGui::TableSetupColumn("Player");
             unsigned right = 0;
@@ -164,7 +165,7 @@ void DrawTabList() {
                 if (r.self) ImGui::PushFont(Font().tabStrong);
                 McText(p.formatted);
                 if (r.self) ImGui::PopFont();
-                columns::DrawCells(r, cols, false);
+                columns::DrawCells(r, cols, now, false);
             }
             ImGui::EndTable();
             tableWidth = ImGui::GetItemRectSize().x;

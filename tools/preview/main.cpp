@@ -22,6 +22,10 @@ extern unsigned long long g_previewNow;
 namespace goose::stats {
 extern KeyState g_previewKey;
 }
+namespace goose::chat {
+extern stats::GameMode g_mode;
+extern int g_duel;
+}
 
 namespace {
 
@@ -255,7 +259,14 @@ int main(int argc, char** argv) {
         {"menu-automation", [] { Cfg().autoGG = Cfg().autoGL = Cfg().autoRequeue = true; goose::ui::ShowMenuPage("Automation"); }, true},
         {"menu-history", [] { goose::ui::ShowMenuPage("History"); }, true},
         {"menu-debug", [] { Cfg().developer = true; goose::ui::ShowMenuPage("Debug"); }, true},
-        {"key-refused", [] { goose::ui::hud::SetEditing(false); goose::stats::g_previewKey = goose::stats::KeyState::Refused; }, false},
+        // SkyWars and Duels, on the HUDs, the tab list and the Overlay page.
+        {"skywars", [] { Cfg().developer = false; goose::ui::hud::SetEditing(false); goose::chat::g_mode = goose::stats::GameMode::SkyWars; }, false},
+        {"skywars-tab", [] { Cfg().tabMode = 2; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = false; }, false},
+        {"skywars-menu", [] { Cfg().tabMode = 0; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = true; goose::ui::ShowMenuPage("Overlay"); }, true},
+        {"duels", [] { goose::chat::g_mode = goose::stats::GameMode::Duels; goose::chat::g_duel = goose::stats::DuelTypeFrom("bridge"); }, false},
+        {"duels-tab", [] { Cfg().tabMode = 2; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = false; }, false},
+        {"duels-menu", [] { Cfg().tabMode = 0; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = true; goose::ui::ShowMenuPage("Overlay", "columns"); }, true},
+        {"key-refused", [] { goose::chat::g_mode = goose::stats::GameMode::Bedwars; goose::chat::g_duel = 0; goose::stats::g_previewKey = goose::stats::KeyState::Refused; }, false},
         // Themes, on the HUDs.
         {"theme-midnight", [] { goose::stats::g_previewKey = goose::stats::KeyState::Ok; Cfg().theme = "midnight"; goose::ui::ReloadTheme(); }, false},
         {"theme-hypixel", [] { Cfg().theme = "hypixel"; goose::ui::ReloadTheme(); }, false},

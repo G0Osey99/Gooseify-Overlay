@@ -54,6 +54,13 @@ struct PlayerStats {
     double Mfkdr() const { return monthlyFinalDeaths ? (double)monthlyFinals / monthlyFinalDeaths : monthlyFinals; }
     double Wlr() const { return losses ? (double)wins / losses : wins; }
     double Bblr() const { return bedsLost ? (double)beds / bedsLost : beds; }
+    // The figures that say most in a mode: its ratio (RatioName), and its measure of experience.
+    double Ratio(const Playing& p) const {
+        return p.mode == GameMode::SkyWars ? sky.all.Kdr() : p.mode == GameMode::Duels ? duels.Of(p.duel).Wlr() : Fkdr();
+    }
+    double Experience(const Playing& p) const {  // stars, or wins in Duels
+        return p.mode == GameMode::SkyWars ? sky.stars : p.mode == GameMode::Duels ? duels.Of(p.duel).wins : stars;
+    }
 };
 
 void Start();
