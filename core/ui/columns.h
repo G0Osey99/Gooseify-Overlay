@@ -25,7 +25,7 @@ const Column* Find(const std::string& id);
 // The user's columns for a mode, in the overlay or the tab list.
 std::vector<std::string>& Configured(stats::GameMode mode, bool tab);
 // The columns to draw, in order: the configured list minus ones that can't show anything (MFKDR
-// without an Urchin key, tags without any service key, HP outside the tab list).
+// without an Urchin key, tags without any service key or note of your own, HP outside the tab list).
 std::vector<const Column*> Visible(stats::GameMode mode, bool tab);
 
 // The mode the menu's Overlay page is showing: the one being played until another is picked there.

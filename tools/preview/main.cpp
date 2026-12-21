@@ -257,6 +257,14 @@ int main(int argc, char** argv) {
          }, true, Click(-60, -40), 10},
         {"menu-alerts", [] { goose::ui::hud::SetEditing(false); goose::ui::hud::ApplyProfile("Default"); goose::ui::ShowMenuPage("Alerts"); }, true},
         {"menu-automation", [] { Cfg().autoGG = Cfg().autoGL = Cfg().autoRequeue = true; goose::ui::ShowMenuPage("Automation"); }, true},
+        {"menu-notes", [] { goose::ui::ShowMenuPage("Notes"); }, true},
+        // A right-click on an overlay row (the preview's lobby is live, as in game).
+        {"note-editor", [] { goose::ui::ShowMenuPage("Overlay"); }, true,
+         [](int frame, ImGuiIO& io) {
+             const float k = io.DisplaySize.y / 1080.f;
+             io.AddMousePosEvent(60 * k, 150 * k);
+             if (frame == 2 || frame == 4) io.AddMouseButtonEvent(1, frame == 2);
+         }, 10},
         {"menu-history", [] { goose::ui::ShowMenuPage("History"); }, true},
         {"menu-debug", [] { Cfg().developer = true; goose::ui::ShowMenuPage("Debug"); }, true},
         // SkyWars and Duels, on the HUDs, the tab list and the Overlay page.

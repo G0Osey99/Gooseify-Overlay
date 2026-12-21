@@ -13,6 +13,7 @@
 #include "game/chat.h"
 #include "game/parse.h"
 #include "stats/hypixel.h"
+#include "stats/notes.h"
 #include "util/crash.h"
 
 namespace goose::game::detail {
@@ -60,11 +61,15 @@ void ConsiderForTag(JNIEnv* env, jobject line, const std::string& text) {
 
 std::string ChatTag(const stats::PlayerStats& s) {
     const std::string dark = "\xC2\xA7" "8";
-    if (s.state == stats::State::Nicked) return dark + "[" + "\xC2\xA7" "c" "NICK" + dark + "] " + "\xC2\xA7" "r";
+    // Your own note goes last, next to the name.
+    const std::string own = OwnTagText(s);
+    const std::string end = (own.empty() ? "" : own + " ") + "\xC2\xA7" "r";
+    if (s.state == stats::State::Nicked) return dark + "[" + "\xC2\xA7" "c" "NICK" + dark + "] " + end;
+    if (s.state != stats::State::Ok) return end;  // no stats to show, only the note
     const stats::Playing now = chat::NowPlaying();
     char ratio[32];
     snprintf(ratio, sizeof ratio, "%.2f", s.Ratio(now));
-    return dark + "[" + RatioColor(now.mode, s.Ratio(now)) + ratio + dark + "] " + "\xC2\xA7" "r";
+    return dark + "[" + RatioColor(now.mode, s.Ratio(now)) + ratio + dark + "] " + end;
 }
 
 void DropTag(JNIEnv* env, PendingTag& p) {
@@ -98,8 +103,11 @@ void ApplyTags(JNIEnv* env) {
         const bool ready = s.state == stats::State::Ok || s.state == stats::State::Nicked;
         if (!ready) {
             if (s.state == stats::State::Pending) stats::Request(p.name);  // tries again if the service was down
-            if (s.state == stats::State::Error || s.state == stats::State::NoKey || now > p.expires) DropTag(env, p);
-            continue;
+            if (s.state != stats::State::Error && s.state != stats::State::NoKey && now <= p.expires) continue;
+            if (!notes::OwnTag(s)) {
+                DropTag(env, p);
+                continue;
+            }  // else your note shows without them
         }
         if (!canApply) {
             if (now > p.expires + 60'000) DropTag(env, p);  // scrolled up for over a minute: give up

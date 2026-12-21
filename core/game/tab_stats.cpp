@@ -10,6 +10,7 @@
 #include "config.h"
 #include "game/chat.h"
 #include "stats/hypixel.h"
+#include "stats/notes.h"
 
 namespace goose::game::detail {
 using namespace map;
@@ -40,15 +41,25 @@ const char* StarColor(stats::GameMode mode, double stars) {
     return stars < s[0] ? "\xC2\xA7" "7" : stars < s[1] ? "\xC2\xA7" "f" : stars < s[2] ? "\xC2\xA7" "6" : stars < s[3] ? "\xC2\xA7" "b" : "\xC2\xA7" "d";
 }
 
+std::string OwnTagText(const stats::PlayerStats& s) {
+    const stats::Tag* t = notes::OwnTag(s);
+    if (!t) return {};
+    const char color = t->color == 0xFF5555 ? 'c' : t->color == 0x55FF55 ? 'a' : 'b';
+    return std::string("\xC2\xA7") + color + "[" + t->shortText + "]";
+}
+
 namespace {
 
 std::string TabText(const stats::PlayerStats& s, const std::string& formattedName) {
     const std::string gray = "\xC2\xA7" "7", reset = "\xC2\xA7" "r";
-    if (s.state == stats::State::Nicked) return formattedName + " " + "\xC2\xA7" "c" "NICK";
+    std::string own = OwnTagText(s);
+    if (!own.empty()) own = " " + own;
+    if (s.state == stats::State::Nicked) return formattedName + " " + "\xC2\xA7" "c" "NICK" + own;
+    if (s.state != stats::State::Ok) return formattedName + own;
     const stats::Playing now = chat::NowPlaying();
     char ratio[32];
     snprintf(ratio, sizeof ratio, "%.2f", s.Ratio(now));
-    const std::string after = reset + formattedName + " " + RatioColor(now.mode, s.Ratio(now)) + ratio;
+    const std::string after = reset + formattedName + " " + RatioColor(now.mode, s.Ratio(now)) + ratio + own;
     if (now.mode == stats::GameMode::Duels) {  // no stars there: the title, if they have one
         const stats::DuelTitle title = stats::TitleFor(now.duel, s.duels.Of(now.duel).wins);
         return title.text.empty() ? after : gray + "[" + "\xC2\xA7" + title.color + title.text + gray + "] " + after;
@@ -130,7 +141,7 @@ void UpdateTab(JNIEnv* env) {
     std::unordered_set<std::string> seen;
     for (size_t i = 0; i < players.size(); ++i) {
         const auto& s = snaps[i];
-        if (s.state != stats::State::Ok && s.state != stats::State::Nicked) continue;
+        if (s.state != stats::State::Ok && s.state != stats::State::Nicked && !notes::OwnTag(s)) continue;
         jobject info = players[i];
         auto it = g_tab.find(names[i]);
         if (it != g_tab.end() && !env->IsSameObject(it->second.info, info)) {  // same name, new tab entry

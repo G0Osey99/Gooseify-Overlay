@@ -25,6 +25,7 @@
 #include <windows.h>
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
+#include "stats/notes.h"
 #include "stats/providers.h"
 #include "stats/quests.h"
 #include "stats/session.h"
@@ -118,6 +119,7 @@ void CheckTaggedPlayers() {
             if (t.info || !t.verified) continue;
             if (!color) color = t.color;
             body += (body.empty() ? "" : "\n") + t.source + ": " + t.label;
+            if (t.source == notes::kSource && !t.reason.empty()) body += " (" + t.reason + ")";
         }
         if (body.empty()) continue;
         told.insert(s.name);

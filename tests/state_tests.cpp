@@ -28,6 +28,7 @@
 #include "net/http.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
+#include "stats/notes.h"
 #include "stats/providers.h"
 #include "util/crash.h"
 #include "util/log.h"
@@ -194,6 +195,50 @@ bool Until(const std::string& name, const std::function<bool(const stats::Player
     return false;
 }
 bool Ok(const stats::PlayerStats& s) { return s.state == State::Ok; }
+
+void NoteTests() {
+    using notes::Mark;
+    CHECK(!notes::Find("Foe"));
+    notes::Set({"Foe", "", Mark::Avoid, "teams with others"});
+    notes::Set({"Pal", "id-Pal", Mark::Good});
+    notes::Set({"Nobody", "", Mark::None, ""});  // says nothing: not a note
+    CHECK(notes::Count() == 2);
+    CHECK(notes::Find("foe") && notes::Find("foe")->mark == Mark::Avoid);
+
+    // By account once it's known: it follows a new name, and whoever takes the old one starts clean.
+    CHECK(notes::Find("Foe", "id-1"));
+    CHECK(notes::Find("Renamed", "id-1") && notes::Find("Renamed", "id-1")->text == "teams with others");
+    CHECK(!notes::Find("Foe", "id-2"));
+    CHECK(!notes::Find("Foe"));
+    CHECK(!notes::Find("Pal", "id-other"));
+
+    notes::Set({"Renamed", "", Mark::None, "sorted it out"});  // replaces it, and keeps the account
+    CHECK(notes::Count() == 2);
+    CHECK(notes::Find("Renamed")->uuid == "id-1");
+    CHECK(notes::All("SORTED").size() == 1);
+    notes::Set({"Odd", "", Mark::None, "bad \xFF byte"});  // unreadable text mustn't lose the rest
+    notes::Load();
+    CHECK(notes::Count() == 3);
+    CHECK(notes::Find("Pal")->mark == Mark::Good);
+    notes::Remove({"Odd"});
+    CHECK(notes::Count() == 2);
+
+    // As a tag, ahead of the others; "avoid" is the only one that's a warning.
+    stats::PlayerStats s;
+    s.name = "Pal";
+    s.tags.push_back({"Urchin", "S"});
+    CHECK(!notes::OwnTag(s));
+    notes::AddTag(s);
+    CHECK(s.tags.size() == 2 && notes::OwnTag(s) && notes::OwnTag(s)->info);
+    CHECK(!notes::AsTag({"x", "", Mark::Avoid}).info);
+    CHECK(notes::OwnTag(Of("Pal")) != nullptr);  // even before they're looked up
+
+    std::ofstream(Folder() / "notes.json") << "[{\"name\": ";  // cut short: kept, not overwritten
+    notes::Load();
+    int kept = 0;
+    for (const auto& f : fs::directory_iterator(Folder())) kept += f.path().filename().string().rfind("notes.damaged-", 0) == 0;
+    CHECK(kept == 1);
+}
 
 void ConfigTests() {
     const auto file = Folder() / "config.json";
@@ -519,6 +564,7 @@ void StatsTests() {
 int main() {
     ConfigTests();
     EncounterTests();
+    NoteTests();
     AutoplayTests();
     StatsTests();
     std::error_code ec;

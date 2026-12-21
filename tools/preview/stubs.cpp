@@ -14,6 +14,7 @@
 #include "notify.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
+#include "stats/notes.h"
 #include "stats/providers.h"
 #include "stats/quests.h"
 #include "stats/session.h"
@@ -70,6 +71,27 @@ std::vector<Entry> Recent(const std::string&, size_t) {
 }
 int TimesBefore(const std::string& name, const std::string&) { return name == "Larkspur_" ? 4 : name == "EmberVale" ? 1 : 0; }
 }  // namespace goose::encounters
+
+namespace goose::notes {
+std::optional<Note> Find(const std::string& name, const std::string&) {
+    for (const auto& n : All())
+        if (n.name == name) return n;
+    return std::nullopt;
+}
+void Set(Note) {}
+void Remove(const Note&) {}
+std::vector<Note> All(const std::string&) {
+    return {{"tidewater", "", Mark::Good, "Rushes well, talks in party chat", 1766300000},
+            {"Mossbank", "", Mark::Avoid, "Left mid-game twice", 1766200000},
+            {"quietfern", "", Mark::None, "Friend of a guild mate", 1765000000}};
+}
+size_t Count() { return 3; }
+stats::Tag AsTag(const Note& n) {
+    const bool avoid = n.mark == Mark::Avoid, good = n.mark == Mark::Good;
+    return {"You", avoid ? "Avoid" : good ? "Good" : "Note", avoid ? "Avoid" : good ? "Good teammate" : "Your note", n.text,
+            avoid ? 0xFF5555u : good ? 0x55FF55u : 0x55FFFFu, true, !avoid};
+}
+}  // namespace goose::notes
 
 namespace goose::game {
 bool ChatReadable() { return true; }

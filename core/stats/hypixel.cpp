@@ -17,6 +17,7 @@
 
 #include "core.h"
 #include "net/http.h"
+#include "stats/notes.h"
 #include "stats/providers.h"
 #include "util/log.h"
 #include "util/threads.h"
@@ -593,6 +594,7 @@ std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
             s.requested = false;
             out.push_back(s);
         }
+        notes::AddTag(out.back());
     }
     return out;
 }

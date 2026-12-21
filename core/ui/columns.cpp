@@ -8,6 +8,7 @@
 #include "config.h"
 #include "game/chat.h"
 #include "imgui_internal.h"
+#include "stats/notes.h"
 #include "stats/session.h"
 #include "ui/icons.h"
 #include "ui/theme.h"
@@ -34,7 +35,7 @@ const std::vector<Column>& All() {
         {"ws", "WS", "Winstreak", false, kBed | kDuels},
         {"best", "Best WS", "Best winstreak", false, kDuels},
         {"ping", "Ping", "Ping (Bordic)"},
-        {"tags", "Tags", "Blacklist tags"},
+        {"tags", "Tags", "Tags: the services' and your own notes"},
     };
     return all;
 }
@@ -65,7 +66,8 @@ void ShowPlayed() { g_shown = -1; }
 std::vector<const Column*> Visible(stats::GameMode mode, bool tab) {
     const Config& c = Cfg();
     const bool monthly = !c.urchinKey.empty() && c.urchinMonthly;
-    const bool tags = !c.urchinKey.empty() || !c.xadiaKey.empty() || !c.watcherKey.empty() || !c.bordicKey.empty();
+    const bool tags = !c.urchinKey.empty() || !c.xadiaKey.empty() || !c.watcherKey.empty() || !c.bordicKey.empty() ||
+                      notes::Count() > 0;
     // Below 720p the overlay would cover half the screen: leave out the totals, keep the ratios.
     const bool small = !tab && Font().height > 0 && Font().height < 720;
     std::vector<const Column*> out;
