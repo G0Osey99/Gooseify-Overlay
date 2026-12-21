@@ -5,17 +5,22 @@
 #include <algorithm>
 #include <vector>
 
+#include "config.h"
 #include "game/card.h"
 #include "game/chat.h"
 #include "game/game.h"
+#include "notify.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
 
 namespace goose::lookup {
 
 namespace {
+enum class For { Card, Inviter, Leader };
 struct Waiting {
     std::string name;
+    For what = For::Card;
+    std::string party;  // Inviter: whose party it is, if not theirs
     ULONGLONG since = 0;
     ULONGLONG gotStats = 0;  // when the stats came, while tag services are still answering; 0 before
 };
@@ -35,15 +40,35 @@ bool Ready(Waiting& w, const stats::PlayerStats& s, ULONGLONG now) {
     if (!w.gotStats) w.gotStats = now;
     return now - w.gotStats > kTagWaitMs;
 }
-}  // namespace
-
-void Card(const std::string& name) {
+void Add(Waiting add) {
+    const std::string name = add.name;
     for (const auto& w : g_waiting)
-        if (Lower(w.name) == Lower(name)) return;  // already on its way
+        if (w.what == add.what && Lower(w.name) == Lower(name)) return;  // already on its way
     // A failure from before is worth another try when it's asked for by name.
     if (stats::Snapshot({name})[0].state == stats::State::Error) stats::Retry(name);
     else stats::Request(name, stats::Priority::Lobby);
-    g_waiting.push_back({name, GetTickCount64()});
+    add.since = GetTickCount64();
+    g_waiting.push_back(std::move(add));
+}
+
+void PrintInvite(const Waiting& w, const stats::PlayerStats& s) {
+    const std::string what = w.what == For::Leader ? "leads that party" : w.party.empty() ? "invited you" : "invited you to " + w.party + "'s party";
+    const bool meets = game::card::MeetsInviteMinimum(s);
+    game::PrintChat(game::card::InviteLine(s, what) + (w.what == For::Inviter && !meets ? "  \xC2\xA7" "8under your minimum" : ""));
+    if (w.what == For::Leader || !meets) return;
+    std::string body = chat::StripColors(game::card::InviteLine(s, ""));
+    body.erase(0, body.find_first_not_of(' ', s.name.size()));  // the title has the name
+    const bool warned = std::any_of(s.tags.begin(), s.tags.end(), [](const stats::Tag& t) { return !t.info && t.verified; });
+    notify::Push(notify::Kind::Invite, s.name + " " + what, body, warned ? 0xFF5555 : 0x55FFFF);
+}
+}  // namespace
+
+void Card(const std::string& name) { Add({name}); }
+
+void Invite(const std::string& from, const std::string& leader) {
+    if (!Cfg().inviteStats) return;
+    Add({from, For::Inviter, leader});
+    if (!leader.empty()) Add({leader, For::Leader});
 }
 
 void Command(const std::string& name) {
@@ -61,6 +86,10 @@ void Tick() {
         if (!Ready(w, s, now)) {
             stats::Request(w.name, stats::Priority::Lobby);  // again if the service was down or the lobby changed
             return false;
+        }
+        if (w.what != For::Card) {
+            PrintInvite(w, s);
+            return true;
         }
         for (const auto& line : game::card::Lines(s, chat::NowPlaying(), encounters::TimesBefore(s.name, chat::CurrentGameKey())))
             game::PrintChat(line);

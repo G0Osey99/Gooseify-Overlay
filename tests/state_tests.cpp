@@ -29,6 +29,7 @@
 #include "game/game.h"
 #include "game/lookup.h"
 #include "net/http.h"
+#include "notify.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
 #include "stats/notes.h"
@@ -64,6 +65,7 @@ std::map<std::string, std::string> g_mojang;   // name -> UUID, for names whose 
 std::atomic<goose::chat::Place> g_place{goose::chat::Place::Hub};
 std::atomic<goose::stats::GameMode> g_gameMode{goose::stats::GameMode::Bedwars};
 std::vector<std::string> g_sent;  // chat lines sent by autoplay
+std::vector<std::string> g_notified;
 std::vector<std::string> g_printed;  // lines Gooseify put in chat
 
 fs::path Folder() {
@@ -105,6 +107,9 @@ namespace goose::game {
 bool ChatReadable() { return true; }
 void PrintChat(const std::string& msg) { g_printed.push_back(msg); }
 void SendChat(const std::string& msg) { g_sent.push_back(msg); }
+}
+namespace goose::notify {
+void Push(Kind, const std::string& title, const std::string& body, unsigned) { g_notified.push_back(title + " | " + body); }
 }
 namespace goose {
 bool UnloadRequested() { return g_unload; }
@@ -254,6 +259,26 @@ void LookupTests() {
     Fail("hypixel/Broken", 0);
     lookup::Command("Broken");
     CHECK(Printed(3).size() >= 3);
+
+    // Party invites: 10 FKDR, no stars.
+    lookup::Invite("Asked", "");
+    auto line = Printed(1);
+    CHECK(line.size() == 1 && line[0].rfind("Asked invited you  0", 0) == 0 && line[0].find("FKDR 10.00") != std::string::npos);
+    CHECK(g_notified.size() == 1 && g_notified[0].rfind("Asked invited you | 0", 0) == 0);
+    Cfg().inviteMinFkdr = 10;
+    lookup::Invite("Asked", "");
+    CHECK(Printed(1).size() == 1 && g_notified.size() == 2);
+    Cfg().inviteMinStars = 100;  // both count
+    lookup::Invite("Asked", "Host");
+    line = Printed(2);
+    CHECK(line.size() == 2 && g_notified.size() == 2);
+    CHECK(std::count_if(line.begin(), line.end(), [](auto& l) { return l.find("under your minimum") != std::string::npos; }) == 1);
+    CHECK(std::count_if(line.begin(), line.end(), [](auto& l) { return l.rfind("Host leads that party", 0) == 0; }) == 1);
+    Cfg().inviteStats = false;
+    lookup::Invite("Asked", "");
+    CHECK(Printed(1, 300).empty());
+    Cfg().inviteStats = true;
+    Cfg().inviteMinFkdr = Cfg().inviteMinStars = 0;
 }
 
 void NoteTests() {

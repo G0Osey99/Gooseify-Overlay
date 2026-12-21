@@ -21,6 +21,7 @@
 extern unsigned long long g_previewNow;
 namespace goose::stats {
 extern KeyState g_previewKey;
+extern bool g_previewLoaded;
 }
 namespace goose::chat {
 extern stats::GameMode g_mode;
@@ -215,7 +216,9 @@ int main(int argc, char** argv) {
     using goose::Cfg;
     const Scene scenes[] = {
         {"hud", [] { Cfg().tabMode = 0; }, false},
-        {"tab", [] { Cfg().tabMode = 2; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = false; }, false},
+        // Everyone loaded: the strongest team has its trophy.
+        {"hud-loaded", [] { goose::stats::g_previewLoaded = true; }, false},
+        {"tab", [] { goose::stats::g_previewLoaded = false; Cfg().tabMode = 2; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = false; }, false},
         {"menu", [] { Cfg().tabMode = 0; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = true; }, true},
         {"menu-huds", [] { goose::ui::ShowMenuPage("HUDs"); }, true},
         {"menu-appearance", [] { goose::ui::ShowMenuPage("Appearance"); }, true},
@@ -256,6 +259,7 @@ int main(int argc, char** argv) {
              Cfg().hudLayouts["game"] = {0, 880, 12};
          }, true, Click(-60, -40), 10},
         {"menu-alerts", [] { goose::ui::hud::SetEditing(false); goose::ui::hud::ApplyProfile("Default"); goose::ui::ShowMenuPage("Alerts"); }, true},
+        {"menu-invites", [] { goose::ui::ShowMenuPage("Alerts", "invite"); }, true},
         {"menu-automation", [] { Cfg().autoGG = Cfg().autoGL = Cfg().autoRequeue = true; goose::ui::ShowMenuPage("Automation"); }, true},
         {"menu-notes", [] { goose::ui::ShowMenuPage("Notes"); }, true},
         // A right-click on an overlay row (the preview's lobby is live, as in game).

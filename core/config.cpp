@@ -160,6 +160,9 @@ void LoadConfig() {
         g_cfg.overlaySort = std::clamp(Value(j, "overlaySort", 0), 0, 3);
         g_cfg.compactRows = Value(j, "compactRows", false);
         g_cfg.lobbySummary = Value(j, "lobbySummary", true);
+        g_cfg.inviteStats = Value(j, "inviteStats", true);
+        g_cfg.inviteMinFkdr = Value(j, "inviteMinFkdr", 0.f);
+        g_cfg.inviteMinStars = Value(j, "inviteMinStars", 0.f);
         auto readSteps = [&](const char* key, float (&out)[4]) {
             auto it = j.find(key);
             if (it == j.end() || !it->is_array() || it->size() != 4) return;
@@ -279,6 +282,9 @@ void SaveConfig() {
     j["overlaySort"] = g_cfg.overlaySort;
     j["compactRows"] = g_cfg.compactRows;
     j["lobbySummary"] = g_cfg.lobbySummary;
+    j["inviteStats"] = g_cfg.inviteStats;
+    j["inviteMinFkdr"] = g_cfg.inviteMinFkdr;
+    j["inviteMinStars"] = g_cfg.inviteMinStars;
     j["fkdrSteps"] = std::vector<float>(std::begin(g_cfg.fkdrSteps), std::end(g_cfg.fkdrSteps));
     j["starSteps"] = std::vector<float>(std::begin(g_cfg.starSteps), std::end(g_cfg.starSteps));
     j["kdrSteps"] = std::vector<float>(std::begin(g_cfg.kdrSteps), std::end(g_cfg.kdrSteps));

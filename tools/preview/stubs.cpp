@@ -127,7 +127,7 @@ void SetPathOverride(const std::string&) {}
 namespace goose::notify {
 std::vector<Item> Active(unsigned long long now, unsigned long long) { return ui::sample::Notifications(now); }
 const char* Name(Kind k) {
-    static const char* n[] = {"Parties joining", "Tagged players", "Bed destroyed", "Trap set off", "Potions running out"};
+    static const char* n[] = {"Parties joining", "Tagged players", "Bed destroyed", "Trap set off", "Potions running out", "Party invites"};
     return n[(int)k];
 }
 void Push(Kind, const std::string&, const std::string&, unsigned) {}
@@ -148,6 +148,7 @@ void ClearCache() {}
 void Retry(const std::string&) {}
 void Request(const std::string&, Priority) {}
 KeyState g_previewKey = KeyState::Ok;  // set by main
+bool g_previewLoaded = false;          // nobody still loading
 KeyState Key() { return g_previewKey; }
 void SetApiKey(const std::string&) {}
 std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
@@ -158,6 +159,7 @@ std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
         s.name = n;
         for (const auto& l : lobby)
             if (l.name == n) s = l;
+        if (g_previewLoaded && s.state == State::Pending) s.state = State::Ok;
         out.push_back(s);
     }
     return out;

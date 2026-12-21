@@ -25,6 +25,7 @@ const char* Name(Kind k) {
         case Kind::Bed: return "Your bed destroyed";
         case Kind::Trap: return "Traps (yours set off, or you walked into one)";
         case Kind::Potion: return "Your potions running out";
+        case Kind::Invite: return "Party invites";
         case Kind::Count: break;
     }
     return "?";

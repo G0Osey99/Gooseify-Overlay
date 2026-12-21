@@ -62,6 +62,18 @@ void ChatSenderTests() {
     CHECK_EQ(chat::ChatSender("Protect your bed and destroy the enemy beds."), std::string());
 }
 
+void PartyInviteTests() {
+    using chat::ReadPartyInvite;
+    const std::string dashes(53, '-'), more = "\nYou have 60 seconds to accept. Click here to join!\n" + dashes;
+    const auto own = ReadPartyInvite(dashes + "\n[MVP+] Larkspur_ has invited you to join their party!" + more);
+    CHECK(own && own->from == "Larkspur_" && own->leader.empty());
+    const auto other = ReadPartyInvite(dashes + "\nEmberVale has invited you to join [VIP] Mossbank's party!" + more);
+    CHECK(other && other->from == "EmberVale" && other->leader == "Mossbank");
+    CHECK(!ReadPartyInvite("[MVP+] Troll: Larkspur_ has invited you to join their party!"));  // someone saying it
+    CHECK(!ReadPartyInvite("[MVP+] Larkspur_ has invited Mossbank to the party! They have 60 seconds to accept."));
+    CHECK(!ReadPartyInvite(""));
+}
+
 void LookupCommandTests() {
     using chat::LookupCommand;
     CHECK_EQ(LookupCommand("/gs Larkspur_").value_or("-"), std::string("Larkspur_"));
@@ -505,6 +517,7 @@ void BordicTests() {
 int main() {
     StripColorsTests();
     ChatSenderTests();
+    PartyInviteTests();
     LookupCommandTests();
     SidebarTests();
     SidebarTitleTests();

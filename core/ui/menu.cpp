@@ -216,10 +216,19 @@ void DrawAlertsPage() {
         "Your bed destroyed",
         "Your trap set off, or Mining Fatigue from an enemy trap",
         "Speed, Strength, Jump Boost or Invisibility 5 seconds from running out",
+        "Someone inviting you to their party, with their stats",
     };
     c::Section("Notify me about");
     for (int i = 0; i < (int)notify::Kind::Count; ++i)
-        changed |= c::Switch(notify::Name((notify::Kind)i), i < 5 ? kAbout[i] : nullptr, &Cfg().notifyKinds[i]);
+        changed |= c::Switch(notify::Name((notify::Kind)i), i < (int)std::size(kAbout) ? kAbout[i] : nullptr, &Cfg().notifyKinds[i]);
+
+    c::Section("Party invites");
+    changed |= c::Switch("Look up who invited you", "Their Bed Wars stats, tags and your note, in your chat. You still accept or ignore the invite yourself",
+                         &Cfg().inviteStats);
+    if (Cfg().inviteStats) {
+        changed |= c::Slider("Minimum FKDR", "No notification for anyone under it. 0 for no minimum", &Cfg().inviteMinFkdr, 0.f, 20.f, "%.1f");
+        changed |= c::Slider("Minimum stars", "The same for stars. With both set, both count", &Cfg().inviteMinStars, 0.f, 1000.f, "%.0f");
+    }
     if (changed) SaveConfig();
     c::EndPage();
 }

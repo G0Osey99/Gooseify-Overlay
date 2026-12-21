@@ -104,6 +104,20 @@ std::vector<std::string> Lines(const stats::PlayerStats& s, const stats::Playing
     if (seen > 0) out.push_back(kDim + "Played together " + kPlain + std::to_string(seen) + kDim + (seen == 1 ? " time before" : " times before"));
     return out;
 }
+
+std::string InviteLine(const stats::PlayerStats& s, const std::string& what) {
+    using stats::State;
+    std::string line = SS "b" + s.name + " " + kDim + what + "  ";
+    if (s.state == State::Ok) line += Headline(s, {});
+    else line += s.state == State::Nicked ? SS "c" "nicked" : "no stats";
+    for (const stats::Tag& t : s.tags) line += std::string("  " SS) + TagColor(t.color) + t.label + (t.verified ? "" : " (unverified)");
+    if (s.state == State::Ok && (s.tagsFailed || s.tagsPending)) line += "  " + kDim + "not every tag service answered";
+    return line;
+}
+
+bool MeetsInviteMinimum(const stats::PlayerStats& s) {
+    return s.state != stats::State::Ok || (s.Fkdr() >= Cfg().inviteMinFkdr && s.stars >= Cfg().inviteMinStars);
+}
 #undef SS
 
 }  // namespace goose::game::card
