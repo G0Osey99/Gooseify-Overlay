@@ -371,11 +371,15 @@ void HudTests(Game& g) {
     g_did.clear();
 
     // Due, but another read has this frame: it waits for the next.
+    read();
     const int before = hud.stands;
     g.Stands({{"One", 1, 1}, {"Two", 2, 2}, {"Three", 3, 3}, {"Four", 4, 4}});
     Sleep(520);
     NextFrame();
-    CHECK(game::detail::TakeTurn(true) && !game::detail::TakeTurn(true));
+    using game::detail::TakeTurn;
+    CHECK(!TakeTurn(10'400, 10'000, 500));
+    CHECK(TakeTurn(10'500, 10'000, 500) && !TakeTurn(10'500, 10'000, 500));
+    CHECK(TakeTurn(11'000, 10'000, 500));  // a frame a second: nobody is left out
     game::detail::UpdateGameHud(env);
     CHECK(hud.stands == before);
     read();

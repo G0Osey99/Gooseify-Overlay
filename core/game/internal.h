@@ -27,10 +27,11 @@ inline bool Has(map::Fld f) { return g_fld[f] != nullptr; }
 std::string JavaString(JNIEnv* env, jstring s);
 jobject ChatGui(JNIEnv* env);  // the chat HUD, or null
 // The tab list, sidebar and Game HUD are each read once or twice a second. At most one of them a frame, so they
-// don't add up to one slow frame. True if it's due and this frame is free; then it has the frame.
+// don't add up to one slow frame. True if it's due (last read at least every ms ago) and this frame is free; then
+// it has the frame. One that has waited long goes ahead anyway: with very few frames, the first would take them all.
 inline bool g_readThisFrame = false;  // Tick clears it
-inline bool TakeTurn(bool due) {
-    if (!due || g_readThisFrame) return false;
+inline bool TakeTurn(unsigned long long now, unsigned long long last, unsigned every) {
+    if (now - last < every || (g_readThisFrame && now - last < every + 250)) return false;
     return g_readThisFrame = true;
 }
 // Hypixel's hub NPCs (version-2 UUIDs). Only trusted in hubs; see game.cpp.
