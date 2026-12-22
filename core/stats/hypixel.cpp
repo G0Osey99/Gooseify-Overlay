@@ -317,14 +317,18 @@ bool DueLocked(const std::string& key, const PlayerStats& s) {
     return r == g_retry.end() || GetTickCount64() >= r->second.at;
 }
 
+// Lookups aren't working, whoever they're for: for HypixelHealth, until one does.
+void NoteTrouble(const std::string& what) {
+    std::lock_guard lock(g_mu);
+    g_lastTrouble = what;
+}
+
 // What to show for a reply that isn't a 200, and whether it's the service's own trouble.
 void NoteFailure(PlayerStats& s, const char* service, const http::Response& r) {
     GLOG("%s: status %d %s", service, r.status, r.error.c_str());
     s.serviceDown = r.status == 0 || r.status >= 500;
     s.error = r.status == 0 ? "No connection" : r.status >= 500 ? std::string(service) + " is down" : std::string(service) + " error " + std::to_string(r.status);
-    if (!s.serviceDown && service != std::string("Hypixel")) return;  // Mojang not liking one name says nothing
-    std::lock_guard lock(g_mu);
-    g_lastTrouble = s.error;
+    if (s.serviceDown || service == std::string("Hypixel")) NoteTrouble(s.error);  // Mojang not liking one name says nothing
 }
 
 // Mojang's UUID for a name. "" with s.error empty: no account has it.
@@ -337,7 +341,7 @@ std::string MojangUuid(const std::string& name, PlayerStats& s) {
     }
     auto profile = nlohmann::json::parse(mojang.body, nullptr, false);
     const std::string uuid = profile.is_object() ? profile.value("id", "") : "";
-    if (uuid.empty()) s.error = "Bad Mojang reply";
+    if (uuid.empty()) NoteTrouble(s.error = "Bad Mojang reply");
     return uuid;
 }
 
@@ -402,7 +406,7 @@ PlayerStats Lookup(const std::string& name, const std::string& tabUuid, const st
     auto j = nlohmann::json::parse(hyp.body, nullptr, false);
     if (!j.is_object()) {
         s.state = State::Error;
-        s.error = "Bad Hypixel reply";
+        NoteTrouble(s.error = "Bad Hypixel reply");
         return s;
     }
     {
@@ -480,7 +484,7 @@ void WorkerLoop() {
             s = {};
             s.name = name;
             s.state = State::Error;
-            s.error = "unexpected reply";
+            NoteTrouble(s.error = "unexpected reply");
         }
         if (s.error == "rate limited") {  // the next lookup waits for the window to reset
             std::this_thread::sleep_for(std::chrono::seconds(1));

@@ -80,7 +80,7 @@ struct Provider {
     int ok = 0, failed = 0;
     std::string lastError;
     ULONGLONG refusedUntil = 0;  // the key was refused: ask nothing until then, or until keys are saved
-    int applied = 0;             // times keys were saved
+    int applied = 0;             // times its key or options changed, or a refused key was saved again
     ULONGLONG answeredAt = 0;    // when it last worked with this key; 0: not yet
 
     Provider(unsigned b, const char* n, int ms, size_t batch, ActiveFn a, FetchFn f, ClearFn c)
@@ -384,16 +384,16 @@ void Loop(Provider& p) {
             for (const Job& j : batch) CloseJob(p, j, r);
         {
             std::lock_guard lock(p.mu);
+            const bool current = p.applied == applied;  // else this was an answer to the old key
+            if (current && r != Result::Skip) p.lastError = o.err;  // "" if it worked
             switch (r) {
             case Result::Ok:
                 p.ok += (int)batch.size();
-                p.lastError.clear();
-                p.answeredAt = GetTickCount64();
+                if (current) p.answeredAt = GetTickCount64();
                 break;
             case Result::Skip: break;
             case Result::Split:
             case Result::Retry:
-                p.lastError = o.err;
                 for (Job& j : batch) {
                     j.alone |= r == Result::Split;
                     p.queue.push_back(j);
@@ -401,11 +401,9 @@ void Loop(Provider& p) {
                 break;
             case Result::Fail:
                 p.failed += (int)batch.size();
-                p.lastError = o.err;
                 break;
             case Result::BadKey:
                 p.failed += (int)batch.size();
-                p.lastError = o.err;
                 p.refusedUntil = GetTickCount64() + kRefusedMs;
                 dropped.assign(p.queue.begin(), p.queue.end());
                 p.queue.clear();
@@ -506,8 +504,7 @@ void ApplyConfig() {
             std::lock_guard lock(p.mu);
             if (p.refusedUntil) again |= p.bit;
             p.refusedUntil = 0;
-            ++p.applied;
-            if (again & p.bit) p.lastError.clear(), p.answeredAt = 0;
+            if (again & p.bit) ++p.applied, p.lastError.clear(), p.answeredAt = 0;
             if (!p.active(next)) p.queue.clear();
         }
         if (p.active(next)) continue;
