@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "util/perf.h"
 #include "config.h"
 #include "core.h"
 #include "game/autoplay.h"
@@ -65,6 +66,9 @@ namespace goose::updates {
 std::string Found() { return g_previewUpdate; }
 void Start() {}
 }  // namespace goose::updates
+namespace goose::perf {
+std::string Summary() { return "7300 frames, 8.2 ms each; 3 slow (up to 31 ms), 0 of them because of Gooseify. Gooseify: 0.42 ms a frame, at most 1.9 ms (tab list: 1.6 ms)"; }
+}
 namespace goose::report {
 std::string Collect() { return {}; }
 }  // namespace goose::report

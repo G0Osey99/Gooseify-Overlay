@@ -175,7 +175,7 @@ const chat::Sidebar& LastSidebar() { return g_sidebar; }
 void UpdatePlace(JNIEnv* env) {
     if (!PlaceSupported()) return;
     const ULONGLONG now = GetTickCount64();
-    if (now - g_lastPlaceCheck < 1000) return;
+    if (!TakeTurn(now - g_lastPlaceCheck >= 1000)) return;
     g_lastPlaceCheck = now;
 
     std::string title;

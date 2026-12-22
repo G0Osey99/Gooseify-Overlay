@@ -51,6 +51,7 @@ void OnTerminate() {
 
 namespace {
 char* g_ours = nullptr;  // our module's start
+HMODULE g_java = nullptr;
 void* g_handler = nullptr;
 HANDLE g_crashLog = INVALID_HANDLE_VALUE;
 std::atomic<bool> g_crashed{false};
@@ -72,10 +73,11 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
     // we're on the stack, are crashes of ours. (Java's compiled code belongs to no module.)
     void* at = info->ExceptionRecord->ExceptionAddress;
     const HMODULE where = ModuleOf(at), ours = reinterpret_cast<HMODULE>(g_ours);
+    // Out of the way first: Java waits for all its threads to come through here when it pauses them.
+    if (!where || where == g_java) return EXCEPTION_CONTINUE_SEARCH;
     void* frames[24];
     const USHORT n = stackGone ? 0 : CaptureStackBackTrace(0, 24, frames, nullptr);
     if (where != ours) {
-        if (!where || where == GetModuleHandleW(L"jvm.dll")) return EXCEPTION_CONTINUE_SEARCH;
         bool called = false;
         for (USHORT i = 0; i < n; ++i) called |= ModuleOf(frames[i]) == ours;
         if (!called) return EXCEPTION_CONTINUE_SEARCH;
@@ -96,6 +98,7 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info) {
 
 void WatchNative(void* module) {
     g_ours = static_cast<char*>(module);
+    g_java = GetModuleHandleW(L"jvm.dll");
     g_crashLog = CreateFileW((paths::DataDir() / L"gooseify.log").c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                              nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (g_crashLog != INVALID_HANDLE_VALUE) g_handler = AddVectoredExceptionHandler(0, OnException);

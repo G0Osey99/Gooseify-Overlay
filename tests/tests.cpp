@@ -24,6 +24,7 @@
 #include "ui/place.h"
 #include "ui/rows.h"
 #include "ui/search.h"
+#include "util/frame_log.h"
 #include "util/report.h"
 
 namespace {
@@ -807,7 +808,36 @@ void ReportTests() {
     CHECK(std::count(few.begin(), few.end(), '\n') == 80 && has(few, "thing 499"));
 }
 
+// Which frames were slow, and whose fault it was.
+void FrameLogTests() {
+    goose::perf::FrameLog log;
+    auto steady = [&](int n) { for (int i = 0; i < n; ++i) log.Add(7 + i % 3, 0.4, "HUDs", 0.3); };
+    CHECK(log.Line() == "no frames yet");
+    steady(300);
+    CHECK(log.Slow() == 0);
+    log.Add(40, 0.5, "HUDs", 0.3);  // the game's own
+    CHECK(log.Slow() == 1 && log.SlowOurs() == 0);
+    log.Add(40, 31, "tab list", 30);
+    CHECK(log.Slow() == 2 && log.SlowOurs() == 1);
+    CHECK(log.Line().find("2 slow (up to 40 ms), 1 of them because of Gooseify") != std::string::npos);
+    CHECK(log.Line().find("at most 31.0 ms (tab list: 30.0 ms)") != std::string::npos);
+    log.Add(4000, 1, "HUDs", 1);  // a world loading
+    log.Add(12, 0.4, "HUDs", 0.3);  // not enough to feel
+    CHECK(log.Slow() == 2);
+    // The next minute starts empty, but knows what a frame usually takes.
+    log.Clear();
+    CHECK(log.Slow() == 0 && log.Line() == "no frames yet");
+    log.Add(40, 0.5, "HUDs", 0.3);
+    CHECK(log.Slow() == 1);
+    // A lower frame rate from here on isn't slow frames for ever.
+    for (int i = 0; i < 600; ++i) log.Add(33, 0.4, "HUDs", 0.3);
+    log.Clear();
+    for (int i = 0; i < 100; ++i) log.Add(33, 0.4, "HUDs", 0.3);
+    CHECK(log.Slow() == 0);
+}
+
 int main() {
+    FrameLogTests();
     TestMenuKey();
     TestCut();
     StripColorsTests();

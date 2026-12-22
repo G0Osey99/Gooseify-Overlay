@@ -33,6 +33,7 @@
 #include "ui/controls.h"
 #include "util/crash.h"
 #include "util/log.h"
+#include "util/perf.h"
 
 // The JNI game layer's core: resolving names, the per-frame tick, the chat print and send queues,
 // and the menu's screen. The rest of the layer is in the files next to this one (see internal.h).
@@ -344,6 +345,7 @@ void Tick() {
         notify::PushAlways("Gooseify can't read this game", "It needs Minecraft 1.8.9, in vanilla, OptiFine, Forge or Lunar. Here only /who can be read, from the chat log", 0xF0625F);
     }
     if (g_mc) {
+        g_readThisFrame = false;
         HandleScreenRequest(env);
         ReadSelf(env);
         if (Has(currentScreen)) {
@@ -352,6 +354,7 @@ void Tick() {
             g_chatOpen = g_screenOpen && g_cls[GuiChat] && env->IsInstanceOf(screen, g_cls[GuiChat]);
         }
         if (g_chatReadable) {
+            const perf::Step step("chat");
             PollChat(env);
             ApplyTags(env);
         }
@@ -361,9 +364,16 @@ void Tick() {
         crash::Guard("autoplay", [] { autoplay::Tick(); });
         SendQueued(env);
         ReadFramebuffer(env);
-        UpdateTab(env);
-        crash::Guard("tab list", [&] { UpdateCustomTab(env); });
-        crash::Guard("place", [&] { UpdatePlace(env); });
+        {
+            const perf::Step step("tab list");
+            UpdateTab(env);
+            crash::Guard("tab list", [&] { UpdateCustomTab(env); });
+        }
+        {
+            const perf::Step step("sidebar");
+            crash::Guard("place", [&] { UpdatePlace(env); });
+        }
+        const perf::Step step("Game HUD");
         crash::Guard("titles", [&] { WatchTitles(env); });
         if (g_fld[theWorld]) crash::Guard("game hud", [&] { UpdateGameHud(env); });
     }

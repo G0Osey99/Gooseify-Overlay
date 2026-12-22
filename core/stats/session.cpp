@@ -44,9 +44,23 @@ LiveCounts g_counts;  // guarded by g_mu
 long long Now() { return (long long)std::time(nullptr); }
 std::filesystem::path SessionFile() { return paths::DataDir() / L"session.json"; }
 
+// What session.json should hold, until the session thread has written it: the game waits for g_mu every frame,
+// and writing a file can take a while. Guarded by g_mu.
+std::string g_unsaved;
+
+void WriteUnsaved() {
+    std::string text;
+    {
+        std::lock_guard lock(g_mu);
+        text.swap(g_unsaved);
+    }
+    if (!text.empty() && !paths::WriteAtomic(SessionFile(), text)) GLOG("couldn't save session.json");
+}
+
 void Save() {  // g_mu held
     nlohmann::json j = {{"player", g_self}, {"startedAt", g_startedAt}, {"lastSeen", Now()}, {"base", ToJson(g_base)}};
-    if (!paths::WriteAtomic(SessionFile(), j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace))) GLOG("couldn't save session.json");
+    g_unsaved = j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+    g_cv.notify_all();
 }
 
 // A session saved by an earlier injection, if it's for this player and recent enough.
@@ -64,6 +78,7 @@ bool TryResume(const stats::PlayerStats& now) {  // g_mu held
 
 void Loop() {
     while (g_running) {
+        WriteUnsaved();
         std::string self;
         {
             std::unique_lock lock(g_mu);
@@ -129,6 +144,7 @@ void Stop() {
     g_running = false;
     g_cv.notify_all();
     if (g_thread.joinable()) g_thread.join();
+    WriteUnsaved();
 }
 
 // The next numbers from Hypixel start a session, or continue a recent one. g_mu held.

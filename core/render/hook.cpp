@@ -27,6 +27,7 @@
 #include "ui/ui.h"
 #include "util/log.h"
 #include "util/paths.h"
+#include "util/perf.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -292,16 +293,21 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
         return g_origSwap(dc);
     }
 
+    perf::FrameStart();
     if (!g_imgui) InitImGui(dc);
     else if (g_windowGone || !IsWindow(g_wnd)) MoveToNewWindow(dc);
     if (g_imgui && !g_windowGone) {
         jvm::ProbeOnGameThread();  // runs once
         crash::Guard("game tick", game::Tick);
-        crash::Guard("lobby stats", chat::KeepStatsFresh);
+        {
+            const perf::Step step("lobby");
+            crash::Guard("lobby stats", chat::KeepStatsFresh);
+        }
 
         KeepCursorUsable();
         // A new window or HUD size: new fonts, rasterised for it (NewFrame recreates the texture).
         if (ui::FontsNeedRebuild((int)ImGui::GetIO().DisplaySize.y)) {
+            const perf::Step step("fonts");
             ui::InitFonts((int)ImGui::GetIO().DisplaySize.y);
             ImGui_ImplOpenGL2_DestroyFontsTexture();
         }
@@ -312,8 +318,12 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
         const int key = Cfg().overlayKey;
         const bool keyDown = key && !g_menuOpen && !game::ScreenOpen() && GetForegroundWindow() == g_wnd &&
                              (GetAsyncKeyState(key) & 0x8000);
-        crash::Guard("ui", [&] { ui::Draw(g_menuOpen, keyDown); });
-        ImGui::Render();
+        {
+            const perf::Step step("HUDs");
+            crash::Guard("ui", [&] { ui::Draw(g_menuOpen, keyDown); });
+            ImGui::Render();
+        }
+        const perf::Step step("drawing");
         ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());  // saves and restores the GL state it touches
 
         // Draw once more into the game's own framebuffer. It still holds this frame, and F2
@@ -330,6 +340,7 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
             }
         }
     }
+    perf::FrameEnd();
     return g_origSwap(dc);
 }
 }  // namespace

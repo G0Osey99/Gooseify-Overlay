@@ -75,6 +75,7 @@ add_library(gooseify_core SHARED
   core/core.cpp
   core/util/log.cpp
   core/util/crash.cpp
+  core/util/perf.cpp
   core/util/threads.cpp
   core/notify.cpp
   core/util/paths.cpp

@@ -26,6 +26,13 @@ inline bool Has(map::Meth m) { return g_meth[m] != nullptr; }
 inline bool Has(map::Fld f) { return g_fld[f] != nullptr; }
 std::string JavaString(JNIEnv* env, jstring s);
 jobject ChatGui(JNIEnv* env);  // the chat HUD, or null
+// The tab list, sidebar and Game HUD are each read once or twice a second. At most one of them a frame, so they
+// don't add up to one slow frame. True if it's due and this frame is free; then it has the frame.
+inline bool g_readThisFrame = false;  // Tick clears it
+inline bool TakeTurn(bool due) {
+    if (!due || g_readThisFrame) return false;
+    return g_readThisFrame = true;
+}
 // Hypixel's hub NPCs (version-2 UUIDs). Only trusted in hubs; see game.cpp.
 bool IsNpcProfile(JNIEnv* env, jobject profile);
 
