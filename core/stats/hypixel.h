@@ -78,8 +78,8 @@ void Stop();
 // of Hypixel's requests, and are given up on after a while.
 enum class Priority { Lobby, Chat };
 
-// Queues a lookup if the name isn't cached yet, its stats are over 30 minutes old, or its last lookup
-// failed a while ago; also asks tag services that haven't answered for it. Cheap when there's nothing
+// Queues a lookup if the name isn't cached yet, its stats are over 2 hours old, or its last lookup
+// failed a while ago; also asks tag services that haven't answered for it, or not for 30 minutes. Cheap when there's nothing
 // to do, so it can be called again and again. Safe from any thread.
 void Request(const std::string& name, Priority priority = Priority::Chat);
 

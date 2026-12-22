@@ -336,9 +336,9 @@ void DrawHudsPage() {
     changed |= c::Switch("Snap while dragging", "Hold Alt to place freely", &Cfg().snapHuds);
 
     c::Section("Shown");
-    changed |= c::Switch("Session stats", "This session against your overall stats", &Cfg().sessionHud);
+    changed |= c::Switch("Session stats", "This session against your overall stats. While it's on, Gooseify asks Hypixel for your stats every 90 seconds", &Cfg().sessionHud);
     changed |= c::Switch("Game HUD", "Generator timers and your potion effects, in games", &Cfg().gameHud);
-    changed |= c::Switch("Quests", "Your Bed Wars quests, in lobbies", &Cfg().questsHud);
+    changed |= c::Switch("Quests", Cfg().sessionHud ? "Your Bed Wars quests, in lobbies" : "Your Bed Wars quests, in lobbies. Only works with Session stats on", &Cfg().questsHud);
 
     c::Section("Layout profiles");
     DrawProfiles();
@@ -594,7 +594,7 @@ void DrawAboutPage() {
     c::Section(nullptr);
     if (c::Visible("Gooseify", nullptr)) {
         const float w = ImGui::CalcTextSize(GOOSE_VERSION).x;
-        c::RowStart("Gooseify", "Stats, HUDs and alerts for Hypixel Bed Wars, SkyWars and Duels on 1.8.9", w);
+        c::RowStart("Gooseify", "Stats, HUDs and alerts for Hypixel Bed Wars, SkyWars and Duels on 1.8.9. Not affiliated with or endorsed by Hypixel", w);
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(T().textSoft, "%s", GOOSE_VERSION);
         c::RowEnd();

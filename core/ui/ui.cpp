@@ -6,6 +6,7 @@
 #include "game/chat.h"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "stats/session.h"
 #include "ui/columns.h"
 #include "ui/hud.h"
 #include "ui/overlay_gate.h"
@@ -48,9 +49,10 @@ void Draw(bool menuOpen, bool overlayKeyDown) {
     const bool shown = gate.Update({c.overlayKey != 0, c.overlayHold, c.overlayAutoHide, (unsigned long long)(c.overlayHideAfter * 1000)},
                                    overlayKeyDown, chat::CurrentPlace() == chat::Place::Game, GetTickCount64());
     if (c.overlayVisible && (menuOpen || shown)) DrawOverlay(menuOpen);
+    session::Enable(Cfg().sessionHud);  // off: your stats aren't asked for either
     if (Cfg().sessionHud) DrawSession(menuOpen);
     if (Cfg().gameHud) DrawGameHud(menuOpen);
-    if (Cfg().questsHud) DrawQuests(menuOpen);
+    if (Cfg().questsHud && Cfg().sessionHud) DrawQuests(menuOpen);  // your progress comes with Session Stats' requests
     CheckTaggedPlayers();
     DrawNotifications(menuOpen);
     if (editing)

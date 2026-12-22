@@ -47,9 +47,10 @@ using nlohmann::json;
 using goose::stats::State;
 
 #ifndef _WIN32
+std::atomic<unsigned long long> g_later{0};  // moves the clock on
 unsigned long long GetTickCount64() {
     using namespace std::chrono;
-    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count() + 10'000'000;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count() + 10'000'000 + g_later;
 }
 #endif
 
@@ -890,7 +891,9 @@ void StatsTests() {
         << json{{"version", 1},
                 {"players", {{{"name", "Cached"}, {"uuid", "id-Cached"}, {"finals", 1}, {"fetchedAt", now}, {"skywars", {{"stars", 7.5}}}, {"duels", {{"sumo", {5, 1, 5, 1, 2, 3}}}}},
                              {{"name", "Outdated"}, {"uuid", "id-Outdated"}, {"finals", 1}, {"fetchedAt", now}},
-                             {{"name", "Ageing"}, {"uuid", "id-Ageing"}, {"finals", 1}, {"fetchedAt", now - 30 * 60 + 2}, {"skywars", json::object()}, {"duels", json::object()}}}}};
+                             {{"name", "Ageing"}, {"uuid", "id-Ageing"}, {"finals", 1}, {"fetchedAt", now - 2 * 3600 + 2}, {"skywars", json::object()}, {"duels", json::object()}},
+                             {{"name", "Hour"}, {"uuid", "id-Hour"}, {"finals", 1}, {"fetchedAt", now - 3600}, {"skywars", json::object()}, {"duels", json::object()}},
+                             {{"name", "OldNick"}, {"nicked", true}, {"fetchedAt", now - 3600}, {"skywars", json::object()}, {"duels", json::object()}}}}};
     Cfg() = {};
     Cfg().urchinKey = "key";
     Cfg().urchinMonthly = false;
@@ -917,7 +920,25 @@ void StatsTests() {
     CHECK(Of("Unlucky").tags.empty());
     CHECK(stats::providers::Names(Of("Unlucky").tagsFailed) == "Urchin");
 
-    // Stats that turn 30 minutes old are refreshed. If that fails, the old ones stay.
+    // Stats are good for 2 hours; a nick for half an hour, since somebody else may have it by now.
+    CHECK(Until("Hour", [](auto& s) { return s.tags.size() == 1 && !s.tagsPending; }));
+    CHECK(Asked("hypixel/Hour") == 0 && Of("Hour").finals == 1);
+    CHECK(Until("OldNick", Ok));
+    CHECK(Asked("hypixel/OldNick") == 1);
+#ifndef _WIN32
+    // The tag services are asked again after 30 minutes, though the stats are still good.
+    g_later += 29 * 60'000;
+    stats::Request("Hour");
+    Sleep(300);
+    CHECK(Asked("urchin/Hour") == 1);
+    g_later += 2 * 60'000;
+    stats::Request("Hour");
+    for (int i = 0; i < 100 && Asked("urchin/Hour") < 2; ++i) Sleep(20);
+    CHECK(Until("Hour", [](auto& s) { return s.tags.size() == 1 && !s.tagsPending; }));
+    CHECK(Asked("urchin/Hour") == 2 && Asked("hypixel/Hour") == 0);
+#endif
+
+    // Stats that turn 2 hours old are refreshed. If that fails, the old ones stay.
     CHECK(Until("Ageing", [](auto& s) { return s.finals == 10; }, 6000));
 
     // The status indicators: what the last answer said, not how many failed before it.

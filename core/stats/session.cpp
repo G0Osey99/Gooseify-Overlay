@@ -32,6 +32,7 @@ std::condition_variable g_cv;
 std::atomic<bool> g_running{false};
 std::thread g_thread;
 
+bool g_on = false;
 std::string g_self;
 bool g_haveBase = false;
 stats::PlayerStats g_base, g_current;
@@ -70,7 +71,7 @@ void Loop() {
             if (!g_running) break;
             const long long now = Now();
             const bool due = g_lastFetch == 0 || now - g_lastFetch >= kRefreshSec || (g_refreshAt && now >= g_refreshAt);
-            if (g_self.empty() || !due) continue;
+            if (!g_on || g_self.empty() || !due) continue;
             self = g_self;
             g_lastFetch = now;
             g_refreshAt = 0;
@@ -130,15 +131,28 @@ void Stop() {
     if (g_thread.joinable()) g_thread.join();
 }
 
-void SetSelf(const std::string& name) {
-    std::lock_guard lock(g_mu);
-    if (g_self == name) return;
-    g_self = name;
+// The next numbers from Hypixel start a session, or continue a recent one. g_mu held.
+static void StartOver() {
     g_haveBase = false;
     g_counts.Reset();
     g_lastFetch = 0;
     g_status = "loading your stats";
     g_cv.notify_all();
+}
+
+void Enable(bool on) {
+    std::lock_guard lock(g_mu);
+    if (g_on == on) return;
+    g_on = on;
+    // Off for as long as it takes to end a session: what you did meanwhile isn't part of a new one.
+    if (on && g_haveBase && Now() - g_lastOk > kResumeWithinSec) StartOver();
+}
+
+void SetSelf(const std::string& name) {
+    std::lock_guard lock(g_mu);
+    if (g_self == name) return;
+    g_self = name;
+    StartOver();
 }
 
 void Refresh() {

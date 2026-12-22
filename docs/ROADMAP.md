@@ -7,9 +7,9 @@ Replanned 2026-12-21 after an audit of the whole app (injection, game reading, s
 What's next, in order:
 
 1. **M9.5 — Audit fixes** — *done, to be checked in game.* Bugs the audit found by reading the code and running parts of it against made-up input. A few fixes depend on Hypixel's exact wording.
-2. **M9.6 — Hypixel's rules** — small changes to make now, and questions only Hypixel can answer.
+2. **M9.6 — Hypixel's rules** — *done.* What changed, and what stays as it is.
 3. **M9.7 — More for each game** — the missing features worth the most.
-4. **M10 — Public release** — parked until M9.6's questions are answered.
+4. **M10 — Public release** — parked: how players get a Hypixel key isn't settled.
 5. **In-game checks** — last. Nothing is released before they pass.
 
 Finished: M5, M6, M7, M7.5, M8 and M9. They're kept below for reference. Sizes: S is about one file, M is several.
@@ -98,22 +98,20 @@ Read on 2026-12-21: the [API policy](https://developer.hypixel.net/policies/) (u
 **What they say**
 - The API may not be polled to track the stats a player earns, "session tracking" included. That is what Session Stats does.
 - Players shouldn't put their API key into any publicly available mod, even an allowed one.
-- Stats of lobby players should be cached for hours or days. Ours last 30 minutes.
-- A product must say it isn't affiliated with or endorsed by Hypixel. Ours doesn't.
+- Stats of lobby players should be cached for hours or days. Ours lasted 30 minutes.
+- A product must say it isn't affiliated with or endorsed by Hypixel. Ours didn't.
 - A modification that doesn't clearly fit an allowed category should be assumed to be disallowed. Automating any gameplay action, and changing how the client talks to the server, are strictly disallowed. HUDs may not add information a player couldn't normally see.
 
-**To do now**
-- Say "not affiliated with or endorsed by Hypixel" in the README, the menu and the launcher (S).
-- The Session Stats switch should stop the requests, not only hide the window (S). Today your stats are asked for every 90 s even when it's off.
-- Cache other players' stats for hours (S).
+**Done**
+- [x] "Not affiliated with or endorsed by Hypixel" in the README, the menu's About page and the launcher.
+- [x] Turning Session Stats off stops its requests, not only the window. Quests gets its progress from them, so it only works with Session Stats on.
+- [x] Other players' stats are kept for 2 hours. Nicks and blacklist tags are still checked again after 30 minutes.
 
-**To decide or ask Hypixel**
-- **Session Stats**: count from chat only, ask once per session, or drop it. A backend doesn't change this rule.
-- **Auto requeue**, **AutoGG / AutoGL** and the hidden `/locraw`: they send commands or chat for you. Requeue is the riskiest.
-- **HP in the tab list** (it's the number Hypixel sends for its own list) and **generator times** while you're away.
-- **Stats overlays, blacklist tags and injection**: neither page mentions them.
+**Decided (2026-12-21)**
+- **Session Stats** stays on by default. It goes against the letter of the API policy, but other clients and mods have the same feature. The switch is there for anyone who'd rather not.
+- **Generator times** while you're away, **auto requeue**, **AutoGG / AutoGL** and **HP in the tab list** stay as they are. The ones that send chat or commands for you are off until turned on.
 
-**Done when** the three changes are in, and each question has an answer or the feature is off by default with a warning.
+**Not answered by either page**: stats overlays, blacklist tags and injection. Worth asking Hypixel before a public release.
 
 ## M9.7 — More for each game
 

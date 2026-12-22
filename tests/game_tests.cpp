@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -57,9 +58,10 @@ std::vector<stats::LobbyPlayer> g_players;
 int g_handedOver = 0;  // times the tab list's players were passed on
 
 std::mutex g_mu;
+std::atomic<int> g_lookups{0};  // times your own stats were asked for
 stats::PlayerStats g_api;     // what Hypixel answers with (guarded by g_mu, like the next two)
 std::string g_questsJson;
-int g_lookups = 0, g_listStatus = 500;
+int g_listStatus = 500;
 
 fs::path Folder() {
     static const fs::path dir = [] {
@@ -419,8 +421,12 @@ void SessionTests() {
         std::lock_guard lock(g_mu);
         g_api.state = stats::State::NoKey;
     }
+    // Session Stats is off: Hypixel isn't asked.
     session::SetSelf("Goose");
     session::Start();
+    Sleep(2500);
+    CHECK(g_lookups == 0);
+    session::Enable(true);
     CHECK(Within(4000, [] { return session::Get().status.find("add your Hypixel API key") != std::string::npos; }));
     CHECK(!session::Get().ready);
     // It starts as soon as there's a key.
@@ -441,6 +447,16 @@ void SessionTests() {
     CHECK(session::Get().delta.wins == 0);
     CHECK(Within(9000, [] { return session::Get().delta.wins == 1; }));
     CHECK(session::Get().delta.finals == 2 && session::Get().delta.finalDeaths == 1 && !session::Get().live);
+
+    // Switched off: nothing more is asked, not even after a game. Back on soon after, the session goes on.
+    session::Enable(false);
+    const int before = g_lookups;
+    session::Refresh();
+    Sleep(7000);
+    CHECK(g_lookups == before);
+    session::Enable(true);
+    CHECK(Within(4000, [&] { return g_lookups == before + 1; }));
+    CHECK(session::Get().ready && session::Get().delta.wins == 1);
 
     // Loaded again soon after: the same session goes on.
     session::Stop();
