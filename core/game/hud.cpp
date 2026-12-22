@@ -230,7 +230,7 @@ void UpdateGameHud(JNIEnv* env) {
     }
     g_hud.inGame = true;
     const ULONGLONG now = GetTickCount64();
-    if (now - g_lastHudRead < 500) return;
+    if (!TakeTurn(now, g_lastHudRead, 500)) return;
     g_lastHudRead = now;
     jobject world = env->GetObjectField(g_mc, g_fld[theWorld]);
     if (Failed(env) || !world) return;

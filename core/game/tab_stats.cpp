@@ -89,7 +89,7 @@ void UpdateTab(JNIEnv* env) {
         return;
     }
     const ULONGLONG now = GetTickCount64();
-    if (now - g_lastTabUpdate < 500) return;
+    if (!TakeTurn(now, g_lastTabUpdate, 500)) return;
     g_lastTabUpdate = now;
 
     jobject net = env->CallObjectMethod(g_mc, g_meth[getNetHandler]);

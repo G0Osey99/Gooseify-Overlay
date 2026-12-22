@@ -1,0 +1,6 @@
+#include <windows.h>
+
+#define GOOSE_FILE_TYPE VFT_DLL
+#define GOOSE_FILE_NAME "gooseify.dll"
+#define GOOSE_FILE_ABOUT "Gooseify overlay for Minecraft 1.8.9"
+#include "../assets/version.rc2"

@@ -212,16 +212,18 @@ void LoadDiskCache() {
 }
 
 void SaveDiskCache() {
-    nlohmann::json players = nlohmann::json::array();
+    std::vector<PlayerStats> good;  // copied, and written out below: the game waits for g_mu every frame
     {
         std::lock_guard lock(g_mu);
         if (!g_dirty) return;
         g_dirty = false;
         const long long now = (long long)std::time(nullptr);
+        good.reserve(g_cache.size());
         for (const auto& [key, s] : g_cache)
-            if ((s.state == State::Ok || s.state == State::Nicked) && Fresh(s, now))
-                players.push_back(ToJson(s));
+            if ((s.state == State::Ok || s.state == State::Nicked) && Fresh(s, now)) good.push_back(s);
     }
+    nlohmann::json players = nlohmann::json::array();
+    for (const PlayerStats& s : good) players.push_back(ToJson(s));
     g_lastDiskSave = GetTickCount64();
     if (!paths::WriteAtomic(CacheFile(), nlohmann::json{{"version", 1}, {"players", players}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)))
         GLOG("couldn't save stats_cache.json");

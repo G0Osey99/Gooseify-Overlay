@@ -141,13 +141,14 @@ Players' stats are kept in `stats_cache.json` for 2 hours, so meeting them again
 - **The menu:** a sidebar of pages (Overlay, HUDs, Alerts, Automation; Services, Notes, History; Appearance, About) and a search box that finds a setting on any page. Every setting has a line saying what it does. The menu key can be changed on the About page (click it, press the new key; Esc cancels; the game's own keys, such as W, Space or E, are refused). Tab and the arrow keys move through the menu, Space or Enter uses a control. Esc leaves a text field first (what you typed stays), then clears the search, then leaves the HUD editor, and only then closes the menu. It fades and rises in; *Reduce motion* (Appearance) turns off that and every other animation. *Menu size* (Appearance) scales only the menu, separately from Minecraft's GUI scale and the HUD size, and the menu always shrinks to fit the window (even the default 854 x 480). While the menu is open the mouse pointer is always shown and free: Windows' own cursor, or one Gooseify draws if the game has hidden it.
 - **Opening the menu** in game also opens an empty game screen, so the mouse is free on every launcher. The menu key (**Right Shift** unless you changed it) or **Esc** closes it. While you type in chat or a text field, Right Shift only makes capitals.
 - **F2 screenshots** include the overlay. Gooseify also draws into the game's own framebuffer.
+- **Jumpy, though the FPS is fine?** Debug → *Last minute* counts the slow frames and how many were Gooseify's doing. Each minute with slow frames also gets a `last minute:` line in the log.
 - **Debug → Mappings** lists every Minecraft class and member Gooseify looked up, as ok or MISS. Supported: MCP names (Lunar), SRG names (Forge) and Notch names (vanilla and OptiFine, the obfuscated ones; taken from MCP's 1.8.9 mapping file). Badlion still falls back to `latest.log`.
 
 ## If the game crashes
 
 - **Copy crash report**, in the launcher or on the menu's About page, puts what's needed for a [GitHub issue](https://github.com/G0Osey99/Gooseify/issues) on your clipboard: the version, your launcher, the errors from the last two runs and the top of Java's own report. API keys, your Windows name, chat and players are left out, and nothing is uploaded.
 - Gooseify catches errors in its own threads and per-frame work, logs them as `error in …: … (recovered)` in `%LOCALAPPDATA%\Gooseify\gooseify.log`, and carries on.
-- If something still gets to a fatal error, the log gets a `FATAL:` line with a stack of `module+0xoffset` frames. Before rebuilding, turn the `gooseify_….dll+0x…` frames into function names:
+- If something still gets to a fatal error, the log gets a `FATAL:` line with a stack of `module+0xoffset` frames. Before rebuilding, turn the `gooseify.dll+0x…` frames into function names:
 
   ```powershell
   .\tools\symbolize.ps1 0x37ab0 0xa1f7d

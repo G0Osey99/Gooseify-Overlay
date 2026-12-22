@@ -253,15 +253,17 @@ const std::vector<std::string> kPregame = {"12/21/26 m181CJ", "Map: Lighthouse",
 const std::vector<std::string> kPlaying = {"12/21/26 m181CJ", "Diamond II in 4:10", "R Red: 1", "B Blue: 1", "Kills: 0"};
 const char *kRed = "\xC2\xA7" "c\xC2\xA7" "lR \xC2\xA7" "c", *kBlue = "\xC2\xA7" "9\xC2\xA7" "lB \xC2\xA7" "9";
 
+void NextFrame() { game::detail::g_readThisFrame = false; }
+
 void PlaceTests(Game& g) {
     JNIEnv* env = fake::Env();
     auto read = [&] {
         Sleep(1020);  // it looks once a second
-        game::detail::UpdatePlace(env);
+        NextFrame(), game::detail::UpdatePlace(env);
     };
     session::SetSelf("Me");
     // No sidebar yet.
-    game::detail::UpdatePlace(env);
+    NextFrame(), game::detail::UpdatePlace(env);
     CHECK(g_place == Place::Unknown);
 
     g.Sidebar("BED WARS", kPregame);
@@ -320,11 +322,11 @@ void HudTests(Game& g) {
     JNIEnv* env = fake::Env();
     auto read = [&] {
         Sleep(520);
-        game::detail::UpdateGameHud(env);
+        NextFrame(), game::detail::UpdateGameHud(env);
     };
     g.Sidebar("BED WARS", kPlaying);
     Sleep(1020);
-    game::detail::UpdatePlace(env);
+    NextFrame(), game::detail::UpdatePlace(env);
 
     g.Stands({{"\xC2\xA7" "b\xC2\xA7" "lDiamond", 10, 10}, {"\xC2\xA7" "eTier \xC2\xA7" "cII", 10, 10}, {"\xC2\xA7" "eSpawns in \xC2\xA7" "c23\xC2\xA7" "e seconds!", 10, 10},
               {"Diamond", 50, 10}, {"Tier II", 50, 10}, {"Spawns in 23 seconds!", 50, 10},
@@ -368,9 +370,24 @@ void HudTests(Game& g) {
     CHECK(Did("title VICTORY!|"));
     g_did.clear();
 
+    // Due, but another read has this frame: it waits for the next.
+    read();
+    const int before = hud.stands;
+    g.Stands({{"One", 1, 1}, {"Two", 2, 2}, {"Three", 3, 3}, {"Four", 4, 4}});
+    Sleep(520);
+    NextFrame();
+    using game::detail::TakeTurn;
+    CHECK(!TakeTurn(10'400, 10'000, 500));
+    CHECK(TakeTurn(10'500, 10'000, 500) && !TakeTurn(10'500, 10'000, 500));
+    CHECK(TakeTurn(11'000, 10'000, 500));  // a frame a second: nobody is left out
+    game::detail::UpdateGameHud(env);
+    CHECK(hud.stands == before);
+    read();
+    CHECK(hud.stands > before);
+
     // Out of the game, everything goes.
     g_place = Place::Hub;
-    game::detail::UpdateGameHud(env);
+    NextFrame(), game::detail::UpdateGameHud(env);
     CHECK(!hud.inGame && hud.effects.empty() && hud.diamond.seconds < 0);
     CHECK(fake::frames == 0);
     CHECK(fake::broken == 0);

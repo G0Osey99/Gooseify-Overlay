@@ -375,7 +375,7 @@ void UpdateCustomTab(JNIEnv* env) {
     // The game doesn't show its list over a screen either.
     const bool held = vk && (GetAsyncKeyState(vk) & 0x8000) && GameInFront() && !screen;
     if (!held) {
-        if (now - g_lastTabRead >= 1000) read();  // background read
+        if (TakeTurn(now, g_lastTabRead, 1000)) read();  // background read
         return;
     }
 

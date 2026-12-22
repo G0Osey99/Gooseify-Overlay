@@ -695,6 +695,11 @@ void LobbyTests() {
     CHECK(Until("Gone", Ok));  // and can be asked for again
 }
 
+// A service's status changes a moment after the player it answered about does.
+bool Soon(const std::function<bool()>& holds) {
+    for (int i = 0; i < 50 && !holds(); ++i) Sleep(20);
+    return holds();
+}
 bool Tagged(const stats::PlayerStats& s) { return s.tags.size() == 1 && !s.tagsPending && !s.tagsFailed; }
 
 void TagQueueTests() {
@@ -755,7 +760,7 @@ void TagQueueTests() {
     Sleep(800);
     CHECK(Asked("bordictags/Held2") == 1 && stats::providers::Statuses()[3].health.level == stats::Health::Checking);
     CHECK(Until("Held2", Tagged));
-    CHECK(stats::providers::Statuses()[3].health.level == stats::Health::Working);
+    CHECK(Soon([] { return stats::providers::Statuses()[3].health.level == stats::Health::Working; }));
     Cfg().bordicKey.clear();
     stats::providers::ApplyConfig();
     SetNet([] { g_badKey.clear(); });
@@ -776,7 +781,7 @@ void TagQueueTests() {
     Fail("urchin/Locked", 403);
     CHECK(Until("Locked", [](auto& s) { return s.tagsFailed && !s.tagsPending; }));
     Fail("urchin/Locked", 0);
-    CHECK(!stats::providers::Statuses()[0].active);
+    CHECK(Soon([] { return !stats::providers::Statuses()[0].active; }));
     CHECK(!Until("Locked", Tagged, 500));
     const int asked = Asked("urchin/L1");
     stats::providers::ApplyConfig();

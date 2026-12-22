@@ -35,6 +35,7 @@
 #include "stats/providers.h"
 #include "stats/quests.h"
 #include "stats/session.h"
+#include "util/perf.h"
 #include "util/report.h"
 #include "util/text.h"
 
@@ -680,6 +681,7 @@ void DrawDebugPage() {
         char fps[16];
         snprintf(fps, sizeof fps, "%.0f", ImGui::GetIO().Framerate);
         line("FPS", fps);
+        line("Last minute", perf::Summary());
     }
     auto maps = game::Mappings();
     int ok = 0;
