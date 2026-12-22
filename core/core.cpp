@@ -78,6 +78,18 @@ void Run(HMODULE self) {
     std::error_code ec;
     GLOG("game folder: %s", paths::Narrow(std::filesystem::current_path(ec).wstring()).c_str());  // where Java leaves its crash reports
     LoadConfig();
+
+    auto unloadAsked = [&](DWORD waitMs) {
+        if (!unload) Sleep(waitMs);
+        else if (WaitForSingleObject(unload, waitMs) == WAIT_OBJECT_0) g_unload = true;
+        return g_unload.load();
+    };
+    // The frame test times the game first with nothing of ours running, like it does again after unloading.
+    if (Cfg().frameTest) perf::StartTest();
+    const bool hooked = render::Install();
+    while (hooked && perf::TestStarting() && !unloadAsked(100)) {
+    }
+
     if (Cfg().updateCheck) updates::Start();
     stats::SetApiKey(Cfg().hypixelApiKey);
     stats::providers::ApplyConfig();
@@ -91,13 +103,9 @@ void Run(HMODULE self) {
     session::Start();
     logwatch::Start();
 
-    if (Cfg().frameTest) perf::StartTest();
-    const bool hooked = render::Install();
     if (hooked) {
-        while (!g_unload) {
-            if (!unload) Sleep(100);
-            else if (WaitForSingleObject(unload, 100) == WAIT_OBJECT_0) g_unload = true;
-        }
+        render::Begin();
+        while (!g_unload) unloadAsked(100);
         // ImGui and the WndProc subclass are torn down on the game thread during the next frame.
         while (!render::ShutdownDone()) Sleep(50);
     } else {

@@ -13,6 +13,7 @@ namespace {
 FrameLog g_log;
 FrameTest g_test;
 std::atomic<bool> g_testDone{true};
+std::atomic<bool> g_testStarting{false};
 double g_swap = 0;
 double g_start = 0, g_ours = 0;  // the current frame's
 double g_since = 0;              // when g_log was last cleared
@@ -53,6 +54,7 @@ void Swapped(double ms) { g_swap = ms; }
 
 void StartTest() {
     g_test.Begin();
+    g_testStarting = true;
     g_testDone = false;
     GLOG("frame test: stand still in the game; Gooseify starts once it has timed the frames without it");
 }
@@ -61,6 +63,7 @@ bool TestFrame(bool inFront) {
     if (g_testDone) return false;
     const std::string line = g_test.Frame(Now(), inFront, g_swap);
     if (!line.empty()) GLOG("frame test, %s", line.c_str());
+    if (g_test.Now() != FrameTest::Before) g_testStarting = false;
     if (g_test.Now() == FrameTest::Done) g_testDone = true;
     return g_test.Now() == FrameTest::Before;
 }
@@ -68,9 +71,11 @@ bool TestFrame(bool inFront) {
 void TestUnloaded() {
     if (g_testDone) return;
     g_test.Unloaded();
+    g_testStarting = false;
     if (g_test.Now() == FrameTest::Done) g_testDone = true;
 }
 
+bool TestStarting() { return g_testStarting; }
 bool TestDone() { return g_testDone; }
 
 std::string Summary() { return g_log.Line(); }

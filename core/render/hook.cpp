@@ -43,6 +43,7 @@ HWND g_wnd = nullptr;
 std::atomic<bool> g_windowGone{false};  // the game destroyed g_wnd: LWJGL 2 makes a new window for F11
 bool g_imgui = false;
 std::atomic<bool> g_menuOpen{false};
+std::atomic<bool> g_begun{false};
 std::atomic<bool> g_shutdownDone{false};
 std::string g_iniPath;
 MenuKey g_menuKey;
@@ -325,6 +326,7 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
         return Swap(dc);
     }
     if (!perf::TestDone() && perf::TestFrame(InFront(dc))) return Swap(dc);
+    if (!g_begun) return Swap(dc);
 
     perf::FrameStart();
     if (!g_imgui) InitImGui(dc);
@@ -391,6 +393,8 @@ void Uninstall() {
     Sleep(50);
     MH_Uninitialize();
 }
+
+void Begin() { g_begun = true; }
 
 bool ShutdownDone() { return g_shutdownDone; }
 
