@@ -69,6 +69,8 @@ struct PlayerStats {
     double Experience(const Playing& p) const {  // stars, or wins in Duels
         return p.mode == GameMode::SkyWars ? sky.stars : p.mode == GameMode::Duels ? duels.Of(p.duel).wins : stars;
     }
+    // The level in Hypixel's own colours. Not for Duels, which has none.
+    std::string LevelText(GameMode mode) const { return mode == GameMode::SkyWars ? SkyWarsLevelText(sky) : BedwarsLevelText((int)stars); }
 };
 
 void Start();

@@ -35,7 +35,13 @@ struct Record {
 struct SkyWarsStats {
     double stars = 0;  // the level; its fraction is the progress to the next
     Record all;
+    std::string shown = {};  // the same as Hypixel writes it, colours and emblem included: "\u00a7b[24\u272f]"
 };
+
+// A Bed Wars level as Hypixel shows it by default, in its prestige's colours: "\u00a7f[100\u272b]" (section-sign codes).
+std::string BedwarsLevelText(int level);
+// The same for a SkyWars level: Hypixel's own text, or plain grey if it sent none.
+std::string SkyWarsLevelText(const SkyWarsStats& s);
 
 // Duel types, each with all of its sizes together (Bridge is 1v1, doubles, 3v3...), which is how
 // Hypixel gives titles. 0 is every duel together.

@@ -76,9 +76,7 @@ struct Config {
     bool lobbySummary = true;  // the overlay's line of lobby averages, tagged and nicked players
     bool compactRows = false;  // tighter rows in the overlay and tab list
     float fkdrSteps[4] = {1, 3, 5, 10};          // where FKDR's colour changes, low to high
-    float starSteps[4] = {100, 300, 500, 1000};  // the same for stars
     float kdrSteps[4] = {1, 2, 3, 5};            // SkyWars' KDR
-    float skyStarSteps[4] = {10, 25, 50, 100};   // and stars, which run lower than Bed Wars'
     float wlrSteps[4] = {1, 2, 3, 5};            // Duels' WLR
 
     // HUD layout (core/ui/hud.cpp), keyed by HUD: "overlay", "session", "game", "quests", "notify".

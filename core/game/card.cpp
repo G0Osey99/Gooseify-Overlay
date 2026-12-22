@@ -55,11 +55,6 @@ const char* RatioColor(stats::GameMode mode, double v) {
     return v < s[0] ? SS "7" : v < s[1] ? SS "f" : v < s[2] ? SS "e" : v < s[3] ? SS "6" : SS "c";
 }
 
-const char* StarColor(stats::GameMode mode, double stars) {
-    const auto& s = mode == stats::GameMode::SkyWars ? Cfg().skyStarSteps : Cfg().starSteps;
-    return stars < s[0] ? SS "7" : stars < s[1] ? SS "f" : stars < s[2] ? SS "6" : stars < s[3] ? SS "b" : SS "d";
-}
-
 std::string OwnTag(const stats::PlayerStats& s) {
     const stats::Tag* t = notes::OwnTag(s);
     return t ? std::string(SS) + TagColor(t->color) + "[" + t->shortText + "]" : std::string();
@@ -75,8 +70,7 @@ std::string Headline(const stats::PlayerStats& s, const stats::Playing& now) {
         return first + "  " + Item("WLR", RatioColor(now.mode, r.Wlr()) + Fixed(r.Wlr())) + "  " + Item("KDR", kPlain + Fixed(r.Kdr()));
     }
     if (now.mode == stats::GameMode::SkyWars) wlr = s.sky.all.Wlr();
-    const double stars = s.Experience(now);
-    first = StarColor(now.mode, stars) + std::to_string((int)stars) + "\xE2\x9C\xAB";  // U+272B, Hypixel's star
+    first = s.LevelText(now.mode);
     return first + "  " + Item(stats::RatioName(now.mode), RatioColor(now.mode, s.Ratio(now)) + Fixed(s.Ratio(now))) + "  " +
            Item("WLR", kPlain + Fixed(wlr));
 }

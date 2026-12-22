@@ -234,8 +234,7 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, const stats
             continue;
         }
         if (id == "stars") {
-            const double stars = bedwars ? s.stars : s.sky.stars;
-            Number((int)stars, StarColor(now.mode, stars));
+            LevelCell(s.LevelText(now.mode));
         } else if (id == "title") {
             const stats::DuelTitle title = stats::TitleFor(now.duel, rec.wins);
             if (title.text.empty()) ImGui::TextColored(T().textUnknown, "-");
@@ -277,10 +276,13 @@ void DrawSummary(const Summary& lobby, stats::GameMode mode) {
         next(0);
         ImGui::TextColored(T().textDim, "Average");
         next(gap);
-        const bool duels = mode == stats::GameMode::Duels;
-        ImGui::TextColored(duels ? T().text : StarColor(mode, lobby.experience), "%.0f", lobby.experience);
-        next(inner);
-        ImGui::TextColored(T().textDim, duels ? "wins" : "stars");
+        if (mode == stats::GameMode::Bedwars) {
+            LevelInline(stats::BedwarsLevelText((int)std::lround(lobby.experience)));
+        } else {
+            ImGui::TextColored(T().text, "%.0f", lobby.experience);
+            next(inner);
+            ImGui::TextColored(T().textDim, mode == stats::GameMode::Duels ? "wins" : "stars");
+        }
         next(gap);
         ImGui::TextColored(RatioColor(mode, lobby.ratio), "%.2f", lobby.ratio);
         next(inner);

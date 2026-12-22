@@ -299,11 +299,9 @@ void DrawOverlayPage() {
     const bool all = c::Searching();  // a search finds every mode's
     if (all || shown == GameMode::Bedwars) {
         steps("FKDR steps", "Where FKDR changes colour, from grey to red", Cfg().fkdrSteps, T().fkdr, 0.05f, 100, "%.1f");
-        steps("Star steps", "The same for stars", Cfg().starSteps, T().stars, 5, 5000, "%.0f");
     }
     if (all || shown == GameMode::SkyWars) {
         steps("KDR steps", "Where KDR changes colour, from grey to red", Cfg().kdrSteps, T().fkdr, 0.05f, 100, "%.1f");
-        steps("SkyWars star steps", "The same for stars", Cfg().skyStarSteps, T().stars, 1, 5000, "%.0f");
     }
     if (all || shown == GameMode::Duels) {
         steps("WLR steps", "Where WLR changes colour, from grey to red", Cfg().wlrSteps, T().fkdr, 0.05f, 100, "%.1f");

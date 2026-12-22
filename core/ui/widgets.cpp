@@ -1,4 +1,5 @@
 // Small pieces every screen uses: colours for stats, Minecraft-formatted text, HUD windows.
+#include "ui/icons.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -59,15 +60,10 @@ int Step(double v, const float (&steps)[4]) {
 }  // namespace
 
 ImVec4 FkdrColor(double v) { return T().fkdr[Step(v, Cfg().fkdrSteps)]; }
-ImVec4 StarColor(double stars) { return T().stars[Step(stars, Cfg().starSteps)]; }
 ImVec4 RatioColor(stats::GameMode mode, double v) {
     if (mode == stats::GameMode::Bedwars) return FkdrColor(v);
     return T().fkdr[Step(v, mode == stats::GameMode::SkyWars ? Cfg().kdrSteps : Cfg().wlrSteps)];
 }
-ImVec4 StarColor(stats::GameMode mode, double stars) {
-    return mode == stats::GameMode::SkyWars ? T().stars[Step(stars, Cfg().skyStarSteps)] : StarColor(stars);
-}
-
 ImVec4 Rgb(unsigned c, float alpha) {
     return {((c >> 16) & 0xFF) / 255.f, ((c >> 8) & 0xFF) / 255.f, (c & 0xFF) / 255.f, alpha};
 }
@@ -142,18 +138,14 @@ std::string McPlain(const std::string& s) {
     return out;
 }
 
-// One line of text with Minecraft colour codes. Formatting codes (bold etc.) are ignored.
-void McText(const std::string& s, unsigned defaultColor) {
+namespace {
+// Calls draw(text, colour) for each stretch of one colour. Formatting codes (bold etc.) are ignored.
+template <typename Draw>
+void ColorRuns(const std::string& s, unsigned defaultColor, Draw draw) {
     unsigned color = defaultColor;
     std::string run;
-    bool first = true;
     auto flush = [&] {
-        if (run.empty()) return;
-        if (!first) ImGui::SameLine(0, 0);
-        first = false;
-        ImGui::PushStyleColor(ImGuiCol_Text, Rgb(color));
-        ImGui::TextUnformatted(run.c_str());
-        ImGui::PopStyleColor();
+        if (!run.empty()) draw(run, color);
         run.clear();
     };
     for (size_t i = 0; i < s.size(); ++i) {
@@ -169,6 +161,47 @@ void McText(const std::string& s, unsigned defaultColor) {
         run += s[i];
     }
     flush();
+}
+
+// Hypixel's stars and emblems that this font lacks (Windows' symbol font has most), as our own star icon.
+std::string WithStars(const std::string& s) {
+    std::string out;
+    for (const char *p = s.c_str(), *end = p + s.size(); p < end;) {
+        unsigned c = 0;
+        const int n = (std::max)(1, ImTextCharFromUtf8(&c, p, end));
+        if (c > 0xFF && !ImGui::GetFont()->FindGlyphNoFallback((ImWchar)c)) out += ICON_STAR;
+        else out.append(p, n);
+        p += n;
+    }
+    return out;
+}
+
+void DrawLevel(const std::string& level, bool right) {
+    const std::string text = WithStars(level);
+    const float w = ImGui::CalcTextSize(McPlain(text).c_str()).x;
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    if (right) p.x += (std::max)(0.f, std::floor(ImGui::GetContentRegionAvail().x - w));
+    ColorRuns(text, T().mcPalette[7], [&](const std::string& run, unsigned color) {
+        ImGui::GetWindowDrawList()->AddText(p, ImGui::GetColorU32(Rgb(color)), run.c_str());
+        p.x += ImGui::CalcTextSize(run.c_str()).x;
+    });
+    ImGui::Dummy({w, ImGui::GetTextLineHeight()});  // at the cell's start, as in RightText
+}
+}  // namespace
+
+void LevelCell(const std::string& level) { DrawLevel(level, true); }
+void LevelInline(const std::string& level) { DrawLevel(level, false); }
+
+// One line of text with Minecraft colour codes.
+void McText(const std::string& s, unsigned defaultColor) {
+    bool first = true;
+    ColorRuns(s, defaultColor, [&](const std::string& run, unsigned color) {
+        if (!first) ImGui::SameLine(0, 0);
+        first = false;
+        ImGui::PushStyleColor(ImGuiCol_Text, Rgb(color));
+        ImGui::TextUnformatted(run.c_str());
+        ImGui::PopStyleColor();
+    });
     if (first) ImGui::NewLine();  // keep empty lines as lines
 }
 

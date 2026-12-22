@@ -303,7 +303,7 @@ void CardTests() {
         for (const auto& line : game::card::Lines(s, now, seen)) out += chat::StripColors(line) + "|";
         return out;
     };
-    CHECK(text({}, 1) == "Ace in Bed Wars|1184\xE2\x9C\xAB  FKDR 13.06  WLR 4.36|Finals 51,200  Wins 9,640  BBLR 0.00  WS ?|"
+    CHECK(text({}, 1) == "Ace in Bed Wars|[1184\xE2\x9C\xAA]  FKDR 13.06  WLR 4.36|Finals 51,200  Wins 9,640  BBLR 0.00  WS ?|"
                          "Sniper from Xadia (unverified) - queues|Played together 1 time before|");
     CHECK(text({stats::GameMode::Duels}).find("WLR 2.00  KDR 2.00|Wins 60  Kills 100  WS ?  Best 12|") != std::string::npos);
     s.tags[0].reason = "two\nlines \xF0\x9F\x98\x80!";
@@ -340,8 +340,8 @@ void LookupTests() {
     // Party invites: 10 FKDR, no stars.
     lookup::Invite("Asked", "");
     auto line = Printed(1);
-    CHECK(line.size() == 1 && line[0].rfind("Asked invited you  0", 0) == 0 && line[0].find("FKDR 10.00") != std::string::npos);
-    CHECK(g_notified.size() == 1 && g_notified[0].rfind("Asked invited you | 0", 0) == 0);
+    CHECK(line.size() == 1 && line[0].rfind("Asked invited you  [0", 0) == 0 && line[0].find("FKDR 10.00") != std::string::npos);
+    CHECK(g_notified.size() == 1 && g_notified[0].rfind("Asked invited you | [0", 0) == 0);
     Cfg().inviteMinFkdr = 10;
     lookup::Invite("Asked", "");
     CHECK(Printed(1).size() == 1 && g_notified.size() == 2);

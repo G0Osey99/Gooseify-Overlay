@@ -18,7 +18,7 @@ const Row kRows[] = {
     {"tidewater", "\xC2\xA7" "9B", 402, 9880, 2400, 2110, 1300, 6, 92},
     {"Mossbank", "\xC2\xA7" "aG", 58, 210, 330, 70, 150, -1, 140},
     {"quietfern", "\xC2\xA7" "aG", 33, 120, 260, 41, 98, 0, 0},
-    {"EmberVale", "\xC2\xA7" "eY", 731, 22100, 2950, 4810, 1720, 12, 47},
+    {"EmberVale", "\xC2\xA7" "eY", 1035, 22100, 2950, 4810, 1720, 12, 47},
     {"Thistlewood", "\xC2\xA7" "eY", 145, 1220, 1110, 400, 470, 1, 75},
 };
 constexpr int kCount = sizeof kRows / sizeof kRows[0];
@@ -63,6 +63,7 @@ std::vector<stats::PlayerStats> Lobby() {
         s.pingAvg = r.ping;
         // SkyWars and Duels, on their own scales: levels in the tens, more even fights.
         s.sky.stars = r.stars / 14 + 3;
+        s.sky.shown = std::string("\xC2\xA7") + "7f6b23"[i % 6] + "[" + std::to_string((int)s.sky.stars) + "\xE2\x9C\xAF]";
         s.sky.all = {r.wins / 2, r.losses * 5, r.finals * 2 / 3, r.finalDeaths * 5 / 4};
         for (int t = 0; t < stats::kDuelTypes; ++t) s.duels.types[t] = {r.wins / (t ? 2 : 1), r.losses * 2 / (t ? 3 : 1), r.finals / 2, r.losses, r.ws, r.ws < 0 ? -1 : r.ws + 9};
         s.fetchedAt = 1;

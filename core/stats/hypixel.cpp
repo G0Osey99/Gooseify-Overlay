@@ -141,7 +141,7 @@ nlohmann::json ToJson(const PlayerStats& s) {
     return {{"name", s.name}, {"uuid", s.uuid}, {"nicked", s.state == State::Nicked}, {"stars", s.stars},
             {"finals", s.finals}, {"finalDeaths", s.finalDeaths}, {"wins", s.wins}, {"losses", s.losses},
             {"beds", s.beds}, {"bedsLost", s.bedsLost}, {"winstreak", s.winstreak},
-            {"skywars", {{"stars", s.sky.stars}, {"all", ToJson(s.sky.all)}}}, {"duels", ToJson(s.duels)},
+            {"skywars", {{"stars", s.sky.stars}, {"shown", s.sky.shown}, {"all", ToJson(s.sky.all)}}}, {"duels", ToJson(s.duels)},
             {"winstreakFromBordic", s.winstreakFromBordic}, {"winstreakApprox", s.winstreakApprox},
             {"monthlyFinals", s.monthlyFinals}, {"monthlyFinalDeaths", s.monthlyFinalDeaths},
             {"pingAvg", s.pingAvg}, {"pingMin", s.pingMin}, {"pingMax", s.pingMax}, {"pingDay", s.pingDay},
@@ -165,6 +165,7 @@ PlayerStats FromJson(const nlohmann::json& j) {
     s.winstreakApprox = j.value("winstreakApprox", false);
     if (j.contains("skywars") && j["skywars"].is_object()) {
         s.sky.stars = j["skywars"].value("stars", 0.0);
+        s.sky.shown = j["skywars"].value("shown", "");
         s.sky.all = RecordFromJson(j["skywars"].value("all", nlohmann::json()));
     }
     if (j.contains("duels")) s.duels = DuelsFromJson(j["duels"]);

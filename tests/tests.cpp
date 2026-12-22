@@ -255,6 +255,25 @@ void ModeStatsTests() {
     CHECK_EQ(level(S + "1" + S + "61" + S + "e4o...0"), 14.0);  // each digit in its own colour
     CHECK_EQ(level(S + "7?"), 20.0);
 
+    // Levels in Hypixel's colours. SkyWars' come from Hypixel.
+    const std::string open = "\xE2\x9C\xAB", circled = "\xE2\x9C\xAA", emblem = "\xE2\x9C\xAF";
+    auto shown = [&](json sw) {
+        sw["skywars_experience"] = 31760;
+        return stats::SkyWarsLevelText(stats::ReadSkyWars(json{{"SkyWars", sw}}));
+    };
+    CHECK_EQ(shown({{"levelFormatted", S + "b24" + emblem}, {"levelFormattedWithBrackets", S + "b[24" + emblem + "] "}}), S + "b[24" + emblem + "]");
+    CHECK_EQ(shown({{"levelFormatted", S + "b24" + emblem}}), S + "b24" + emblem);
+    CHECK_EQ(shown(json::object()), S + "7[20" + emblem + "]");
+    CHECK_EQ(stats::BedwarsLevelText(0), S + "7[0" + open + "]");
+    CHECK_EQ(stats::BedwarsLevelText(99), S + "7[99" + open + "]");
+    CHECK_EQ(stats::BedwarsLevelText(362), S + "b[362" + open + "]");
+    CHECK_EQ(stats::BedwarsLevelText(1035), S + "c[" + S + "61" + S + "e0" + S + "a3" + S + "b5" + S + "d" + open + S + "5]");
+    CHECK_EQ(stats::BedwarsLevelText(1184), S + "7[" + S + "f1184" + S + "7" + circled + "]");
+    CHECK_EQ(stats::BedwarsLevelText(2100), S + "f[2" + S + "e10" + S + "60\xE2\x9A\x9D]");
+    CHECK_EQ(stats::BedwarsLevelText(3456), S + "2[" + S + "a3" + S + "d45" + S + "56\xE2\x9C\xA5" + S + "2]");
+    CHECK_EQ(stats::BedwarsLevelText(10000), S + "9[" + S + "b1" + S + "f0000" + S + "c\xE2\x9C\xA5" + S + "4]");
+    CHECK_EQ(stats::BedwarsLevelText(123456), S + "9[" + S + "b1" + S + "f23456" + S + "c\xE2\x9C\xA5" + S + "4]");
+
     // Never played, or an odd reply.
     CHECK_EQ(stats::ReadDuels(json::object()).Of(0).wins, 0);
     CHECK_EQ(stats::ReadSkyWars(json{{"SkyWars", {{"wins", "many"}, {"skywars_experience", nullptr}}}}).all.wins, 0);

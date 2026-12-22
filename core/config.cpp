@@ -222,9 +222,7 @@ void LoadConfig() {
             std::sort(std::begin(out), std::end(out));
         };
         readSteps("fkdrSteps", g_cfg.fkdrSteps);
-        readSteps("starSteps", g_cfg.starSteps);
         readSteps("kdrSteps", g_cfg.kdrSteps);
-        readSteps("skyStarSteps", g_cfg.skyStarSteps);
         readSteps("wlrSteps", g_cfg.wlrSteps);
         g_cfg.snapHuds = Value(j, "snapHuds", true);
         g_cfg.developer = Value(j, "developer", false);
@@ -346,9 +344,7 @@ static nlohmann::json ToJson() {
     j["inviteMinFkdr"] = g_cfg.inviteMinFkdr;
     j["inviteMinStars"] = g_cfg.inviteMinStars;
     j["fkdrSteps"] = std::vector<float>(std::begin(g_cfg.fkdrSteps), std::end(g_cfg.fkdrSteps));
-    j["starSteps"] = std::vector<float>(std::begin(g_cfg.starSteps), std::end(g_cfg.starSteps));
     j["kdrSteps"] = std::vector<float>(std::begin(g_cfg.kdrSteps), std::end(g_cfg.kdrSteps));
-    j["skyStarSteps"] = std::vector<float>(std::begin(g_cfg.skyStarSteps), std::end(g_cfg.skyStarSteps));
     j["wlrSteps"] = std::vector<float>(std::begin(g_cfg.wlrSteps), std::end(g_cfg.wlrSteps));
     j["snapHuds"] = g_cfg.snapHuds;
     j["developer"] = g_cfg.developer;
