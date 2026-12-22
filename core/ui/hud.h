@@ -37,6 +37,9 @@ ImVec2 LastPos(Id id);
 ImVec2 LastSize(Id id);
 // Where a HUD of this size sits under its layout (top-left, in pixels).
 ImVec2 PlacedPos(Id id, ImVec2 size);
+// For a stack of windows running down (or up) the screen: y moved past any other HUD that a window of
+// this size at x, y would cover. y is its top edge, or its bottom edge going up.
+float PastOthers(Id id, float x, float y, ImVec2 size, bool up);
 // Extra windows a HUD places itself (each notification), with the same panel look as Begin and the
 // HUD's size and opacity. pivot as in ImGui::SetNextWindowPos. Call EndExtra either way.
 bool BeginExtra(Id id, const char* name, ImVec2 pos, ImVec2 pivot, float alpha);
@@ -55,6 +58,9 @@ bool IsBuiltInProfile(const std::string& name);
 void ApplyProfile(const std::string& name);
 void SaveProfile(const std::string& name);  // the current layout and visibility; replaces one with that name
 void DeleteProfile(const std::string& name);
+// Applying, replacing and deleting a profile can each be undone, until the next one.
+std::string UndoText();  // what would be undone, e.g. "Applied Streaming"; empty when there's nothing
+void Undo();
 
 float MaxScale();  // the largest per-HUD size, so fonts are made big enough for it
 

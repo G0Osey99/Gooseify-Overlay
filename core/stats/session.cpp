@@ -45,7 +45,7 @@ std::filesystem::path SessionFile() { return paths::DataDir() / L"session.json";
 
 void Save() {  // g_mu held
     nlohmann::json j = {{"player", g_self}, {"startedAt", g_startedAt}, {"lastSeen", Now()}, {"base", ToJson(g_base)}};
-    if (!paths::WriteAtomic(SessionFile(), j.dump(2))) GLOG("couldn't save session.json");
+    if (!paths::WriteAtomic(SessionFile(), j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace))) GLOG("couldn't save session.json");
 }
 
 // A session saved by an earlier injection, if it's for this player and recent enough.
@@ -79,8 +79,9 @@ void Loop() {
         std::string questsJson;
         const long long askedAt = Now();
         stats::PlayerStats s = stats::LookupNow(self, &questsJson);
-        if (s.state == stats::State::Ok) quests::Update(questsJson);  // outside g_mu: may fetch the quest list
+        if (s.state == stats::State::Ok && Self() == self) quests::Update(questsJson);  // outside g_mu: may fetch the quest list
         std::lock_guard lock(g_mu);
+        if (g_self != self) continue;  // you switched accounts while this was on its way
         if (s.state != stats::State::Ok) {
             g_status = s.state != stats::State::NoKey ? "couldn't load stats: " + s.error
                        : s.error.empty()               ? "add your Hypixel API key in the menu"

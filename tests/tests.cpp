@@ -8,6 +8,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "render/menu_key.h"
+#include "util/text.h"
 #include "game/parse.h"
 #include "stats/hypixel.h"
 #include "stats/quests.h"
@@ -15,7 +17,11 @@
 #include "stats/session_counts.h"
 #include "stats/tag_parse.h"
 #include "ui/overlay_gate.h"
+#include "../launcher/title.h"
+#include "ui/contrast.h"
+#include "ui/place.h"
 #include "ui/rows.h"
+#include "ui/search.h"
 
 namespace {
 int g_checks = 0, g_failures = 0;
@@ -60,6 +66,19 @@ void ChatSenderTests() {
     CHECK_EQ(chat::ChatSender("[NPC] Bed Wars: welcome"), std::string());  // NPC
     CHECK_EQ(chat::ChatSender("Someone has joined (3/8)!"), std::string());
     CHECK_EQ(chat::ChatSender("Protect your bed and destroy the enemy beds."), std::string());
+    for (const char* line : {"Winner: Red", "Winners: Bob, Al", "Kills: 3", "Leader: [MVP+] X", "Discord: https://x", "Team: hi"})
+        CHECK_EQ(chat::ChatSender(line), std::string());
+    CHECK_EQ(chat::ChatSender("TEAM > [RED] [VIP] Bob: hi"), std::string("Bob"));
+    CHECK_EQ(chat::ChatSender("[SHOUT] [RED] [MVP+] Dog: hi"), std::string("Dog"));
+    // A server line isn't something a player typed.
+    CHECK(chat::ServerLine("Red Bed: Reveal trap set off by Bob from Blue team!"));
+    CHECK(!chat::ServerLine("[RED] Bed: Reveal trap set off by Bob"));
+    CHECK(chat::DuelEnded("                 Sumo Duel - 00:27"));
+    CHECK(!chat::DuelEnded("[MVP+] Bob: WINNER!"));
+    CHECK_EQ(chat::ShortServer("mini12A"), std::string("m12A"));
+    // latest.log in Windows' own code page, and in UTF-8.
+    CHECK_EQ(chat::StripColors(chat::FromLog("\xA7" "bHi")), std::string("Hi"));
+    CHECK_EQ(chat::FromLog("\xC2\xA7" "bH\xC3\xA9"), std::string("\xC2\xA7" "bH\xC3\xA9"));
 }
 
 void PartyInviteTests() {
@@ -121,6 +140,19 @@ void SidebarTitleTests() {
     CHECK(ReadSidebar(game, "BED WARS").place == Place::Game);
     CHECK(ReadSidebar(game, "BED WARS").mode == GameMode::Bedwars);
     CHECK(ReadSidebar(pregame, "MURDER MYSTERY").place == Place::Hub);  // a game Gooseify doesn't cover
+    // Its modes can be named like a duel's.
+    const auto classic = ReadSidebar({"12/21/26 m1A", "Map: Tomb", "Players: 3/16", "Mode: Classic"}, "MURDER MYSTERY");
+    CHECK(classic.place == Place::Hub && classic.mode != GameMode::Duels);
+    CHECK(ReadSidebar({"Map: X", "Players: 3/16", "Mode: Capture the Flag"}, "WARLORDS").mode != GameMode::Duels);
+    // The generators' tiers, from the next event.
+    const auto later = ReadSidebar({"Emerald III in 2:10", "R Red: 1", "B Blue: 1", "G Green: 1", "Y Yellow: 1"}, "BED WARS");
+    CHECK(later.diamondTier == 3 && later.emeraldTier == 2 && later.teams == 4);
+    CHECK(ReadSidebar({"Diamond II in 5:59", "R Red: 1"}, "BED WARS").diamondTier == 1);
+    CHECK(!ReadSidebar({"Map: X", "Players: 3/8", "Mode: Solo"}, "BED WARS").teamMode);
+    CHECK(ReadSidebar({"Map: X", "Players: 3/16", "Mode: Doubles"}, "BED WARS").teamMode);
+    // Hypixel in German.
+    CHECK(ReadSidebar({"21/12/26 m1A", "R Rot: ", "B Blau: ", "G Grn: "}, "BED WARS").foreign);
+    CHECK(!ReadSidebar({"12/21/26 L4C", "Level: 120", "Progress: 900/5k", "Tickets: 12/75"}, "BED WARS").foreign);
     CHECK_EQ(ReadSidebar(pregame, "MURDER MYSTERY").serverId, std::string("m181CJ"));
     CHECK(chat::PrivateChat("Party > [VIP] Some_Guy: hi"));
     CHECK(!chat::PrivateChat("[MVP+] Notch: From here"));
@@ -318,6 +350,36 @@ void RowTests() {
         for (const auto& r : rows) out += r.s == &weak ? 'w' : r.s == &strong ? 's' : r.s == &nick ? 'n' : '-';
         return out;
     };
+    {
+        // While stats come in the order holds, then settles; newcomers go last; a new order applies at once.
+        auto a = player(Ok, 1, 100), b = player(Pending, 0, 0), c = player(Pending, 0, 0);
+        a.name = "a"; b.name = "b"; c.name = "c";
+        b.requested = c.requested = true;
+        SteadyOrder steady;
+        std::vector<const stats::PlayerStats*> in = {&a, &b, &c};
+        auto names = [&](int by, unsigned long long ms) {
+            std::vector<Row> rows;
+            for (const auto* p : in) rows.push_back({p});
+            steady.Sort(rows, by, {}, ms);
+            std::string out;
+            for (const auto& r : rows) out += r.s->name;
+            return out;
+        };
+        CHECK_EQ(names(1, 1000), std::string("abc"));
+        b = player(Ok, 9, 5);
+        b.name = "b";
+        CHECK_EQ(names(1, 1500), std::string("abc"));
+        CHECK_EQ(names(2, 1600), std::string("abc"));
+        CHECK_EQ(names(1, 1700), std::string("bac"));
+        auto d = player(Ok, 20, 5);
+        d.name = "d";
+        in.insert(in.begin(), &d);
+        CHECK_EQ(names(1, 1800), std::string("bacd"));
+        CHECK_EQ(names(1, 4000), std::string("dbac"));
+        c = player(Ok, 99, 5);
+        c.name = "c";
+        CHECK_EQ(names(1, 4100), std::string("cdba"));
+    }
     CHECK_EQ(order(1), std::string("nsw-"));
     CHECK_EQ(order(2), std::string("nws-"));
     CHECK_EQ(order(3), std::string("wns-"));
@@ -408,6 +470,10 @@ void TrapTests() {
     CHECK(!chat::TrapWentOff("trap queue: 1/3"));
     CHECK_EQ(chat::TrapName("your miner fatigue trap was set off"), std::string("Miner Fatigue Trap"));
     CHECK_EQ(chat::TrapName("trap triggered!"), std::string());
+    CHECK_EQ(chat::TrapName("your blindness trap has been set off!"), std::string("Blindness Trap"));
+    CHECK(chat::TrapName("it's a trap! (blindness and slowness) was set off").find("It's a Trap") == 0);
+    CHECK_EQ(chat::TrapSetOffBy("Reveal trap set off by Red team!"), std::string("Red team"));
+    CHECK_EQ(chat::TrapSetOffBy("Your Alarm Trap has been set off!"), std::string());
 }
 
 void TeamColorTests() {
@@ -448,7 +514,19 @@ void QuestResetTests() {
 }
 
 void UrchinTests() {
-    const auto tags = stats::parse::UrchinTags(json::parse(R"j({"tags":[{"tag_type":"blatant_cheater","reason":"fly"},{"tag_type":""}]})j"));
+    auto reply = stats::parse::UrchinTags(json::parse(R"j({"displaynames":{},"players":{"AB-CD":[{"tag_type":"blatant_cheater","reason":"fly"},{"tag_type":""}],
+        "ef":[{"tag_type":"confirmed_cheater"},{"tag_type":"closet_cheater"},{"tag_type":"replays_needed"}]}})j"));
+    CHECK(reply.has_value());
+    if (!reply) return;
+    const auto tags = (*reply)["abcd"];
+    const auto more = (*reply)["ef"];
+    CHECK_EQ(more.size(), (size_t)3);
+    if (more.size() == 3) {
+        CHECK(more[0].shortText != more[1].shortText);  // confirmed and closet can be told apart
+        CHECK(!more[0].info && more[2].info);           // asking for replays isn't a warning
+    }
+    CHECK(!stats::parse::UrchinTags(json::parse(R"j({"error":"x"})j")));  // not "no tags"
+    CHECK(!stats::parse::UrchinTags(json::parse("<html>", nullptr, false)));
     CHECK_EQ(tags.size(), (size_t)1);
     if (tags.size() == 1) {
         CHECK_EQ(tags[0].shortText, std::string("BC"));
@@ -466,8 +544,13 @@ void UrchinTests() {
 }
 
 void XadiaTests() {
-    const auto tags = stats::parse::XadiaTags(json::parse(
-        R"j({"tags":[{"type":"legit_sniper","color":"#00FF00","verified":false},{"type":"closet_cheater","label":"Closet"}]})j"));
+    auto reply = stats::parse::XadiaTags(json::parse(
+        R"j({"results":[{"query":"AB-CD","found":true,"uuid":"abcd","tags":[{"type":"legit_sniper","color":"#00FF00","verified":false},{"type":"closet_cheater","label":"Closet"}]},{"query":"ef","found":false}]})j"));
+    CHECK(reply.has_value());
+    if (!reply) return;
+    CHECK(!stats::parse::XadiaTags(json::parse("{}")));
+    CHECK((*reply)["ef"].empty());
+    const auto tags = (*reply)["abcd"];
     CHECK_EQ(tags.size(), (size_t)2);
     if (tags.size() == 2) {
         CHECK_EQ(tags[0].shortText, std::string("LS"));
@@ -481,25 +564,43 @@ void XadiaTests() {
 
 void WatcherTests() {
     const auto reply = json::parse(R"j({"blacklisted":true,"entry":{"uuid":"0123-4567-89ab","type":["blatant"],"status":["evidenced"],"detail":"killaura"}})j");
-    const auto tags = stats::parse::WatcherTags(reply, "0123456789AB");
+    const auto tags = stats::parse::WatcherTags(reply, "0123456789AB").value();
     CHECK_EQ(tags.size(), (size_t)1);
     if (tags.size() == 1) {
         CHECK_EQ(tags[0].shortText, std::string("BC"));
         CHECK(tags[0].verified);
         CHECK_EQ(tags[0].reason, std::string("killaura"));
     }
-    CHECK(stats::parse::WatcherTags(reply, "ffffffffffff").empty());  // someone else with that name
-    CHECK(stats::parse::WatcherTags(json::parse(R"j({"blacklisted":false})j"), "0123456789ab").empty());
+    CHECK(stats::parse::WatcherTags(reply, "ffffffffffff")->empty());  // someone else
+    CHECK(stats::parse::WatcherTags(json::parse(R"j({"blacklisted":false})j"), "0123456789ab")->empty());
+    CHECK(!stats::parse::WatcherTags(json::parse(R"j({"error":true})j"), "0123456789ab"));
+    // Every type they're listed for, and the other word Watcher uses for a checked report.
+    const auto both = stats::parse::WatcherTags(
+        json::parse(R"j({"blacklisted":true,"entry":{"uuid":"0123456789ab","type":["blatant","sniper"],"status":["confirmed"]}})j"), "0123456789ab");
+    CHECK(both && both->size() == 2 && (*both)[0].verified && (*both)[1].shortText == "S");
+    const auto reported = stats::parse::WatcherTags(
+        json::parse(R"j({"blacklisted":true,"entry":{"uuid":"0123456789ab","type":["blatant"],"status":["reported"]}})j"), "0123456789ab");
+    CHECK(reported && reported->size() == 1 && !(*reported)[0].verified);
+    // The documented example: no type or status, the cheats and "[BC]".
+    const auto documented = stats::parse::WatcherTags(
+        json::parse(R"j({"blacklisted":true,"entry":{"ign":"PlayerA","uuid":"0123456789ab","cheats":["reach","killaura"],"tag_display":"[BC]"}})j"), "0123456789ab");
+    CHECK(documented && documented->size() == 1);
+    if (documented && documented->size() == 1) {
+        CHECK_EQ((*documented)[0].shortText, std::string("BC"));
+        CHECK_EQ((*documented)[0].reason, std::string("reach, killaura"));
+        CHECK((*documented)[0].verified);
+    }
 }
 
 void BordicTests() {
-    const auto tags = stats::parse::BordicTags(json::parse(R"j([
+    const auto tags = stats::parse::BordicTags(json::parse(R"j({"tags":[
         {"text":"59ms","tooltip":"Average ping"},
         {"text":"EN","tooltip":"Alternative language: ENGLISH"},
         {"text":"SL","tooltip":"Safelisted by System (8mo1w ago)","color":16711680},
         {"text":"19d","tooltip":"Playtime gap (ended 1mo8h ago)"},
         {"icon":"mdi-alpha-s-circle","tooltip":"Sniper","color":16733525}
-    ])j"));
+    ]})j")).value();
+    CHECK(!stats::parse::BordicTags(json::parse("{}")));
     CHECK_EQ(tags.size(), (size_t)3);
     if (tags.size() == 3) {
         CHECK_EQ(tags[0].shortText, std::string("SL"));
@@ -514,7 +615,85 @@ void BordicTests() {
 }
 }  // namespace
 
+void TestMenuKey() {
+    using goose::render::MenuKey;
+    using W = MenuKey::Where;
+    MenuKey k;
+    CHECK(k.Down(true, false, W::Playing, 1000) && !k.Up(true, 1100));  // opens on the press, not again on the release
+    CHECK(!k.Down(true, false, W::Typing, 2000) && !k.Up(true, 2100));  // chat: a capital
+    CHECK(!k.Down(true, false, W::Screen, 3000) && k.Up(true, 3100));   // the inventory: tapped
+    CHECK(!k.Down(true, false, W::Screen, 4000));
+    CHECK(!k.Down(false, true, W::Screen, 4050) && !k.Up(false, 4080) && !k.Up(true, 4100));  // Shift+letter on a sign
+    CHECK(!k.Down(true, false, W::Screen, 5000));
+    k.Cancel();
+    CHECK(!k.Up(true, 5100));                                           // Shift+click
+    CHECK(!k.Down(true, false, W::Screen, 6000) && !k.Up(true, 6900));  // held
+    CHECK(!k.Down(true, true, W::Screen, 7000) && !k.Up(true, 7050));   // a letter is typed there
+}
+
+void TestCut() {
+    CHECK(goose::text::Cut("abcdef", 3) == "abc" && goose::text::Cut("ab", 3) == "ab");
+    CHECK(goose::text::Cut("abc\xE2\x9C\xAB", 5) == "abc" && goose::text::Cut("abc\xE2\x9C\xAB", 6) == "abc\xE2\x9C\xAB");
+}
+
+void PlaceTests() {
+    using namespace ui::place;
+    const Box chat{0, 0, 0, 0};
+    // Clear already: left alone. Covered: the nearest clear place.
+    CHECK_EQ(Apart({10, 300, 100, 50}, {{10, 10, 100, 200}}, chat, 800, 600, 10, 5).y, 300.f);
+    CHECK_EQ(Apart({10, 200, 100, 50}, {{10, 10, 100, 200}}, chat, 800, 600, 10, 5).y, 215.f);
+    // A lobby of 16 at the sizes people play at: Session Stats, Game HUD and Quests all find room.
+    for (const auto& [w, h] : {std::pair{854.f, 480.f}, {1280.f, 720.f}, {1920.f, 1080.f}}) {
+        const float k = h / 1080;
+        std::vector<Box> taken = {{5, 5, w * 0.54f, h * 0.72f}, {w - 230 * k - 5, 5, 230 * k, 50}};
+        for (Box want : {Box{w - 330 * k, h - 220 * k, 320 * k, 210 * k}, Box{5, h * 0.4f, w * 0.27f, h * 0.33f}, Box{w - 400 * k, 200 * k, 390 * k, 200 * k}}) {
+            const Box b = Apart(want, taken, {0, h - 300 * k, w * 0.35f, 300 * k}, w, h, 12 * k, 8 * k);
+            for (const Box& t : taken) CHECK_EQ(Overlap(b, t), 0.f);
+            CHECK(b.x >= 0 && b.y >= 0 && b.x + b.w <= w && b.y + b.h <= h);
+            taken.push_back(b);
+        }
+    }
+    // No room anywhere: still on the screen.
+    const Box tight = Apart({0, 0, 90, 90}, {{0, 0, 100, 100}}, chat, 100, 100, 2, 2);
+    CHECK(tight.x >= 0 && tight.x + tight.w <= 100);
+}
+
+void ColourAndSearchTests() {
+    const unsigned panel = 0x222223;  // a HUD over snow
+    for (unsigned c : {0x000000u, 0x0000AAu, 0xAA0000u, 0x555555u, 0x5555FFu, 0xFF5555u, 0xFFFFFFu}) CHECK(ui::Contrast(ui::Legible(c, panel), panel) >= 4.5f);
+    CHECK_EQ(ui::Legible(0x55FF55, panel), 0x55FF55u);  // bright enough: the game's own colour
+    CHECK(ui::Contrast(0x000000, 0xFFFFFF) > 20.9f);
+
+    using ui::search::Matches;
+    CHECK(Matches("color", "Columns and colours"));
+    CHECK(Matches("COLOUR", "color"));
+    CHECK(Matches("hud scale", "HUDs\nHUD size"));
+    CHECK(Matches("transparency", "its own size and opacity"));
+    CHECK(Matches("/gs", "Type /gs and a name in chat"));
+    CHECK(Matches("midnight", "Preset\nGooseify Dark\nMidnight"));
+    CHECK(!Matches("hud requeue", "HUD size"));
+    CHECK(!Matches("sc", "HUD size"));  // too short to guess from
+}
+
+void LauncherTests() {
+    using launcher::WrongVersion;
+    CHECK(WrongVersion(L"Minecraft 1.8.9").empty());
+    CHECK(WrongVersion(L"Lunar Client 1.8.9 (v2.16.1-2446/master)").empty());
+    CHECK(WrongVersion(L"Minecraft 1.8.9 (Badlion Client v4.3.0)").empty());
+    CHECK(WrongVersion(L"Minecraft 1.21.4") == L"1.21.4");
+    CHECK(WrongVersion(L"Minecraft* 1.20.1 - Multiplayer (3rd-party Server)") == L"1.20.1");
+    CHECK(WrongVersion(L"Lunar Client 1.7.10 (v2.16.1-2446/master)") == L"1.7.10");
+    // Can't be told: let it try.
+    CHECK(WrongVersion(L"").empty());
+    CHECK(WrongVersion(L"My Modpack 2.4").empty());
+    CHECK(WrongVersion(L"Badlion Client v3.5").empty());
+    CHECK_EQ(text::Trim(" \"abc-123\"\r\n"), std::string("abc-123"));
+    CHECK_EQ(text::Trim(" \n"), std::string());
+}
+
 int main() {
+    TestMenuKey();
+    TestCut();
     StripColorsTests();
     ChatSenderTests();
     PartyInviteTests();
@@ -537,6 +716,9 @@ int main() {
     XadiaTests();
     WatcherTests();
     BordicTests();
+    PlaceTests();
+    ColourAndSearchTests();
+    LauncherTests();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

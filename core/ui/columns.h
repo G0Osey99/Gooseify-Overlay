@@ -27,6 +27,7 @@ std::vector<std::string>& Configured(stats::GameMode mode, bool tab);
 // The columns to draw, in order: the configured list minus ones that can't show anything (MFKDR
 // without an Urchin key, tags without any service key or note of your own, HP outside the tab list).
 std::vector<const Column*> Visible(stats::GameMode mode, bool tab);
+const char* Missing(const std::string& id);  // what a column still needs before it can show anything; null: nothing
 
 // The mode the menu's Overlay page is showing: the one being played until another is picked there.
 // Sample data follows it. Closing the menu goes back to the one being played.

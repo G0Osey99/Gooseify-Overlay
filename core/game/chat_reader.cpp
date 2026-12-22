@@ -39,6 +39,7 @@ struct PendingTag {
     jobject line;  // global ref to the ChatLine
     std::string name;
     ULONGLONG expires;
+    bool ask;  // look them up; else only what's already known is shown
 };
 std::vector<PendingTag> g_pendingTags;
 ULONGLONG g_lastTagPass = 0;
@@ -54,10 +55,20 @@ void ConsiderForTag(JNIEnv* env, jobject line, const std::string& text) {
     if (!Cfg().chatTags || !TagsSupported() || g_pendingTags.size() >= kMaxPendingTags) return;
     const std::string name = chat::ChatSender(chat::StripColors(text));
     if (name.empty()) return;
-    // Hypixel scrambles names in pregame lobbies, so its public chat has nobody to look up there.
-    if (chat::CurrentPlace() == chat::Place::Pregame && !chat::PrivateChat(chat::StripColors(text))) return;
-    stats::Request(name);
-    g_pendingTags.push_back({env->NewGlobalRef(line), name, GetTickCount64() + kTagWaitMs});
+    bool ask = true;
+    if (!chat::PrivateChat(chat::StripColors(text))) {
+        // Hypixel scrambles names in pregame lobbies, so its public chat has nobody to look up there.
+        const chat::Place place = chat::CurrentPlace();
+        if (place == chat::Place::Pregame) return;
+        // Everyone who talks in a hub would cost one of Hypixel's requests, which your next lobby needs.
+        if (place != chat::Place::Game && !Cfg().chatTagsInHubs) {
+            const auto known = stats::Snapshot({name})[0];
+            if (known.state != stats::State::Ok && known.state != stats::State::Nicked && !notes::OwnTag(known)) return;
+            ask = false;
+        }
+    }
+    if (ask) stats::Request(name);
+    g_pendingTags.push_back({env->NewGlobalRef(line), name, GetTickCount64() + kTagWaitMs, ask});
 }
 
 std::string ChatTag(const stats::PlayerStats& s) {
@@ -103,8 +114,8 @@ void ApplyTags(JNIEnv* env) {
         const auto& s = snaps[i];
         const bool ready = s.state == stats::State::Ok || s.state == stats::State::Nicked;
         if (!ready) {
-            if (s.state == stats::State::Pending) stats::Request(p.name);  // tries again if the service was down
-            if (s.state != stats::State::Error && s.state != stats::State::NoKey && now <= p.expires) continue;
+            if (p.ask && s.state == stats::State::Pending) stats::Request(p.name);  // tries again if the service was down
+            if (p.ask && s.state != stats::State::Error && s.state != stats::State::NoKey && now <= p.expires) continue;
             if (!notes::OwnTag(s)) {
                 DropTag(env, p);
                 continue;
@@ -149,6 +160,12 @@ void ClearPendingTags(JNIEnv* env) {
 }  // namespace
 
 void PollChat(JNIEnv* env) {
+    // Called every frame, so a long gap is the game hanging, as it does when it loads a world.
+    static ULONGLONG last = 0, stalledUntil = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (last && now - last > 300) stalledUntil = now + 1000;
+    last = now;
+    chat::SetStalled(now < stalledUntil);
     jobject chatGui = ChatGui(env);
     if (!chatGui) return;
     jobject lines = env->GetObjectField(chatGui, g_fld[chatLines]);

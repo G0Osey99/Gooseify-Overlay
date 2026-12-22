@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include "config.h"
+#include "ui/contrast.h"
 #include "ui/fonts_data.h"
 #include "ui/hud.h"
 #include "ui/icons.h"
@@ -96,6 +97,12 @@ Theme Build(const std::string& preset) {
 
 const Theme& T() { return g_theme; }
 
+unsigned OnPanel(unsigned rgb) {
+    const ImVec4& p = g_theme.hudPanel;
+    auto over = [&](float c) { return c * p.w + (1 - p.w); };  // the panel, with snow behind it
+    return Legible(rgb, ToRgb({over(p.x), over(p.y), over(p.z), 1}));
+}
+
 const std::vector<Preset>& Presets() {
     static const std::vector<Preset> presets = {
         {"dark", "Gooseify Dark", "Graphite panels and a sky-blue accent"},
@@ -128,6 +135,7 @@ void ReloadTheme() {
     t.accentRgb = ToRgb(t.accent);
     t.onAccent = OnAccent(t.accent);
     g_theme = t;
+    for (unsigned& c : g_theme.mcPalette) c = OnPanel(c);
     ApplyTheme(Font().uiScale);
 }
 
@@ -313,7 +321,7 @@ void InitFonts(int screenHeight) {
     // HUD text follows the game's GUI size (the window height / 56); the menu has its own size.
     f.uiScale = MenuScale(screenHeight);
     const float ui = f.uiScale;
-    // Floors keep text readable in small windows: 12 px for body text, 11 px for captions.
+    // A floor keeps text readable in small windows.
     auto px = [](float size, float floor) { return (std::max)(floor, std::round(size)); };
     const float hud = px(std::clamp(screenHeight / 56.f, 12.f, 40.f) * f.hudRaster, 12);
     const float tab = px(std::clamp(screenHeight / 56.f, 12.f, 40.f) * Cfg().tabScale, 12);
@@ -321,13 +329,13 @@ void InitFonts(int screenHeight) {
     f.menuStrong = AddFont(kInterSemiBold, kInterSemiBoldSize, px(14 * ui, 12));
     f.menuTitle = AddFont(kInterSemiBold, kInterSemiBoldSize, px(20 * ui, 16));
     f.menuBrand = AddFont(kInterSemiBold, kInterSemiBoldSize, px(24 * ui, 18));
-    f.menuSmall = AddFont(kInterMedium, kInterMediumSize, px(12 * ui, 11));
+    f.menuSmall = AddFont(kInterMedium, kInterMediumSize, px(12 * ui, 12));
     f.hud = AddFont(kInterMedium, kInterMediumSize, hud);
     f.hudStrong = AddFont(kInterSemiBold, kInterSemiBoldSize, hud);
-    f.hudSmall = AddFont(kInterMedium, kInterMediumSize, px(hud * 0.85f, 11));
+    f.hudSmall = AddFont(kInterMedium, kInterMediumSize, px(hud * 0.85f, 12));
     f.tab = AddFont(kInterMedium, kInterMediumSize, tab);
     f.tabStrong = AddFont(kInterSemiBold, kInterSemiBoldSize, tab);
-    f.tabSmall = AddFont(kInterMedium, kInterMediumSize, px(tab * 0.85f, 11));
+    f.tabSmall = AddFont(kInterMedium, kInterMediumSize, px(tab * 0.85f, 12));
     io.FontDefault = f.menu;
     ReloadTheme();
 }

@@ -15,6 +15,7 @@ namespace goose::ui::sample {
 std::vector<std::string> LobbyNames();          // a Bed Wars doubles lobby, you included
 std::vector<stats::PlayerStats> Lobby();       // stats for LobbyNames(), in the same order
 std::string Self();                             // which of them is you
+std::string Away();                             // which of them is dead for now
 char TeamOf(const std::string& name);           // their team's colour code
 char TeamLetterOf(const std::string& name);     // and its letter
 session::View Session();

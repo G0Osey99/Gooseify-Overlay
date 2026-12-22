@@ -91,7 +91,7 @@ void Tick() {
             PrintInvite(w, s);
             return true;
         }
-        for (const auto& line : game::card::Lines(s, chat::NowPlaying(), encounters::TimesBefore(s.name, chat::CurrentGameKey())))
+        for (const auto& line : game::card::Lines(s, chat::NowPlaying(), s.state == stats::State::Nicked ? 0 : encounters::TimesBefore(s.name, s.uuid, chat::CurrentGameKey())))
             game::PrintChat(line);
         return true;
     });

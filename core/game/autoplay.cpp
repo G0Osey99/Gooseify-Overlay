@@ -28,14 +28,20 @@ ULONGLONG g_placeSince = 0;  // when the place last changed
 
 constexpr ULONGLONG kChatDelayMs = 1000;  // after the trigger, so the line doesn't land in the same tick
 
-// "gg" as typed in the menu. Sent to all chat (in team modes, chat goes to your team by default).
-std::string AllChat(const std::string& text) {
+// "gg" as typed in the menu, for everyone to see. During a Bed Wars game with teams, all chat only
+// reaches your team and /shout is what everyone sees.
+std::string ToEveryone(const std::string& text, bool playing) {
     if (text.empty()) return {};
-    return text[0] == '/' ? text : "/ac " + text;
+    if (text[0] == '/') return text;
+    return (playing && chat::CurrentMode() == stats::GameMode::Bedwars && chat::TeamMode() ? "/shout " : "/ac ") + text;
 }
 
 // Requeue knows Bed Wars' modes only; from any other game it would send you to the last of those.
-bool InBedWars() { return chat::CurrentMode() == stats::GameMode::Bedwars; }
+// Other games read as a hub with Bed Wars' mode, so there must have been a game here too.
+bool InBedWars() { return chat::CurrentMode() == stats::GameMode::Bedwars && chat::GameHere(); }
+
+// Whether g_mode is this server's, not one from an earlier game.
+bool ModeKnown() { return !g_mode.empty() && g_modeServer == chat::CurrentGameKey(); }
 
 std::string Lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
@@ -53,10 +59,11 @@ void GameStarted() {
 void GameEnded() {
     std::lock_guard lock(g_mu);
     const ULONGLONG now = GetTickCount64();
+    if (chat::CurrentPlace() == chat::Place::Hub && !chat::GameHere()) return;  // a game Gooseify doesn't cover
     if (Cfg().autoGG && !g_ggSent && !g_ggAt) g_ggAt = now + kChatDelayMs;
     if (Cfg().autoRequeue && InBedWars() && !g_requeueSent && !g_requeueAt) {
         g_requeueAt = now + (ULONGLONG)(Cfg().requeueDelay * 1000);
-        if (!g_mode.empty())
+        if (ModeKnown())
             game::PrintChat("Requeueing into " + ModeName(g_mode) + " in " + std::to_string((int)Cfg().requeueDelay) +
                             " s. Open the menu to cancel.");
     }
@@ -66,7 +73,7 @@ void Eliminated() {
     std::lock_guard lock(g_mu);
     if (!Cfg().autoRequeue || !Cfg().requeueOnElimination || !InBedWars() || g_requeueSent || g_requeueAt) return;
     g_requeueAt = GetTickCount64() + (ULONGLONG)(Cfg().requeueDelay * 1000);
-    if (!g_mode.empty())
+    if (ModeKnown())
         game::PrintChat("Requeueing into " + ModeName(g_mode) + " in " + std::to_string((int)Cfg().requeueDelay) +
                         " s. Open the menu to cancel.");
 }
@@ -115,12 +122,14 @@ void Tick() {
         // Ask the server which mode this is once per pregame or game server, so requeue knows what
         // to /play. Only when game chat is readable, so the answer can be hidden.
         // Waits 2 s after arriving, since an early ask can be answered by the server you came from.
-        if (place != g_lastPlace) {
+        static std::string lastServer;
+        const std::string server = chat::CurrentGameKey();
+        if (place != g_lastPlace || server != lastServer || chat::Arriving()) {
             g_lastPlace = place;
+            lastServer = server;
             g_placeSince = now;
         }
-        const bool inBedWars = InBedWars() && (place == chat::Place::Pregame || place == chat::Place::Game);
-        const std::string server = chat::CurrentGameKey();
+        const bool inBedWars = chat::CurrentMode() == stats::GameMode::Bedwars && (place == chat::Place::Pregame || place == chat::Place::Game);
         if (Cfg().autoRequeue && inBedWars && game::ChatReadable() && !server.empty() && server != g_locrawServer &&
             now - g_placeSince >= 2000) {
             g_locrawServer = server;
@@ -131,19 +140,19 @@ void Tick() {
         if (g_glAt && now >= g_glAt) {
             g_glAt = 0;
             g_glSent = true;
-            if (auto s = AllChat(Cfg().glText); !s.empty()) send.push_back(s);
+            if (auto s = ToEveryone(Cfg().glText, true); !s.empty()) send.push_back(s);
         }
         if (g_ggAt && now >= g_ggAt) {
             g_ggAt = 0;
             g_ggSent = true;
-            if (auto s = AllChat(Cfg().ggText); !s.empty()) send.push_back(s);
+            if (auto s = ToEveryone(Cfg().ggText, false); !s.empty()) send.push_back(s);
         }
         if (g_requeueAt && now >= g_requeueAt) {
             g_requeueAt = 0;
             g_requeueSent = true;
             if (!Cfg().autoRequeue) {
                 // turned off while it was pending
-            } else if (g_mode.empty()) {
+            } else if (!ModeKnown()) {
                 game::PrintChat("Can't requeue: the mode isn't known yet.");
             } else {
                 send.push_back("/play " + g_mode);

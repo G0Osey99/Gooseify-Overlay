@@ -21,6 +21,7 @@
 #include "game/jvm.h"
 #include "game/log_watcher.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "notify.h"
 #include <windows.h>
 #include "stats/encounters.h"
@@ -79,11 +80,16 @@ void DrawNotifications(bool menuOpen) {
         const float slide = (1 - in) * 24 * k * (right ? 1 : -1);  // in from the nearer screen edge
         char id[48];
         snprintf(id, sizeof id, "##notify%d", (int)(it->seq % 8));  // at most 6 on screen: slots never clash
+        // Past any HUD in its way, and not at all when there's no room left for it.
+        const ImGuiWindow* before = ImGui::FindWindowByName(id);
+        const ImVec2 size = before && before->Size.x > 32 ? before->Size : box;
+        y = hud::PastOthers(hud::Notify, right ? x - size.x : x, y, size, bottom);
+        if (bottom ? y - size.y < 0 : y + size.y > display.y) break;
         if (hud::BeginExtra(hud::Notify, id, {x + slide, y}, {right ? 1.f : 0.f, bottom ? 1.f : 0.f}, (std::max)(0.f, in * out))) {
             const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize();
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 18);
             ImGui::PushFont(Font().hudStrong);
-            ImGui::TextColored(Rgb(it->color), "%s", it->title.c_str());
+            ImGui::TextColored(Rgb(OnPanel(it->color)), "%s", it->title.c_str());
             ImGui::PopFont();
             if (!it->body.empty()) ImGui::TextColored(T().textSoft, "%s", it->body.c_str());
             ImGui::PopTextWrapPos();
@@ -104,7 +110,7 @@ void CheckTaggedPlayers() {
     const unsigned long long now = GetTickCount64();
     if (now - last < 1000) return;
     last = now;
-    if (const std::string s = chat::Server(); s != server) {
+    if (const std::string s = chat::CurrentGameKey(); s != server) {
         server = s;
         told.clear();
     }

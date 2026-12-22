@@ -63,18 +63,22 @@ stats::Playing Shown() {
 void Show(stats::GameMode mode) { g_shown = (int)mode; }
 void ShowPlayed() { g_shown = -1; }
 
-std::vector<const Column*> Visible(stats::GameMode mode, bool tab) {
+const char* Missing(const std::string& id) {
     const Config& c = Cfg();
-    const bool monthly = !c.urchinKey.empty() && c.urchinMonthly;
-    const bool tags = !c.urchinKey.empty() || !c.xadiaKey.empty() || !c.watcherKey.empty() || !c.bordicKey.empty() ||
-                      notes::Count() > 0;
+    if (id == "mfkdr" && (c.urchinKey.empty() || !c.urchinMonthly)) return "MFKDR needs an Urchin key, and Monthly FKDR on, under Services";
+    if (id == "ping" && !c.bordicWinstreak) return "Ping needs Bordic's ping and winstreaks on, under Services";
+    if (id == "tags" && c.urchinKey.empty() && c.xadiaKey.empty() && c.watcherKey.empty() && c.bordicKey.empty() && notes::Count() == 0)
+        return "Tags needs a key for a tag service, under Services, or a note of your own";
+    return nullptr;
+}
+
+std::vector<const Column*> Visible(stats::GameMode mode, bool tab) {
     // Below 720p the overlay would cover half the screen: leave out the totals, keep the ratios.
     const bool small = !tab && Font().height > 0 && Font().height < 720;
     std::vector<const Column*> out;
     for (const auto& id : Configured(mode, tab)) {
         const Column* col = Find(id);
-        if (!col || !col->In(mode) || (col->tabOnly && !tab) || (id == "mfkdr" && !monthly) || (id == "tags" && !tags) ||
-            (id == "ping" && !c.bordicWinstreak))
+        if (!col || !col->In(mode) || (col->tabOnly && !tab) || Missing(id))
             continue;
         const bool total = id == "finals" || id == "beds" || id == "bblr" || id == "kills" || (id == "wins" && mode != stats::GameMode::Duels);
         if (small && total) continue;
@@ -115,6 +119,29 @@ void Ratio(double v, const ImVec4& color) {
     char text[32];
     snprintf(text, sizeof text, "%.2f", v);
     RightText(color, text);
+}
+// Muted text over this cell and the empty ones after it, so it doesn't widen the column. Stops short of
+// the next cell that has something in it.
+void Across(const std::string& text, const std::vector<const Column*>& cols, const Column* from) {
+    ImGuiTable* table = ImGui::GetCurrentTable();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    float right = table->WorkRect.Max.x;
+    int cell = ImGui::TableGetColumnIndex();
+    for (size_t i = std::find(cols.begin(), cols.end(), from) - cols.begin() + 1; i < cols.size(); ++i) {
+        const std::string id = cols[i]->id;
+        ++cell;
+        if (id == "hp" || id == "seen" || id == "ping" || id == "tags") {
+            right = table->Columns[cell].WorkMinX - ImGui::GetStyle().CellPadding.x;
+            break;
+        }
+    }
+    const ImVec2 p = ImGui::GetCursorScreenPos(), end{(std::max)(p.x, right), p.y + ImGui::GetTextLineHeight()};
+    ImGui::PushStyleColor(ImGuiCol_Text, T().textDim);
+    w->DrawList->PushClipRect(p, end, false);
+    ImGui::RenderTextEllipsis(w->DrawList, p, end, end.x, end.x, text.c_str(), nullptr, nullptr);
+    w->DrawList->PopClipRect();
+    ImGui::PopStyleColor();
+    ImGui::Dummy({0, ImGui::GetTextLineHeight()});
 }
 void Number(int v, const ImVec4& color) { RightText(color, std::to_string(v)); }
 
@@ -189,9 +216,7 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, const stats
                 case stats::State::Error: {
                     std::string text = s.error.empty() ? "Lookup failed" : s.error;
                     text[0] = (char)std::toupper((unsigned char)text[0]);
-                    ImGui::TextColored(T().textDim, "%s", text.c_str());
                     if (menuOpen) {  // the HUDs only take clicks while the menu is open
-                        ImGui::SameLine(0, 4);
                         ImGui::PushID(s.name.c_str());
                         ImGui::PushStyleColor(ImGuiCol_Button, T().none);
                         ImGui::PushStyleColor(ImGuiCol_Text, T().textSoft);
@@ -199,7 +224,9 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, const stats
                         ImGui::PopStyleColor(2);
                         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Look up %s again", s.name.c_str());
                         ImGui::PopID();
+                        ImGui::SameLine(0, 4);
                     }
+                    Across(text, cols, col);
                     break;
                 }
                 default: break;
@@ -213,10 +240,7 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, const stats
             const stats::DuelTitle title = stats::TitleFor(now.duel, rec.wins);
             if (title.text.empty()) ImGui::TextColored(T().textUnknown, "-");
             else {
-                // Minecraft's dark red and dark green are hard to read on the panel, so they're lightened.
-                ImVec4 color = TeamColor(title.color);
-                if (color.x * 0.3f + color.y * 0.6f + color.z * 0.1f < 0.4f) color = ImLerp(color, ImVec4{1, 1, 1, 1}, 0.4f);
-                ImGui::TextColored(color, "%s", title.text.c_str());
+                ImGui::TextColored(TeamColor(title.color), "%s", title.text.c_str());
             }
         } else if (id == "fkdr") Ratio(s.Fkdr(), FkdrColor(s.Fkdr()));
         else if (id == "mfkdr") {
@@ -321,22 +345,23 @@ bool Chooser(const char* id, stats::GameMode mode, bool tab) {
         const Column* col = Find(order[i]);
         if (!col || !col->In(mode)) continue;
         const bool on = std::find(configured.begin(), configured.end(), order[i]) != configured.end();
+        const char* missing = Missing(order[i]);
         const float w = ImGui::CalcTextSize(col->header).x + pad * 2 + ImGui::GetFontSize() * 1.4f;
         if (i && x + w < avail) ImGui::SameLine(0, 6);
         else x = 0;
         x += w + 6;
         ImGui::PushID((int)i);
         ImGui::PushStyleColor(ImGuiCol_Button, on ? T().raised : T().none);
-        ImGui::PushStyleColor(ImGuiCol_Text, on ? T().text : T().textDim);
+        ImGui::PushStyleColor(ImGuiCol_Text, on && !missing ? T().text : T().textDim);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);
         ImGui::PushStyleColor(ImGuiCol_Border, on ? T().hairline : ImVec4{T().text.x, T().text.y, T().text.z, 0.12f});
-        std::string label = std::string(on ? ICON_CHECK " " : ICON_X " ") + col->header;
+        std::string label = std::string(on && missing ? ICON_EYE_OFF " " : on ? ICON_CHECK " " : ICON_X " ") + col->header;
         if (ImGui::Button(label.c_str())) {
             if (on) std::erase(configured, order[i]);
             else configured.push_back(order[i]);
             changed = true;
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s%s", col->name, on ? "\nDrag to reorder" : "");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s%s%s%s", col->name, missing ? "\n" : "", missing ? missing : "", on ? "\nDrag to reorder" : "");
         if (on && ImGui::BeginDragDropSource()) {
             ImGui::SetDragDropPayload("goose_col", order[i].c_str(), order[i].size() + 1);
             ImGui::TextUnformatted(col->header);
@@ -361,6 +386,12 @@ bool Chooser(const char* id, stats::GameMode mode, bool tab) {
         ImGui::PopID();
     }
     ImGui::PopID();
+    for (const auto& c : configured)  // ticked, but nothing to show
+        if (const char* missing = Find(c) && Find(c)->In(mode) ? Missing(c) : nullptr) {
+            ImGui::PushFont(Font().menuSmall);
+            ImGui::TextColored(T().textDim, "%s", missing);
+            ImGui::PopFont();
+        }
     return changed;
 }
 

@@ -7,7 +7,9 @@
 #include <GL/gl.h>
 
 #include <MinHook.h>
+#include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <string>
 
 #include "config.h"
@@ -20,6 +22,7 @@
 #include "imgui.h"
 #include "imgui_impl_opengl2.h"
 #include "imgui_impl_win32.h"
+#include "render/menu_key.h"
 #include "ui/controls.h"
 #include "ui/ui.h"
 #include "util/log.h"
@@ -40,6 +43,14 @@ bool g_imgui = false;
 std::atomic<bool> g_menuOpen{false};
 std::atomic<bool> g_shutdownDone{false};
 std::string g_iniPath;
+MenuKey g_menuKey;
+bool g_heldInGame[256] = {};  // keys and mouse buttons the game saw go down and not come up yet
+std::atomic<int> g_inHook{0};  // threads inside HookedSwapBuffers
+
+struct InHook {
+    InHook() { ++g_inHook; }
+    ~InHook() { --g_inHook; }
+};
 
 // glBindFramebuffer isn't in opengl32's 1.1 exports; fetched once a context is current.
 using BindFramebufferFn = void(APIENTRY*)(GLenum target, GLuint framebuffer);
@@ -61,6 +72,8 @@ BindFramebufferFn LoadBindFramebuffer() {
 // confined to the window is let go.
 void KeepCursorUsable() {
     ImGuiIO& io = ImGui::GetIO();
+    // Another window is in front: the pointer is its business.
+    if (g_menuOpen && GetForegroundWindow() != g_wnd) return;
     if (!g_menuOpen) {
         io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;  // the game's cursor is the game's business
         io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
@@ -84,6 +97,11 @@ void KeepCursorUsable() {
 
 void SetMenu(bool open) {
     g_menuOpen = open;
+    g_menuKey.Cancel();
+    if (g_imgui && !open) {  // releases go to the game from here on
+        ImGui::GetIO().ClearInputKeys();
+        ImGui::GetIO().ClearInputMouse();
+    }
     game::SetMenuScreen(open);      // a real game screen frees the mouse on every launcher
     if (open) ClipCursor(nullptr);  // until that screen opens next frame
     if (open) autoplay::Cancel();   // opening the menu is how you cancel a pending requeue
@@ -105,6 +123,48 @@ bool IsInputMessage(UINT msg) {
     return (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) || (msg >= WM_KEYFIRST && msg <= WM_KEYLAST);
 }
 
+// The key or mouse button a message is about going down or up; 0 for any other message.
+UINT PressedVk(UINT msg, WPARAM w, LPARAM l, bool* down) {
+    *down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN ||
+            msg == WM_XBUTTONDOWN || msg == WM_LBUTTONDBLCLK || msg == WM_RBUTTONDBLCLK || msg == WM_MBUTTONDBLCLK || msg == WM_XBUTTONDBLCLK;
+    switch (msg) {
+        case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP: return ResolveVk(w, l) & 0xFF;
+        case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK: return VK_LBUTTON;
+        case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK: return VK_RBUTTON;
+        case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MBUTTONDBLCLK: return VK_MBUTTON;
+        case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_XBUTTONDBLCLK: return HIWORD(w) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2;
+    }
+    return 0;
+}
+
+// Passes a message to the game, remembering what it holds down.
+LRESULT ToGame(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+    bool down = false;
+    if (const UINT vk = PressedVk(msg, w, l, &down)) g_heldInGame[vk] = down;
+    if (msg == WM_KILLFOCUS) std::fill(std::begin(g_heldInGame), std::end(g_heldInGame), false);  // it lets go of everything itself
+    return DefSubclassProc(hwnd, msg, w, l);
+}
+
+// The menu key pressed and let go (see MenuKey). True: toggle the menu.
+bool MenuKeyPressed(UINT msg, WPARAM w, LPARAM l) {
+    bool down = false;
+    const UINT vk = PressedVk(msg, w, l, &down);
+    if (!vk) return false;
+    const bool keyboard = msg >= WM_KEYFIRST && msg <= WM_KEYLAST;
+    if (!keyboard) {
+        if (down) g_menuKey.Cancel();
+        return false;
+    }
+    const bool ours = vk == (UINT)Cfg().menuKey;
+    if (!down) return g_menuKey.Up(ours, GetTickCount64());
+    if (l & (1 << 30)) return false;  // held: it repeats
+    const bool typing = g_menuOpen ? g_imgui && ImGui::GetIO().WantTextInput : game::ChatOpen();
+    const MenuKey::Where where = typing                                     ? MenuKey::Where::Typing
+                                 : !g_menuOpen && game::ScreenOpen() ? MenuKey::Where::Screen
+                                                                            : MenuKey::Where::Playing;
+    return g_menuKey.Down(ours, MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) != 0, where, GetTickCount64());
+}
+
 // A comctl32 subclass rather than swapping GWLP_WNDPROC: if another tool hooks the window after
 // us, comctl32 can still take ours out of the chain, so nothing calls into us once unloaded.
 LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
@@ -121,10 +181,14 @@ LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR
         if (!(l & (1 << 30))) ui::controls::KeyCaptured((int)ResolveVk(w, l));
         return 0;
     }
-    if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(l & (1 << 30)) && ResolveVk(w, l) == (UINT)Cfg().menuKey) {
+    if (MenuKeyPressed(msg, w, l)) {
+        // Let go of in one of the game's screens: the game saw it go down, so it sees it come up too.
+        const LRESULT r = msg == WM_KEYUP || msg == WM_SYSKEYUP ? ToGame(hwnd, msg, w, l) : 0;
         SetMenu(!g_menuOpen);
-        return 0;
+        return r;
     }
+    // Alt+F4 closes the game with the menu open too.
+    if (g_menuOpen && msg == WM_SYSKEYDOWN && w == VK_F4) return DefSubclassProc(hwnd, msg, w, l);
     if (g_menuOpen && msg == WM_KEYDOWN && w == VK_ESCAPE) {
         if (!ui::HandleEscape()) SetMenu(false);  // a field, the search or the HUD editor gets it first
         return 0;
@@ -142,9 +206,14 @@ LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR
     if (g_imgui && g_menuOpen) {
         ImGui_ImplWin32_WndProcHandler(hwnd, msg, w, l);
         if (msg == WM_INPUT) return DefWindowProcW(hwnd, msg, w, l);  // raw mouse input: keep it from the game
-        if (IsInputMessage(msg)) return 0;                              // the menu has focus
+        if (IsInputMessage(msg)) {  // the menu has focus
+            // But the game still hears about keys it holds coming up, or the next press of them does nothing.
+            bool down = false;
+            const UINT vk = PressedVk(msg, w, l, &down);
+            return vk && !down && g_heldInGame[vk] ? ToGame(hwnd, msg, w, l) : 0;
+        }
     }
-    return DefSubclassProc(hwnd, msg, w, l);
+    return ToGame(hwnd, msg, w, l);
 }
 
 // Takes ImGui's input and size from this window.
@@ -204,6 +273,7 @@ void ShutdownImGui() {
 }
 
 BOOL WINAPI HookedSwapBuffers(HDC dc) {
+    const InHook inside;
     static bool handlerSet = false;
     if (!handlerSet) {
         crash::InstallTerminateHandler();
@@ -278,13 +348,18 @@ bool Install() {
 
 void Uninstall() {
     MH_DisableHook(MH_ALL_HOOKS);
-    Sleep(100);  // let a frame that's already inside our hook finish
+    // Let frames that are already inside our hook finish. A frame can take long (a driver waiting for the
+    // screen), so they're counted; the short sleeps are for the few instructions around the count.
+    Sleep(50);
+    for (int i = 0; i < 100 && g_inHook; ++i) Sleep(20);
+    if (g_inHook) GLOG("a frame is still inside the render hook");
+    Sleep(50);
     MH_Uninitialize();
 }
 
 bool ShutdownDone() { return g_shutdownDone; }
 
-bool SafeToFree() { return !g_subclassed; }
+bool SafeToFree() { return !g_subclassed && !g_inHook; }
 bool MenuOpen() { return g_menuOpen; }
 
 }  // namespace goose::render

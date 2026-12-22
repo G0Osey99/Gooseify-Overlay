@@ -6,13 +6,15 @@
 
 namespace goose {
 
+constexpr float kMinHudOpacity = 0.7f;  // any lower and white text can't be read over snow
+
 // Where a HUD sits: its distance from the screen corner it's anchored to, in pixels at 1080p (so it
 // keeps its place when the window size changes), plus its own size and opacity.
 struct HudLayout {
     int anchor = 0;         // 0 top left, 1 top right, 2 bottom left, 3 bottom right
     float x = 12, y = 12;   // from that corner to the HUD's nearest corner
     float scale = 1;        // times the global HUD size
-    float opacity = 1;      // of its panel
+    float opacity = 1;      // of its panel, kMinHudOpacity to 1
 };
 
 // A saved arrangement: every HUD's layout and which HUDs are shown.
@@ -34,6 +36,7 @@ struct Config {
     float tabScale = 1.0f;   // size of Gooseify's tab list
     bool sessionHud = true;  // Session Stats window
     bool chatTags = true;    // [FKDR] in front of player chat lines
+    bool chatTagsInHubs = false;  // also look up everyone who talks in a hub
     float hudScale = 0.85f;  // size of the overlay, Session Stats, Game HUD and notifications
     float menuScale = 1.0f;  // size of Gooseify's menu, on top of the window size (not Minecraft's GUI scale)
     bool gameHud = true;     // generator timers and your potion effects, in games
@@ -50,7 +53,6 @@ struct Config {
 
     // Corner notifications. Kinds: see notify::Kind.
     bool notifications = true;
-    int notifyCorner = 1;          // where they start before you move them: 0 top left, 1 top right, 2/3 bottom
     float notifyX = -1, notifyY = -1;  // where you dragged them: top-left as a fraction of the screen; -1 unset
     float notifySeconds = 5.0f;
     bool notifyKinds[6] = {true, true, true, true, true, true};
@@ -107,6 +109,8 @@ struct Config {
 // Global config. Read and written on the render thread; workers copy what they need.
 Config& Cfg();
 void LoadConfig();
-void SaveConfig();
+// False if it couldn't be written; what changed is saved with the next one that works.
+bool SaveConfig();
+bool SaveFailed();  // the last SaveConfig couldn't write
 
 }  // namespace goose

@@ -23,12 +23,13 @@ void EndPage();
 void Section(const char* title);
 
 // Whether a row with this label and description matches the search. Draws any pending headings
-// when it does; use it before drawing a row by hand (with RowStart/RowEnd).
-bool Visible(const char* label, const char* desc = nullptr);
+// when it does; use it before drawing a row by hand (with RowStart/RowEnd). words: more to search for
+// that isn't shown in the row.
+bool Visible(const char* label, const char* desc = nullptr, const char* words = nullptr);
 void RowStart(const char* label, const char* desc, float controlWidth);  // label left, control right
 void RowEnd();
 // A row whose control goes below the label (lists, tables, column chips). Returns Visible().
-bool Block(const char* label, const char* desc = nullptr);
+bool Block(const char* label, const char* desc = nullptr, const char* words = nullptr);
 void BlockEnd();
 
 bool Switch(const char* label, const char* desc, bool* v);
@@ -38,7 +39,7 @@ bool Segmented(const char* label, const char* desc, int* v, std::initializer_lis
 bool ValueSlider(const char* id, float* v, float min, float max, const char* format, float sliderWidth);
 // Moves *v as it's dragged; returns true once it's let go, which is when to save.
 bool Slider(const char* label, const char* desc, float* v, float min, float max, const char* format);
-// A text field. With a button label, edits only count when it's pressed (for keys, paths).
+// A text field. With a button label, edits only count when it or Enter is pressed (for keys, paths).
 bool Input(const char* label, const char* desc, char* buf, size_t size, const char* hint = nullptr,
            bool secret = false, const char* button = nullptr);
 bool Button(const char* label, const char* desc, const char* button, bool danger = false);

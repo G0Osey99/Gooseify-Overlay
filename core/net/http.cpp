@@ -5,6 +5,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <mutex>
 
 #include "util/paths.h"
 #include "version.h"
@@ -17,11 +21,88 @@ struct Handle {
     ~Handle() { if (h) WinHttpCloseHandle(h); }
 };
 
+std::mutex g_mu;  // guards what follows, and what the callback writes in a Request
+std::condition_variable g_cv;
+bool g_cancelled = false;
+HINTERNET g_session = nullptr;
+
+// A request in WinHTTP's asynchronous mode, waited for here. Only that mode can be cut short safely: a
+// request that a thread is blocked in mustn't be closed from another, so each thread closes its own.
+struct Request {
+    HINTERNET h = nullptr;
+    std::string buffer;  // read into; WinHTTP may write to it until the handle is closed
+    DWORD bytes = 0;     // ready, or read
+    DWORD error = 0;
+
+    explicit Request(HINTERNET request) : h(request) {
+        if (!h) return;
+        DWORD_PTR self = reinterpret_cast<DWORD_PTR>(this);
+        const bool listening = WinHttpSetOption(h, WINHTTP_OPTION_CONTEXT_VALUE, &self, sizeof self) &&
+                     WinHttpSetStatusCallback(h, Told, WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES, 0) !=
+                         WINHTTP_INVALID_STATUS_CALLBACK;
+        if (listening) return;
+        WinHttpCloseHandle(h);
+        h = nullptr;
+    }
+    ~Request() {
+        if (!h) return;
+        WinHttpCloseHandle(h);
+        std::unique_lock lock(g_mu);
+        g_cv.wait(lock, [&] { return closed_; });  // the last WinHTTP says about it
+    }
+    Request(const Request&) = delete;
+    Request& operator=(const Request&) = delete;
+
+    // Starts one step and waits for it. False if it failed, or Gooseify is unloading.
+    template <class F>
+    bool Do(F start) {
+        {
+            std::lock_guard lock(g_mu);
+            if (g_cancelled) return Fail(ERROR_CANCELLED);
+            done_ = false;
+            error = 0;
+        }
+        if (!start()) return Fail(GetLastError());  // without g_mu: the callback may run in here
+        std::unique_lock lock(g_mu);
+        // WinHTTP's own timeouts come well before this one.
+        if (!g_cv.wait_for(lock, std::chrono::seconds(60), [&] { return done_ || g_cancelled; })) return Fail(ERROR_TIMEOUT);
+        if (!done_) return Fail(ERROR_CANCELLED);
+        return error == 0;
+    }
+
+private:
+    bool done_ = false, closed_ = false;
+
+    bool Fail(DWORD why) {
+        error = why;
+        return false;
+    }
+    static void CALLBACK Told(HINTERNET, DWORD_PTR context, DWORD status, LPVOID info, DWORD length) {
+        auto* r = reinterpret_cast<Request*>(context);
+        if (!r) return;
+        std::lock_guard lock(g_mu);
+        switch (status) {
+        case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
+        case WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE: break;
+        case WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE: r->bytes = *static_cast<DWORD*>(info); break;
+        case WINHTTP_CALLBACK_STATUS_READ_COMPLETE: r->bytes = length; break;
+        case WINHTTP_CALLBACK_STATUS_REQUEST_ERROR: r->error = static_cast<WINHTTP_ASYNC_RESULT*>(info)->dwError; break;
+        case WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING: r->closed_ = true; break;
+        default: return;
+        }
+        r->done_ = true;
+        g_cv.notify_all();
+    }
+};
+
 HINTERNET Session() {
-    static HINTERNET session = WinHttpOpen(paths::Widen("Gooseify/" GOOSE_VERSION " (Hypixel Bed Wars overlay)").c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                           WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    return session;
+    std::lock_guard lock(g_mu);
+    if (!g_session && !g_cancelled) g_session = WinHttpOpen(paths::Widen("Gooseify/" GOOSE_VERSION " (Hypixel Bed Wars overlay)").c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                           WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+    return g_session;
 }
+
+Response Send(const wchar_t* method, const std::string& url, const std::string& body, const Headers& headers);
 }  // namespace
 
 std::string Response::Header(const std::string& name) const {
@@ -35,7 +116,29 @@ std::string Response::Header(const std::string& name) const {
     return {};
 }
 
-Response Get(const std::string& url, const Headers& headers) {
+Response Get(const std::string& url, const Headers& headers) { return Send(L"GET", url, "", headers); }
+
+Response Post(const std::string& url, const std::string& json, const Headers& headers) {
+    Headers all = headers;
+    all.emplace_back(L"Content-Type", L"application/json");
+    return Send(L"POST", url, json, all);
+}
+
+void Cancel() {
+    std::lock_guard lock(g_mu);
+    g_cancelled = true;
+    g_cv.notify_all();
+}
+
+void Close() {
+    Sleep(100);  // a WinHTTP thread may still be on its way out of our callback
+    std::lock_guard lock(g_mu);
+    if (g_session) WinHttpCloseHandle(g_session);
+    g_session = nullptr;
+}
+
+namespace {
+Response Send(const wchar_t* method, const std::string& url, const std::string& body, const Headers& headers) {
     Response res;
     std::wstring wurl = paths::Widen(url);
 
@@ -55,8 +158,11 @@ Response Get(const std::string& url, const Headers& headers) {
     }
     std::wstring target = std::wstring(path) + extra;
 
+    std::wstring headerBlock;
+    for (const auto& [k, v] : headers) headerBlock += k + L": " + v + L"\r\n";
+
     Handle conn{WinHttpConnect(Session(), host, parts.nPort, 0)};
-    Handle req{conn.h ? WinHttpOpenRequest(conn.h, L"GET", target.c_str(), nullptr, WINHTTP_NO_REFERER,
+    Request req{conn.h ? WinHttpOpenRequest(conn.h, method, target.c_str(), nullptr, WINHTTP_NO_REFERER,
                                            WINHTTP_DEFAULT_ACCEPT_TYPES,
                                            parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
                          : nullptr};
@@ -70,13 +176,14 @@ Response Get(const std::string& url, const Headers& headers) {
     DWORD decompress = WINHTTP_DECOMPRESSION_FLAG_ALL;
     WinHttpSetOption(req.h, WINHTTP_OPTION_DECOMPRESSION, &decompress, sizeof decompress);
 
-    std::wstring headerBlock;
-    for (const auto& [k, v] : headers) headerBlock += k + L": " + v + L"\r\n";
-
-    if (!WinHttpSendRequest(req.h, headerBlock.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headerBlock.c_str(),
-                            headerBlock.empty() ? 0 : (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-        !WinHttpReceiveResponse(req.h, nullptr)) {
-        res.error = "request failed (" + std::to_string(GetLastError()) + ")";
+    if (!req.Do([&] {
+            return WinHttpSendRequest(req.h, headerBlock.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headerBlock.c_str(),
+                                      headerBlock.empty() ? 0 : (DWORD)-1L,
+                                      body.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)body.data(), (DWORD)body.size(), (DWORD)body.size(),
+                                      reinterpret_cast<DWORD_PTR>(&req));
+        }) ||
+        !req.Do([&] { return WinHttpReceiveResponse(req.h, nullptr); })) {
+        res.error = "request failed (" + std::to_string(req.error) + ")";
         return res;
     }
 
@@ -108,15 +215,26 @@ Response Get(const std::string& url, const Headers& headers) {
         }
     }
 
+    // The connection dropped: half a reply isn't one.
+    auto cut = [&] {
+        Response failed;
+        failed.error = "connection lost (" + std::to_string(req.error) + ")";
+        return failed;
+    };
     for (;;) {
-        DWORD avail = 0;
-        if (!WinHttpQueryDataAvailable(req.h, &avail) || avail == 0) break;
-        std::string chunk(avail, '\0');
-        DWORD read = 0;
-        if (!WinHttpReadData(req.h, chunk.data(), avail, &read) || read == 0) break;
-        res.body.append(chunk.data(), read);
+        if (!req.Do([&] { return WinHttpQueryDataAvailable(req.h, nullptr); })) return cut();
+        if (req.bytes == 0) break;
+        req.buffer.resize(req.bytes);
+        if (!req.Do([&] { return WinHttpReadData(req.h, req.buffer.data(), (DWORD)req.buffer.size(), nullptr); })) return cut();
+        if (req.bytes == 0) break;
+        res.body.append(req.buffer.data(), req.bytes);
     }
+    // To WinHTTP, a server that hangs up early has finished. (The length is that of the packed reply, if it was.)
+    if (const auto length = res.Header("Content-Length"); !length.empty() && res.Header("Content-Encoding").empty() &&
+                                                          res.body.size() < std::strtoull(length.c_str(), nullptr, 10))
+        return cut();
     return res;
 }
+}  // namespace
 
 }  // namespace goose::http

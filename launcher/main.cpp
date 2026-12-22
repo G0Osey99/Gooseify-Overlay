@@ -4,10 +4,16 @@
 // while an older copy is still loaded in the game.
 
 #include <windows.h>
+#include <conio.h>
+#include <fcntl.h>
+#include <io.h>
+#include <cstdio>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
+
+#include "title.h"
 
 namespace fs = std::filesystem;
 
@@ -60,13 +66,21 @@ static void DeleteOldCopies(const fs::path& dir) {
     }
 }
 
-static bool Inject(DWORD pid, const std::wstring& dllPath) {
+enum class Result { Loaded, Failed, Slow };
+
+static bool Running(const std::wstring& instance) {
+    HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, instance.c_str());
+    if (m) CloseHandle(m);
+    return m != nullptr;
+}
+
+static Result Inject(DWORD pid, const std::wstring& dllPath) {
     HANDLE proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
                                   PROCESS_VM_WRITE | PROCESS_VM_READ,
                               FALSE, pid);
     if (!proc) {
         std::wcerr << L"OpenProcess failed (" << GetLastError() << L"). Is the game running as admin?\n";
-        return false;
+        return Result::Failed;
     }
 
     BOOL wow64 = FALSE;
@@ -74,33 +88,40 @@ static bool Inject(DWORD pid, const std::wstring& dllPath) {
     if (wow64) {
         std::wcerr << L"The game is running on 32-bit Java. Gooseify only supports 64-bit Java.\n";
         CloseHandle(proc);
-        return false;
+        return Result::Failed;
     }
 
     const size_t bytes = (dllPath.size() + 1) * sizeof(wchar_t);
     void* remote = VirtualAllocEx(proc, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     bool ok = remote && WriteProcessMemory(proc, remote, dllPath.c_str(), bytes, nullptr);
 
+    bool slow = false;
     if (ok) {
         auto loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(
             GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
         HANDLE thread = CreateRemoteThread(proc, nullptr, 0, loadLibrary, remote, 0, nullptr);
         ok = thread != nullptr;
         if (thread) {
-            WaitForSingleObject(thread, 15000);
+            // A game that's still starting, or a virus scanner looking at the DLL, can hold this up.
+            DWORD waited = WaitForSingleObject(thread, 15000);
+            if (waited == WAIT_TIMEOUT) {
+                std::wcout << L"\nThe game is slow to answer. Waiting up to a minute more... " << std::flush;
+                waited = WaitForSingleObject(thread, 60000);
+            }
+            slow = waited != WAIT_OBJECT_0;
             DWORD exitCode = 0;  // low 32 bits of the HMODULE; 0 means LoadLibraryW failed
-            GetExitCodeThread(thread, &exitCode);
+            if (!slow) GetExitCodeThread(thread, &exitCode);
             ok = exitCode != 0;
             CloseHandle(thread);
         }
     }
 
-    if (remote) VirtualFreeEx(proc, remote, 0, MEM_RELEASE);
+    if (remote && !slow) VirtualFreeEx(proc, remote, 0, MEM_RELEASE);  // the game still has to read it if it's slow
     CloseHandle(proc);
-    return ok;
+    return ok ? Result::Loaded : slow ? Result::Slow : Result::Failed;
 }
 
-int wmain() {
+static int Launch() {
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     fs::path dll = fs::path(self).parent_path() / L"gooseify.dll";
@@ -126,11 +147,15 @@ int wmain() {
         --pick;
     }
 
+    if (const std::wstring version = launcher::WrongVersion(games[pick].title); !version.empty()) {
+        std::wcerr << L"That game is Minecraft " << version << L". Gooseify only works in 1.8.9, so nothing was loaded.\n";
+        return 1;
+    }
+
     // The DLL holds this name while it's loaded (see core.cpp).
     const std::wstring instance = L"Local\\Gooseify." + std::to_wstring(games[pick].pid);
-    if (HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, instance.c_str())) {
-        CloseHandle(m);
-        std::wcerr << L"Gooseify is already loaded in this game. Unload it first (Right Shift > About >\n"
+    if (Running(instance)) {
+        std::wcerr << L"Gooseify is already loaded in this game. Unload it first (in its menu, under About:\n"
                       L"Unload Gooseify), then run this again.\n";
         return 1;
     }
@@ -144,11 +169,35 @@ int wmain() {
         return 1;
     }
 
-    std::wcout << L"Injecting into " << games[pick].title << L" (pid " << games[pick].pid << L")... ";
-    if (!Inject(games[pick].pid, temp.wstring())) {
-        std::wcout << L"failed.\n";
+    std::wcout << L"Injecting into " << games[pick].title << L" (pid " << games[pick].pid << L")... " << std::flush;
+    const Result result = Inject(games[pick].pid, temp.wstring());
+    if (result == Result::Slow) {
+        std::wcout << L"no answer yet.\nGooseify may still load once the game gets to it. Give it a minute before trying again.\n";
         return 1;
     }
-    std::wcout << L"done. Press Right Shift in game to open the menu.\n";
+    bool running = false;  // the DLL is in; now it has to start
+    for (int i = 0; result == Result::Loaded && !running && i < 50; ++i) {
+        running = Running(instance);
+        if (!running) Sleep(100);
+    }
+    if (!running) {
+        std::wcout << L"failed.\nIf it keeps failing, see gooseify.log in %LOCALAPPDATA%\\Gooseify, and whether your virus scanner blocked it.\n";
+        return 1;
+    }
+    std::wcout << L"done.\nPress Right Shift in the game to open the menu (or your own menu key, if you changed it).\n";
     return 0;
+}
+
+int wmain() {
+    // Window titles can be in any language; without this, one such letter ends all output.
+    _setmode(_fileno(stdout), _O_U16TEXT);
+    _setmode(_fileno(stderr), _O_U16TEXT);
+    const int code = Launch();
+    // Started with a double-click, this window is ours alone and would close before anyone could read it.
+    DWORD pids[2];
+    if (GetConsoleProcessList(pids, 2) == 1) {
+        std::wcout << L"\nPress any key to close this window." << std::flush;
+        _getwch();
+    }
+    return code;
 }

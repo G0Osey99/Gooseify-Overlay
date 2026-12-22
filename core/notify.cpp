@@ -31,10 +31,8 @@ const char* Name(Kind k) {
     return "?";
 }
 
-void Push(Kind kind, const std::string& title, const std::string& body, unsigned color) {
-    // Config is written on the render thread; a torn read of a bool here is harmless.
-    const int i = (int)kind;
-    if (!Cfg().notifications || i < 0 || i >= (int)Kind::Count || !Cfg().notifyKinds[i]) return;
+namespace {
+void Add(Kind kind, const std::string& title, const std::string& body, unsigned color) {
     const unsigned long long now = GetTickCount64();
     std::lock_guard lock(g_mu);
     for (const auto& it : g_items)
@@ -43,6 +41,16 @@ void Push(Kind kind, const std::string& title, const std::string& body, unsigned
     while (g_items.size() > kMaxItems) g_items.pop_front();
     GLOG("notify: %s - %s", title.c_str(), body.c_str());
 }
+}  // namespace
+
+void Push(Kind kind, const std::string& title, const std::string& body, unsigned color) {
+    // Config is written on the render thread; a torn read of a bool here is harmless.
+    const int i = (int)kind;
+    if (!Cfg().notifications || i < 0 || i >= (int)Kind::Count || !Cfg().notifyKinds[i]) return;
+    Add(kind, title, body, color);
+}
+
+void PushAlways(const std::string& title, const std::string& body, unsigned color) { Add(Kind::Party, title, body, color); }
 
 std::vector<Item> Active(unsigned long long now, unsigned long long lifeMs) {
     std::lock_guard lock(g_mu);

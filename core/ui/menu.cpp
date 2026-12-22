@@ -13,6 +13,7 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 #include "config.h"
@@ -28,9 +29,11 @@
 #include <windows.h>
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
+#include "stats/notes.h"
 #include "stats/providers.h"
 #include "stats/quests.h"
 #include "stats/session.h"
+#include "util/text.h"
 
 namespace goose::ui {
 
@@ -73,21 +76,71 @@ struct Field {
 };
 
 Field<128> g_hypixelKey;
+int g_keySavedFrame = -10;  // last frame the Overlay page showed how a key saved there did; -10: none was
 
-void SaveHypixelKey() {
-    Cfg().hypixelApiKey = g_hypixelKey.buf;
-    SaveConfig();
-    stats::SetApiKey(g_hypixelKey.buf);
+// What was typed or pasted, tidied, in the field too.
+template <size_t N>
+std::string TakeKey(Field<N>& f) {
+    const std::string key = text::Trim(f.buf);
+    strncpy_s(f.buf, key.c_str(), _TRUNCATE);
+    return key;
 }
 
-// Shown on the Overlay page until there's a Hypixel key: the one step stats can't work without.
-void DrawSetup() {
-    if (!Cfg().hypixelApiKey.empty() || c::Searching()) return;
-    c::Section("Get started");
+void DrawHypixelKey() {
     if (c::Input("Hypixel API key",
-                 "Stats come from Hypixel's API. Sign in at developer.hypixel.net, create a key, and paste it here",
-                 g_hypixelKey.Get(Cfg().hypixelApiKey), sizeof g_hypixelKey.buf, "Paste your key", true, "Save"))
-        SaveHypixelKey();
+                 "Stats come from Hypixel's API. Get a key at developer.hypixel.net and paste it here. A development key stops working after a while; a personal one, which you apply for there, doesn't",
+                 g_hypixelKey.Get(Cfg().hypixelApiKey), sizeof g_hypixelKey.buf, "Paste your key", true, "Save")) {
+        Cfg().hypixelApiKey = TakeKey(g_hypixelKey);
+        SaveConfig();
+        stats::SetApiKey(Cfg().hypixelApiKey);
+        g_keySavedFrame = ImGui::GetFrameCount();
+    }
+    if (c::Button("Where keys come from", "Sign in there with your Minecraft account", ICON_EXTERNAL_LINK "  Open page")) OpenPage(L"https://developer.hypixel.net/dashboard");
+    if (Cfg().hypixelApiKey.empty()) return;
+    // Whether the key works: your own stats are the test lookup.
+    const std::string self = session::Self();
+    if (self.empty()) {
+        c::Note("Saved. It's checked once Gooseify knows your name, in the game");
+        return;
+    }
+    stats::Request(self);  // a no-op once cached
+    const auto s = stats::Snapshot({self})[0];
+    auto say = [](const ImVec4& color, const std::string& text) {
+        ImGui::PushStyleColor(ImGuiCol_Text, color);
+        c::Note(text.c_str());
+        ImGui::PopStyleColor();
+    };
+    if (stats::Key() == stats::KeyState::Refused)
+        say(T().bad, ICON_CIRCLE_X "  Hypixel refused this key, so lookups are paused. Get a new one and save it here");
+    else if (s.state == stats::State::Ok)
+        say(T().good, ICON_CIRCLE_CHECK "  Working: your stats loaded");
+    else if (s.state == stats::State::Error || s.state == stats::State::NoKey)
+        say(T().bad, std::string(ICON_CIRCLE_X "  ") + (s.error.empty() ? "Not working" : s.error));
+    else
+        c::Note("Checking the key");
+}
+
+// Shown on the Overlay page until there's a working Hypixel key, the one step stats can't work without, and
+// after saving one there until the page is left, so the result shows where the key was entered.
+void DrawSetup() {
+    const bool saved = ImGui::GetFrameCount() - g_keySavedFrame <= 1;
+    if (stats::Key() == stats::KeyState::Ok && !saved) return;
+    if (c::Searching()) return;
+    c::Section("Get started");
+    DrawHypixelKey();
+    if (saved) g_keySavedFrame = ImGui::GetFrameCount();
+}
+
+// Settings or notes that couldn't be written, over whichever page is open.
+void DrawSaveProblem() {
+    const bool settings = SaveFailed();
+    if (!settings && !notes::Unsaved()) return;
+    ImGui::PushStyleColor(ImGuiCol_Text, T().bad);
+    ImGui::TextWrapped(ICON_CIRCLE_X "  Your %s couldn't be saved. Something else may have the file open, or the disk is full. Nothing is lost while the game runs",
+                       settings ? "settings" : "notes");
+    ImGui::PopStyleColor();
+    if (settings && ImGui::Button("Try again")) SaveConfig();
+    ImGui::Dummy({0, c::Px(8)});
 }
 
 void DrawOverlayPage() {
@@ -108,8 +161,14 @@ void DrawOverlayPage() {
     changed |= c::Switch("Lobby summary", "The lobby's averages, and how many players are tagged or nicked. You aren't counted", &Cfg().lobbySummary);
     changed |= c::Switch("Compact rows", "Tighter rows here and in the tab list", &Cfg().compactRows);
     changed |= c::Switch("Stats in chat", "A coloured [FKDR] before each player's chat line, and your own note on them. KDR in SkyWars, WLR in Duels", &Cfg().chatTags);
+    ImGui::BeginDisabled(!Cfg().chatTags);
+    changed |= c::Switch("Hub chat too", "Looks up everyone who talks in a hub. That uses up your Hypixel requests, so your next lobby can load slower. Off: only players already looked up", &Cfg().chatTagsInHubs);
+    ImGui::EndDisabled();
 
-    c::Note("Type /gs and a name in chat for anyone's stats. Only you see them");
+    if (c::Visible("Look someone up", "Type /gs and a name in chat. Only you see the answer")) {
+        c::RowStart("Look someone up", "Type /gs and a name in chat. Only you see the answer", 0);
+        c::RowEnd();
+    }
 
     c::Section("Tab list");
     int mode = 2 - Cfg().tabMode;
@@ -132,25 +191,37 @@ void DrawOverlayPage() {
     if (Cfg().tabMode == 2 && c::Block("Tab list columns", "The same for Gooseify's tab list"))
         changed |= columns::Chooser("tab", shown, true);
     // Where a figure changes colour. Each mode has its own, since what counts as good differs.
-    auto steps = [&](const char* label, const char* desc, float (&v)[4], float speed, float most, const char* format) {
+    auto steps = [&](const char* label, const char* desc, float (&v)[4], const ImVec4 (&ramp)[5], float speed, float most, const char* format) {
         if (!c::Block(label, desc)) return;
-        ImGui::SetNextItemWidth(c::Px(320));
         ImGui::PushID(label);
-        ImGui::DragFloat4("##steps", v, speed, 0, most, format);
-        changed |= ImGui::IsItemDeactivatedAfterEdit();  // saved once it's let go
+        for (int i = 0; i < 4; ++i) {
+            // Each in the colour it starts, e.g. "from 5.0" in yellow.
+            if (i) ImGui::SameLine(0, c::Px(16));
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(ramp[i + 1], "from");
+            ImGui::SameLine(0, c::Px(6));
+            ImGui::SetNextItemWidth(c::Px(72));
+            ImGui::PushID(i);
+            ImGui::PushStyleColor(ImGuiCol_Text, ramp[i + 1]);
+            ImGui::DragFloat("##step", &v[i], speed, i ? v[i - 1] : 0, i < 3 ? v[i + 1] : most, format, ImGuiSliderFlags_AlwaysClamp);
+            ImGui::PopStyleColor();
+            changed |= ImGui::IsItemDeactivatedAfterEdit();  // saved once it's let go
+            ImGui::SetItemTooltip("Drag, or Ctrl+click to type");
+            ImGui::PopID();
+        }
         ImGui::PopID();
     };
     const bool all = c::Searching();  // a search finds every mode's
     if (all || shown == GameMode::Bedwars) {
-        steps("FKDR steps", "Where FKDR changes colour, from grey to red", Cfg().fkdrSteps, 0.05f, 100, "%.1f");
-        steps("Star steps", "The same for stars", Cfg().starSteps, 5, 5000, "%.0f");
+        steps("FKDR steps", "Where FKDR changes colour, from grey to red", Cfg().fkdrSteps, T().fkdr, 0.05f, 100, "%.1f");
+        steps("Star steps", "The same for stars", Cfg().starSteps, T().stars, 5, 5000, "%.0f");
     }
     if (all || shown == GameMode::SkyWars) {
-        steps("KDR steps", "Where KDR changes colour, from grey to red", Cfg().kdrSteps, 0.05f, 100, "%.1f");
-        steps("SkyWars star steps", "The same for stars", Cfg().skyStarSteps, 1, 5000, "%.0f");
+        steps("KDR steps", "Where KDR changes colour, from grey to red", Cfg().kdrSteps, T().fkdr, 0.05f, 100, "%.1f");
+        steps("SkyWars star steps", "The same for stars", Cfg().skyStarSteps, T().stars, 1, 5000, "%.0f");
     }
     if (all || shown == GameMode::Duels) {
-        steps("WLR steps", "Where WLR changes colour, from grey to red", Cfg().wlrSteps, 0.05f, 100, "%.1f");
+        steps("WLR steps", "Where WLR changes colour, from grey to red", Cfg().wlrSteps, T().fkdr, 0.05f, 100, "%.1f");
     }
     if (changed) SaveConfig();
     c::EndPage();
@@ -169,6 +240,7 @@ void DrawProfiles() {
         }
         c::RowEnd();
     }
+    if (const std::string undo = hud::UndoText(); !undo.empty() && c::Button("Undo the last change", undo.c_str(), ICON_ROTATE_CCW "  Undo")) hud::Undo();
     if (c::Input("Save the current layout", "Positions, sizes and which HUDs are shown", name, sizeof name, "Name", false, "Save") &&
         name[0] && !hud::IsBuiltInProfile(name)) {
         hud::SaveProfile(name);
@@ -184,10 +256,10 @@ void DrawHudsPage() {
     c::BeginPage(ICON_LAYOUT_DASHBOARD, "HUDs", "Session stats, the game HUD and quests. With this menu open, a HUD with nothing to show yet shows sample data");
     bool changed = false;
     c::Section("Layout");
-    if (c::Button("Edit HUD layout", "Drag each HUD where you want it; they snap to edges, the centre and each other",
+    if (c::Button("Edit HUD layout", "Drag each HUD where you want it, and set its own size and opacity. HUDs you haven't moved make way for each other",
                   ICON_LAYOUT_TEMPLATE "  Edit layout"))
         hud::SetEditing(true);
-    changed |= c::Slider("HUD size", "All HUDs; each also has its own size in the editor", &Cfg().hudScale, 0.5f, 1.6f, "%.2fx");
+    changed |= c::Slider("HUD size", "All HUDs; each also has its own size in the editor. Text never goes under 12 pixels", &Cfg().hudScale, 0.5f, 1.6f, "%.2fx");
     changed |= c::Switch("Snap while dragging", "Hold Alt to place freely", &Cfg().snapHuds);
 
     c::Section("Shown");
@@ -207,8 +279,10 @@ void DrawAlertsPage() {
     c::Section(nullptr);
     changed |= c::Switch("Show notifications", nullptr, &Cfg().notifications);
     changed |= c::Slider("Seconds on screen", nullptr, &Cfg().notifySeconds, 2.f, 15.f, "%.0f s");
+    ImGui::BeginDisabled(!Cfg().notifications);
     if (c::Button("Try it", "Shows a sample notification", "Show a test"))
-        notify::Push(notify::Kind::Party, "Test notification", "This is where they show up", T().accentRgb);
+        notify::PushAlways("Test notification", "This is where they show up", T().accentRgb);
+    ImGui::EndDisabled();
 
     static const char* kAbout[] = {
         "A party joining your lobby",
@@ -239,12 +313,12 @@ void DrawAutomationPage() {
     c::BeginPage(ICON_REPEAT, "Automation", "Everything here is off until you turn it on");
     bool changed = false;
     c::Section("Chat");
-    changed |= c::Switch("AutoGG", "Sent once at the end of each game", &Cfg().autoGG);
+    changed |= c::Switch("AutoGG", "Sent once at the end of each Bed Wars, SkyWars or Duels game", &Cfg().autoGG);
     if (Cfg().autoGG && c::Input("Message##gg", "Start with / to send a command instead", gg.Get(Cfg().ggText), sizeof gg.buf)) {
         Cfg().ggText = gg.buf;
         changed = true;
     }
-    changed |= c::Switch("AutoGL", "Sent once when a game starts", &Cfg().autoGL);
+    changed |= c::Switch("AutoGL", "Sent once when a Bed Wars, SkyWars or Duels game starts", &Cfg().autoGL);
     if (Cfg().autoGL && c::Input("Message##gl", "Start with / to send a command instead", gl.Get(Cfg().glText), sizeof gl.buf)) {
         Cfg().glText = gl.buf;
         changed = true;
@@ -255,7 +329,8 @@ void DrawAutomationPage() {
     const std::string modeText = !game::ChatReadable() ? "Needs game chat: the mode comes from a hidden /locraw"
                                  : mode.empty()        ? "Mode not known yet; it's read when you join a game"
                                                        : "Mode: " + autoplay::ModeName(mode);
-    changed |= c::Switch("Requeue into the same mode", modeText.c_str(), &Cfg().autoRequeue);
+    const std::string requeueText = "Bed Wars only. " + modeText;
+    changed |= c::Switch("Requeue into the same mode", requeueText.c_str(), &Cfg().autoRequeue);
     if (Cfg().autoRequeue) {
         changed |= c::Switch("As soon as I'm eliminated", "Otherwise when the game ends. In a party, this can pull the others out of a game they're still playing",
                              &Cfg().requeueOnElimination);
@@ -281,30 +356,7 @@ void DrawServicesPage() {
     };
     c::BeginPage(ICON_PLUG, "Services", "Where stats and blacklist tags come from. Keys stay on this computer, encrypted");
     c::Section("Hypixel");
-    if (c::Input("Hypixel API key", "Needed for stats. Sign in at developer.hypixel.net and create a key",
-                 g_hypixelKey.Get(Cfg().hypixelApiKey), sizeof g_hypixelKey.buf, "Paste your key", true, "Save"))
-        SaveHypixelKey();
-    // Whether the key works: your own stats are the test lookup.
-    const std::string self = session::Self();
-    if (!Cfg().hypixelApiKey.empty() && !self.empty()) {
-        stats::Request(self);  // a no-op once cached
-        const auto s = stats::Snapshot({self})[0];
-        if (stats::Key() == stats::KeyState::Refused) {
-            ImGui::PushStyleColor(ImGuiCol_Text, T().bad);
-            c::Note(ICON_CIRCLE_X "  Hypixel refused this key, so lookups are paused. Get a new one and save it here");
-            ImGui::PopStyleColor();
-        } else if (s.state == stats::State::Ok) {
-            ImGui::PushStyleColor(ImGuiCol_Text, T().good);
-            c::Note((ICON_CIRCLE_CHECK "  Working: your stats loaded"));
-            ImGui::PopStyleColor();
-        } else if (s.state == stats::State::Error || s.state == stats::State::NoKey) {
-            ImGui::PushStyleColor(ImGuiCol_Text, T().bad);
-            c::Note((std::string(ICON_CIRCLE_X "  ") + (s.error.empty() ? "Not working" : s.error)).c_str());
-            ImGui::PopStyleColor();
-        } else {
-            c::Note("Checking the key");
-        }
-    }
+    DrawHypixelKey();
 
     const auto statuses = stats::providers::Statuses();
     bool changed = false;
@@ -312,7 +364,7 @@ void DrawServicesPage() {
         c::Section(f.name);
         const std::string keyLabel = std::string("API key##") + f.name;  // unique per service
         if (c::Input(keyLabel.c_str(), f.where, f.field.Get(*f.value), sizeof f.field.buf, "Paste your key", true, "Save")) {
-            *f.value = f.field.buf;
+            *f.value = TakeKey(f.field);
             changed = true;
         }
         if (f.value == &Cfg().urchinKey) changed |= c::Switch("Monthly FKDR", "The MFKDR column", &Cfg().urchinMonthly);
@@ -320,14 +372,16 @@ void DrawServicesPage() {
         if (f.value == &Cfg().bordicKey)
             changed |= c::Switch("Ping and hidden winstreaks", "No key needed. Sends Bordic the UUID of every player Gooseify looks up", &Cfg().bordicWinstreak);
         for (const auto& s : statuses) {
-            if (strcmp(s.name, f.name) != 0) continue;
+            // Its tags, then its figures ("Urchin MFKDR"), which say which they are.
+            if (std::string_view(s.name).substr(0, strlen(f.name)) != f.name) continue;
+            const std::string which = strcmp(s.name, f.name) == 0 ? "" : std::string(s.name) + ": ";
             if (!s.active && !s.lastError.empty()) {
                 ImGui::PushStyleColor(ImGuiCol_Text, T().bad);
-                c::Note(s.lastError.c_str());
+                c::Note((which + s.lastError).c_str());
                 ImGui::PopStyleColor();
             } else if (s.active) {
                 char line[256];
-                snprintf(line, sizeof line, "%d looked up, %d failed%s%s", s.ok, s.failed,
+                snprintf(line, sizeof line, "%s%d looked up, %d failed%s%s", which.c_str(), s.ok, s.failed,
                          s.lastError.empty() ? "" : "; last: ", s.lastError.c_str());
                 c::Note(line);
             }
@@ -385,11 +439,16 @@ void DrawHistoryPage() {
             ImGui::EndTable();
         }
     }
-    static bool confirm = false;
+    // Armed for a few seconds, and only while the page stays open.
+    static double armed = -10;
+    static int lastFrame = -10;
+    if (ImGui::GetFrameCount() > lastFrame + 1) armed = -10;
+    lastFrame = ImGui::GetFrameCount();
+    const bool confirm = ImGui::GetTime() - armed < 5;
     if (c::Button("Clear history", confirm ? "Press again to delete every encounter" : "Deletes every encounter",
                   confirm ? "Delete all" : ICON_TRASH_2 "  Clear", true)) {
         if (confirm) encounters::Clear();
-        confirm = !confirm;
+        armed = confirm ? -10 : ImGui::GetTime();
     }
     c::EndPage();
 }
@@ -706,6 +765,7 @@ void DrawMenu() {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {c::Px(28), c::Px(24)});
         ImGui::BeginChild("page", {0, 0}, ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened);
         c::SetSearch(search);
+        DrawSaveProblem();
         if (c::Searching()) {
             for (int i = 0; i < (int)Page::Count; ++i)
                 if ((Page)i != Page::Debug || Cfg().developer) DrawPage((Page)i);

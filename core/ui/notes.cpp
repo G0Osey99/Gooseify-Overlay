@@ -43,10 +43,10 @@ bool MarkButton(const char* label, notes::Mark m) {
 }
 }  // namespace
 
-void OpenNoteEditor(const std::string& name, const std::string& uuid) {
-    const auto existing = notes::Find(name, uuid);
+void OpenNoteEditor(const std::string& name, const std::string& uuid, bool nick) {
+    const auto existing = notes::Find(name, uuid, nick);
     g_exists = existing.has_value();
-    g_note = existing.value_or(notes::Note{name, uuid, notes::Mark::Avoid});
+    g_note = existing.value_or(notes::Note{name, uuid, notes::Mark::Avoid, "", 0, nick});
     strncpy_s(g_text, g_note.text.c_str(), _TRUNCATE);
     g_at = ImGui::GetIO().MousePos;
     g_openedAt = ImGui::GetFrameCount();
@@ -148,7 +148,11 @@ void DrawNotesPage() {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 // The whole row opens the editor.
-                if (ImGui::Selectable(n.name.c_str(), false, ImGuiSelectableFlags_SpanAllColumns)) OpenNoteEditor(n.name, n.uuid);
+                if (ImGui::Selectable(n.name.c_str(), false, ImGuiSelectableFlags_SpanAllColumns)) OpenNoteEditor(n.name, n.uuid, n.nick);
+                if (n.nick) {
+                    ImGui::SameLine(0, c::Px(6));
+                    ImGui::TextColored(T().textDim, "nick");
+                }
                 ImGui::TableNextColumn();
                 ImGui::TextColored(MarkColor(n.mark), "%s", notes::AsTag(n).shortText.c_str());
                 ImGui::TableNextColumn();

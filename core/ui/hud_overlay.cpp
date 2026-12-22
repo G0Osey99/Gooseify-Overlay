@@ -57,10 +57,12 @@ void DrawOverlay(bool menuOpen) {
         r.team = sampled ? sample::TeamOf(s.name) : game::TeamColor(s.name);
         r.letter = sampled ? sample::TeamLetterOf(s.name) : game::TeamLetter(s.name);
         r.self = !self.empty() && s.name == self;
-        r.seen = sampled ? (s.name == "Larkspur_" ? 4 : 0) : encounters::TimesBefore(s.name, server);
+        r.seen = sampled ? (s.name == "Larkspur_" ? 4 : 0) : s.state == stats::State::Nicked ? 0 : encounters::TimesBefore(s.name, s.uuid, server);
+        r.away = sampled ? s.name == sample::Away() : chat::Away(s.name);
         rows.push_back(r);
     }
-    columns::Sort(rows, Cfg().overlaySort, now);
+    static columns::SteadyOrder steady;
+    steady.Sort(rows, Cfg().overlaySort, now, GetTickCount64());
 
     hud::Header(players.empty() ? std::string() : std::to_string(players.size()) + " players", stats::Title(now).c_str());
     columns::DrawKeyProblem();
@@ -95,8 +97,10 @@ void DrawOverlay(bool menuOpen) {
             const float mouse = ImGui::GetIO().MousePos.y;
             if (menuOpen && !sampled && !r.self && mouse >= top && mouse < bottom && ImGui::IsWindowHovered()) {
                 ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(T().rowStripe));
-                if (ImGui::IsMouseClicked(1)) OpenNoteEditor(r.s->name, r.s->state == stats::State::Ok ? r.s->uuid : "");
+                if (ImGui::IsMouseClicked(1)) 
+                    OpenNoteEditor(r.s->name, r.s->state == stats::State::Ok ? r.s->uuid : "", r.s->state == stats::State::Nicked);
             }
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (r.away ? 0.5f : 1.f));
             columns::TeamStripe(r.team);
             if (r.letter) {  // the team's letter as well as its colour, as in the game's tab list
                 ImGui::PushFont(FontFor(Font().hudStrong));
@@ -109,6 +113,7 @@ void DrawOverlay(bool menuOpen) {
             if (r.self) ImGui::PopFont();
             else if (menuOpen && !sampled && ImGui::IsItemHovered()) ImGui::SetTooltip("Right-click to write a note");
             columns::DrawCells(r, cols, now, menuOpen);
+            ImGui::PopStyleVar();
         }
         ImGui::EndTable();
     }

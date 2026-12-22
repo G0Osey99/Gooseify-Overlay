@@ -17,6 +17,7 @@ void SetMenuScreen(bool open);  // any thread; opens an empty game screen so the
 // Enter was pressed. True if the chat box holds Gooseify's /gs: then the game mustn't see the key.
 // Tick closes the chat and answers, and nothing is sent to the server. Any thread.
 bool TakeEnter();
+bool ChatOpen();                         // game thread; the chat box is open
 bool ScreenOpen();                       // game thread; chat, the inventory or any other screen is open
 void WindowClosing();                    // any thread; the game window was asked to close
 

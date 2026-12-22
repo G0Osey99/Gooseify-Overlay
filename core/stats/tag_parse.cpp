@@ -1,8 +1,11 @@
 #include "stats/tag_parse.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <regex>
+
+#include "util/text.h"
 
 namespace goose::stats::parse {
 
@@ -47,12 +50,13 @@ unsigned ParseHex(const std::string& s, unsigned fallback) {
     return end && *end == 0 ? (unsigned)v : fallback;
 }
 
+}  // namespace
+
 std::string Undash(std::string u) {
     std::erase(u, '-');
     for (char& c : u) c = (char)tolower((unsigned char)c);
     return u;
 }
-}  // namespace
 
 const json* Field(const json& o, const char* key) {
     if (!o.is_object()) return nullptr;
@@ -87,76 +91,106 @@ int FindDelta(const json& node, const std::string& key, long long& out) {
     return 0;
 }
 
-std::vector<Tag> UrchinTags(const json& reply) {
-    std::vector<Tag> tags;
-    const json* arr = Field(reply, "tags");
-    if (!arr || !arr->is_array()) return tags;
-    for (const auto& t : *arr) {
-        std::string type = Str(t, "tag_type");
-        if (type.empty()) continue;
-        Tag tag;
-        tag.source = "Urchin";
-        tag.shortText = Initials(type);
-        tag.label = Label(type);
-        tag.reason = Str(t, "reason");
-        tag.color = ColorFor(type);
-        tags.push_back(std::move(tag));
+std::optional<ByUuid> UrchinTags(const json& reply) {
+    const json* players = Field(reply, "players");
+    if (!players || !players->is_object()) return std::nullopt;
+    ByUuid out;
+    for (const auto& [uuid, list] : players->items()) {
+        if (!list.is_array()) return std::nullopt;
+        std::vector<Tag>& tags = out[Undash(uuid)];
+        for (const auto& t : list) {
+            const std::string type = Str(t, "tag_type");
+            if (type.empty()) continue;
+            Tag tag;
+            tag.source = "Urchin";
+            tag.shortText = type == "confirmed_cheater" ? "CH" : Initials(type);  // CC is a closet cheater
+            tag.label = Label(type);
+            tag.reason = Str(t, "reason");
+            tag.color = ColorFor(type);
+            tag.info = type == "replays_needed" || type == "info";  // asks for evidence: not an accusation
+            tags.push_back(std::move(tag));
+        }
     }
-    return tags;
+    return out;
 }
 
-std::vector<Tag> XadiaTags(const json& reply) {
-    std::vector<Tag> tags;
-    const json* arr = Field(reply, "tags");
-    if (!arr || !arr->is_array()) return tags;
-    for (const auto& t : *arr) {
-        std::string type = Str(t, "type");
-        if (type.empty()) continue;
-        Tag tag;
-        tag.source = "Xadia";
-        tag.shortText = type == "legit_sniper" ? "LS" : Initials(type);
-        tag.label = Str(t, "label").empty() ? Label(type) : Str(t, "label");
-        tag.reason = Str(t, "reason");
-        tag.color = ParseHex(Str(t, "color"), ColorFor(type));
-        const json* v = Field(t, "verified");
-        tag.verified = !(v && v->is_boolean() && !v->get<bool>());  // null: type has no voting
-        tags.push_back(std::move(tag));
+std::optional<ByUuid> XadiaTags(const json& reply) {
+    const json* results = Field(reply, "results");
+    if (!results || !results->is_array()) return std::nullopt;
+    ByUuid out;
+    for (const auto& r : *results) {
+        const std::string uuid = Str(r, "uuid").empty() ? Str(r, "query") : Str(r, "uuid");
+        if (uuid.empty()) return std::nullopt;
+        std::vector<Tag>& tags = out[Undash(uuid)];
+        const json* arr = Field(r, "tags");
+        if (!arr || !arr->is_array()) continue;  // not found
+        for (const auto& t : *arr) {
+            const std::string type = Str(t, "type");
+            if (type.empty()) continue;
+            Tag tag;
+            tag.source = "Xadia";
+            tag.shortText = type == "legit_sniper" ? "LS" : Initials(type);
+            tag.label = Str(t, "label").empty() ? Label(type) : Str(t, "label");
+            tag.reason = Str(t, "reason");
+            tag.color = ParseHex(Str(t, "color"), ColorFor(type));
+            const json* v = Field(t, "verified");
+            tag.verified = !(v && v->is_boolean() && !v->get<bool>());  // null: type has no voting
+            tags.push_back(std::move(tag));
+        }
     }
-    return tags;
+    return out;
 }
 
-std::vector<Tag> WatcherTags(const json& reply, const std::string& uuid) {
-    std::vector<Tag> tags;
+std::optional<std::vector<Tag>> WatcherTags(const json& reply, const std::string& uuid) {
     const json* listed = Field(reply, "blacklisted");
+    if (!listed || !listed->is_boolean()) return std::nullopt;
+    std::vector<Tag> tags;
+    if (!listed->get<bool>()) return tags;
     const json* entry = Field(reply, "entry");
-    if (!listed || !listed->is_boolean() || !listed->get<bool>() || !entry || !entry->is_object() ||
-        Undash(Str(*entry, "uuid")) != Undash(uuid))
-        return tags;
-    std::string type;
-    const json* types = Field(*entry, "type");
-    if (types && types->is_array() && !types->empty() && (*types)[0].is_string()) type = (*types)[0];
-    bool evidenced = false;
-    const json* status = Field(*entry, "status");
-    if (status && status->is_array())
-        for (const auto& s : *status) evidenced |= s.is_string() && s.get<std::string>() == "evidenced";
-    Tag tag;
-    tag.source = "Watcher";
-    tag.shortText = type == "blatant" ? "BC" : type == "closet" ? "CC" : type.empty() ? "W" : Initials(type);
-    tag.label = type == "blatant"  ? "Blatant cheater"
-                : type == "closet" ? "Closet cheater"
-                : type.empty()     ? "Blacklisted"
-                                   : Label(type);
-    tag.reason = Str(*entry, "detail");
-    tag.color = type == "annoying" ? 0xFFFF55 : type == "sniper" ? 0xFFAA00 : 0xFF5555;
-    tag.verified = evidenced;
-    tags.push_back(std::move(tag));
+    if (!entry || !entry->is_object()) return std::nullopt;
+    if (const std::string whose = Undash(Str(*entry, "uuid")); !whose.empty() && whose != Undash(uuid)) return tags;
+    auto list = [&](const char* key) {
+        std::vector<std::string> out;
+        const json* v = Field(*entry, key);
+        if (v && v->is_string()) out.push_back(v->get<std::string>());
+        if (v && v->is_array())
+            for (const auto& s : *v)
+                if (s.is_string()) out.push_back(s.get<std::string>());
+        return out;
+    };
+    // Entries with no status at all are the staff's own records.
+    const auto status = list("status");
+    const bool verified = status.empty() || std::any_of(status.begin(), status.end(), [](const std::string& s) {
+                              return s == "confirmed" || s == "evidenced";
+                          });
+    auto types = list("type");
+    std::string shown = Str(*entry, "tag_display");  // "[BC]"
+    std::erase_if(shown, [](char c) { return c == '[' || c == ']' || c == ' '; });
+    if (types.empty()) types.push_back(shown == "BC" ? "blatant" : shown == "CC" ? "closet" : "");
+    std::string reason = Str(*entry, "detail");
+    if (reason.empty())
+        for (const auto& cheat : list("cheats")) reason += (reason.empty() ? "" : ", ") + cheat;
+    for (const auto& type : types) {
+        Tag tag;
+        tag.source = "Watcher";
+        tag.shortText = type == "blatant" ? "BC" : type == "closet" ? "CC" : !type.empty() ? Initials(type) : shown.empty() ? "W" : text::Cut(shown, 6);
+        tag.label = type == "blatant"  ? "Blatant cheater"
+                    : type == "closet" ? "Closet cheater"
+                    : type.empty()     ? "Blacklisted"
+                                       : Label(type);
+        tag.reason = reason;
+        tag.color = type == "annoying" ? 0xFFFF55 : type == "sniper" ? 0xFFAA00 : 0xFF5555;
+        tag.verified = verified;
+        tags.push_back(std::move(tag));
+    }
     return tags;
 }
 
-std::vector<Tag> BordicTags(const json& arr) {
+std::optional<std::vector<Tag>> BordicTags(const json& reply) {
+    const json* arr = Field(reply, "tags");
+    if (!arr || !arr->is_array()) return std::nullopt;
     std::vector<Tag> out;
-    if (!arr.is_array()) return out;
-    for (const auto& t : arr) {
+    for (const auto& t : *arr) {
         if (!t.is_object()) continue;
         Tag tag;
         tag.source = "Bordic";
@@ -171,7 +205,7 @@ std::vector<Tag> BordicTags(const json& arr) {
         }
         tag.label = Str(t, "tooltip");
         if (tag.label.empty()) tag.label = tag.shortText;
-        if (tag.shortText.size() > 12) tag.shortText = tag.shortText.substr(0, 12);
+        tag.shortText = text::Cut(tag.shortText, 12);
 
         // Each Bordic tag is one fact, told apart by its tooltip:
         //   "59ms"  "±7ms"                              ping: the PING column shows it, so dropped

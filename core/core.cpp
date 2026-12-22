@@ -3,10 +3,12 @@
 #include "version.h"
 
 #include <atomic>
+#include <string>
 
 #include "config.h"
 #include "game/jvm.h"
 #include "game/log_watcher.h"
+#include "net/http.h"
 #include "render/hook.h"
 #include "stats/hypixel.h"
 #include "stats/providers.h"
@@ -24,6 +26,22 @@ std::atomic<bool> g_unload{false};
 
 void RequestUnload() { g_unload = true; }
 bool UnloadRequested() { return g_unload; }
+
+// rundll32 rather than ShellExecute, which can pump messages: this is the game's thread.
+void OpenPage(const wchar_t* url) {
+    wchar_t system[MAX_PATH];
+    if (!GetSystemDirectoryW(system, MAX_PATH)) return;
+    const std::wstring exe = std::wstring(system) + L"\\rundll32.exe";
+    std::wstring cmd = L"\"" + exe + L"\" url.dll,FileProtocolHandler " + url;
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        GLOG("couldn't open the browser (error %lu)", GetLastError());
+        return;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
 
 // One Gooseify per game: a second copy would hook rendering and input on top of the first.
 // The launcher checks the same name before injecting.
@@ -43,6 +61,7 @@ void Run(HMODULE self) {
     if (!instance) FreeLibraryAndExitThread(self, 0);  // already loaded in this game
     crash::InstallTerminateHandler();
     GLOG("---- Gooseify %s loaded ----", GOOSE_VERSION);
+    crash::WatchNative(self);  // after the first log line, which may start a new file
     LoadConfig();
     stats::SetApiKey(Cfg().hypixelApiKey);
     stats::providers::ApplyConfig();
@@ -68,17 +87,23 @@ void Run(HMODULE self) {
     }
 
     GLOG("unload: stopping threads");
-    logwatch::Stop();
-    session::Stop();
-    stats::providers::Stop();
-    stats::Stop();
-    encounters::Stop();
+    // Each on its own: one that fails to save mustn't stop the rest, or end the game.
+    http::Cancel();
+    crash::Guard("unload: log", logwatch::Stop);
+    crash::Guard("unload: session", session::Stop);
+    crash::Guard("unload: tag services", stats::providers::Stop);
+    crash::Guard("unload: stats", stats::Stop);
+    crash::Guard("unload: encounters", encounters::Stop);
+    crash::Guard("unload: notes", notes::Flush);
+    http::Close();
     CloseHandle(instance);  // a fresh copy may load now
     if (!render::SafeToFree()) {
         // Something still points at our window hook; freeing our code would crash the game.
+        crash::StopWatchingNative();
         GLOG("---- Gooseify stopped (kept in memory: window hook still in use) ----");
         ExitThread(0);
     }
+    crash::StopWatchingNative();
     GLOG("---- Gooseify unloaded ----");
     FreeLibraryAndExitThread(self, 0);
 }

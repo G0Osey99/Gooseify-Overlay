@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdarg>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -59,6 +60,12 @@ std::map<std::string, int> g_asked;    // host/player -> requests
 std::map<std::string, int> g_failing;  // host/player -> status to answer with
 std::string g_goodKey = "good";
 bool g_noRequestsLeft = false;
+int g_requestsLeft = -1;  // of 300, if not -1
+bool g_garbled = false;   // the tag service answers with nonsense
+int g_batches = 0;
+std::string g_badKey;               // Bordic refuses this one
+std::atomic<int> g_held{0};         // requests to Bordic for "Held..." that are waiting
+#define CHECK_URL(u) if ((u).find("api.urchin.gg/v3/players") == std::string::npos) std::printf("unexpected POST to %s\n", (u).c_str())
 std::vector<std::string> g_order;              // every request, in order
 std::map<std::string, std::string> g_owners;   // account UUID -> the name Hypixel has for it
 std::map<std::string, std::string> g_mojang;   // name -> UUID, for names whose UUID isn't "id-<name>"
@@ -66,6 +73,7 @@ std::atomic<goose::chat::Place> g_place{goose::chat::Place::Hub};
 std::atomic<goose::stats::GameMode> g_gameMode{goose::stats::GameMode::Bedwars};
 std::vector<std::string> g_sent;  // chat lines sent by autoplay
 std::vector<std::string> g_notified;
+std::string g_log;
 std::vector<std::string> g_printed;  // lines Gooseify put in chat
 
 fs::path Folder() {
@@ -102,6 +110,9 @@ Place CurrentPlace() { return g_place; }
 stats::GameMode CurrentMode() { return g_gameMode; }
 int CurrentDuel() { return 0; }
 std::string CurrentGameKey() { return "m1A"; }
+bool Arriving() { return false; }
+bool GameHere() { return g_place == Place::Game; }
+bool TeamMode() { return false; }
 }
 namespace goose::game {
 bool ChatReadable() { return true; }
@@ -115,7 +126,16 @@ namespace goose {
 bool UnloadRequested() { return g_unload; }
 }
 namespace goose::log {
-void Write(const char*, ...) {}
+void Write(const char* format, ...) {
+    char line[1024];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+    static std::mutex mu;
+    std::lock_guard lock(mu);
+    g_log += line;
+}
 }
 namespace goose::threads {
 void Track(std::thread*) {}
@@ -145,13 +165,15 @@ std::string Response::Header(const std::string& name) const {
 }
 // A player's uuid is "id-" and their name, so every service's URL ends in the name.
 Response Get(const std::string& url, const Headers& headers) {
-    const std::string who = url.substr(url.find_last_of("/=-") + 1);
+    std::string who = url.substr(url.find_last_of("/=-") + 1);
+    if (const size_t id = url.find("cubelify?id=id-"); id != std::string::npos) who = url.substr(id + 15, url.find('&') - id - 15);
     const std::string host = url.find("mojang") != std::string::npos    ? "mojang"
                              : url.find("hypixel") != std::string::npos ? "hypixel"
                              : url.find("cubelify") != std::string::npos ? "bordictags"
                              : url.find("bordic") != std::string::npos  ? "bordic"
                                                                         : "urchin";
     if (who.rfind("Slow", 0) == 0) Sleep(300);
+    if (host == "bordictags" && who.rfind("Held", 0) == 0) ++g_held, Sleep(500);
     std::lock_guard lock(g_netMu);
     const std::string what = host + "/" + who;
     ++g_asked[what];
@@ -163,16 +185,39 @@ Response Get(const std::string& url, const Headers& headers) {
     } else if (host == "mojang") {
         r.body = json{{"id", g_mojang.count(who) ? g_mojang[who] : "id-" + who}}.dump();
     } else if (host == "bordictags") {
+        if (!g_badKey.empty() && url.ends_with("&key=" + g_badKey)) r.status = 403;
         r.body = R"({"tags": []})";
     } else if (host == "bordic") {
         r.body = R"({"data": {"ping": {"success": true, "data": [{"day": "2026-12-20", "avg": 40, "min": 30, "max": 50}]}}})";
     } else if (host == "hypixel") {
         if (headers.empty() || paths::Narrow(headers[0].second) != g_goodKey) r.status = 403;
         else r.body = json{{"player", {{"displayname", g_owners.count(who) ? g_owners[who] : who}, {"stats", {{"Bedwars", {{"final_kills_bedwars", 10}}}, {"SkyWars", {{"wins", 4}}}, {"Duels", {{"wins", 8}}}}}}}}.dump();
+        if (g_requestsLeft >= 0) r.headers = {{"RateLimit-Limit", "300"}, {"RateLimit-Remaining", std::to_string(g_requestsLeft)}, {"RateLimit-Reset", "2"}};
         if (g_noRequestsLeft) r.headers = {{"RateLimit-Remaining", "0"}, {"RateLimit-Reset", "100"}};
     } else {
         r.body = R"({"tags":[{"tag_type":"sniper"}]})";
     }
+    return r;
+}
+// Urchin's batch lookup, the only one asked by POST here. Counted for each player in it.
+Response Post(const std::string& url, const std::string& body, const Headers& headers) {
+    (void)headers;
+    CHECK_URL(url);
+    std::lock_guard lock(g_netMu);
+    Response r;
+    r.status = 200;
+    json players = json::object();
+    const auto uuids = json::parse(body)["uuids"];
+    ++g_batches;
+    for (const std::string uuid : uuids) {
+        const std::string who = uuid.substr(uuid.find_last_of('-') + 1), what = "urchin/" + who;
+        ++g_asked[what];
+        g_order.push_back(what);
+        players[uuid] = json::array({{{"tag_type", "sniper"}}});
+        if (const auto f = g_failing.find(what); f != g_failing.end() && (f->second != 400 || uuids.size() > 1)) r.status = f->second;
+    }
+    r.body = g_garbled ? "<html>" : json{{"players", players}}.dump();
+    if (r.status == 429) r.headers = {{"Retry-After", "1"}};
     return r;
 }
 }  // namespace goose::http
@@ -215,6 +260,15 @@ std::vector<std::string> Printed(size_t done, int ms = 4000) {
     std::vector<std::string> out;
     for (const auto& line : std::exchange(g_printed, {})) out.push_back(chat::StripColors(line));
     return out;
+}
+
+// Runs f while a file can't be read: a folder stands in its place.
+void Block(const fs::path& file, const std::function<void()>& f) {
+    fs::rename(file, file.string() + ".kept");
+    fs::create_directories(file);
+    f();
+    fs::remove(file);
+    fs::rename(file.string() + ".kept", file);
 }
 
 void CardTests() {
@@ -325,11 +379,54 @@ void NoteTests() {
     CHECK(!notes::AsTag({"x", "", Mark::Avoid}).info);
     CHECK(notes::OwnTag(Of("Pal")) != nullptr);  // even before they're looked up
 
+    // A nick's note never moves to the account that really has the name, and the other way round.
+    notes::Set({"Ghost", "", Mark::Avoid, "camps"});
+    CHECK(notes::Find("Ghost", "", true));  // they turn out to be a nick
+    CHECK(!notes::Find("Ghost", "id-ghost"));
+    CHECK(notes::Find("Ghost", "", true)->nick);
+    CHECK(!notes::Find("Pal", "", true));
+    notes::Remove({"Ghost", "", Mark::None, "", 0, true});
+    CHECK(notes::Count() == 2);
+
+    // Two notes under one name: the one without an account is the one that gets it.
+    notes::Set({"Twin", "id-t1", Mark::Good});
+    {
+        json both = json::parse(std::ifstream(Folder() / "notes.json"));
+        both.push_back({{"name", "Twin"}, {"uuid", ""}, {"mark", "avoid"}, {"text", ""}, {"at", 1}});
+        std::ofstream(Folder() / "notes.json") << both;
+    }
+    notes::Load();
+    CHECK(notes::Find("Twin", "id-t2") && notes::Find("Twin", "id-t2")->mark == Mark::Avoid);
+    CHECK(notes::Find("Twin", "id-t1") && notes::Find("Twin", "id-t1")->mark == Mark::Good);
+    notes::Remove({"Twin", "id-t1"});
+    notes::Remove({"Twin", "id-t2"});
+    CHECK(notes::Count() == 2);
+
+    // Another game added one since: both are kept.
+    const auto file = Folder() / "notes.json";
+    json disk = json::parse(std::ifstream(file));
+    disk.push_back({{"name", "Theirs"}, {"uuid", ""}, {"mark", "good"}, {"text", ""}, {"at", 1}});
+    std::ofstream(file) << disk;
+    notes::Set({"Mine", "", Mark::Good});
+    CHECK(notes::Count() == 4 && json::parse(std::ifstream(file)).size() == 4);
+
+    // The file can't be read for a while: nothing in it is lost, and neither is what's written meanwhile.
+    Block(file, [] {
+        notes::Load();
+        notes::Set({"Meanwhile", "", Mark::Avoid});
+        CHECK(notes::Find("Meanwhile"));
+    });
+    CHECK(json::parse(std::ifstream(file)).size() == 4);
+    notes::Flush();
+    CHECK(json::parse(std::ifstream(file)).size() == 5);
+    for (const char* n : {"Theirs", "Mine", "Meanwhile"}) notes::Remove({n});
+
     std::ofstream(Folder() / "notes.json") << "[{\"name\": ";  // cut short: kept, not overwritten
     notes::Load();
     int kept = 0;
     for (const auto& f : fs::directory_iterator(Folder())) kept += f.path().filename().string().rfind("notes.damaged-", 0) == 0;
     CHECK(kept == 1);
+    CHECK(notes::Count() == 2);
 }
 
 void ConfigTests() {
@@ -346,11 +443,20 @@ void ConfigTests() {
         if (f.path().filename().string().rfind("config.damaged-", 0) != 0) continue;
         ++copies;
         std::ifstream in(f.path());
-        CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == text);
+        // As it was, except that keys can't be read in it.
+        const std::string copy(std::istreambuf_iterator<char>(in), {});
+        CHECK(copy.find("\"menuKey\":\"oops\"") != std::string::npos && copy.find("dpapi:") != std::string::npos);
+        CHECK(copy.find("\"abc\"") == std::string::npos && copy.find("\"def\"") == std::string::npos);
     }
     CHECK(copies == 1);
     SaveConfig();
+    std::ofstream(Folder() / "config.damaged-1.json") << R"({"xadiaKey": "old", )";  // from before keys were hidden in copies
     LoadConfig();
+    {
+        std::ifstream in(Folder() / "config.damaged-1.json");
+        const std::string copy(std::istreambuf_iterator<char>(in), {});
+        CHECK(copy.find("old") == std::string::npos && copy.find("\"xadiaKey\": \"dpapi:") != std::string::npos);
+    }
     CHECK(Cfg().urchinKey == "def");
 
     // Keys aren't readable in the file, and one from elsewhere is asked for again.
@@ -380,6 +486,62 @@ void ConfigTests() {
         CHECK(saved()["hypixelApiKey"].get<std::string>().rfind("dpapi:", 0) == 0);
     }
     CHECK(!Config{}.bordicWinstreak);
+
+    // Another game changed a setting: saving this game's keeps it. What both changed is this one's.
+    Cfg() = {};
+    std::ofstream(file) << json{{"version", 2}, {"theme", "One"}, {"compactRows", false}, {"menuKey", 0}, {"later", 5}};
+    LoadConfig();
+    CHECK(Cfg().menuKey == Config{}.menuKey);  // 0: there'd be no way in
+    std::ofstream(file) << json{{"version", 2}, {"theme", "Two"}, {"compactRows", false}, {"later", 5}};
+    Cfg().compactRows = true;
+    CHECK(SaveConfig());
+    CHECK(saved()["theme"] == "Two" && saved()["compactRows"] == true && saved()["later"] == 5);
+    Cfg().theme = "Three";
+    CHECK(SaveConfig());
+    CHECK(saved()["theme"] == "Three");
+
+    // No file yet, and another game saves the first one, with a key: this one's save keeps it.
+    fs::remove(file);
+    Cfg() = {};
+    LoadConfig();
+    std::ofstream(file) << json{{"version", 2}, {"hypixelApiKey", "theirs"}, {"theme", "Two"}};
+    Cfg().compactRows = true;
+    CHECK(SaveConfig());
+    CHECK(saved()["hypixelApiKey"] == "theirs" && saved()["theme"] == "Two" && saved()["compactRows"] == true);
+
+    // However a key was mistyped, it can't be read in the damaged copy or the log.
+    for (const char* bad : {R"({"urchinKey": SECRET-1, "menuKey": 5})", R"({"urchinKey": 'SECRET-1'})", "{\"urchinKey\": \"SECRET-1,\n\"menuKey\": 5}",
+                            R"({"urchinKey" "SECRET-1"})", R"({urchinKey: "SECRET-1"})", R"({"urchinKey": "SECRET-1\"SECRET-1"})"}) {
+        std::error_code ec;
+        for (const auto& f : fs::directory_iterator(Folder()))
+            if (f.path().filename().string().rfind("config.damaged-", 0) == 0) fs::remove(f.path(), ec);
+        std::ofstream(file) << (std::string(bad) + " oops");
+        g_log.clear();
+        Cfg() = {};
+        LoadConfig();
+        CHECK(g_log.find("SECRET") == std::string::npos && g_log.find("near line") != std::string::npos);
+        for (const auto& f : fs::directory_iterator(Folder())) {
+            if (f.path().filename().string().rfind("config.damaged-", 0) != 0) continue;
+            std::ifstream in(f.path());
+            const std::string copy(std::istreambuf_iterator<char>(in), {});
+            CHECK(copy.find("SECRET") == std::string::npos && copy.find("dpapi:") != std::string::npos);
+        }
+    }
+    Cfg() = {};
+    std::ofstream(file) << json{{"version", 2}, {"theme", "Three"}, {"compactRows", true}};
+    LoadConfig();
+
+    // It can't be read at the start: it isn't overwritten, and once it can be, only changes are added.
+    Block(file, [&] {
+        Cfg() = {};
+        LoadConfig();
+        Cfg().hudScale = 1.5f;
+        CHECK(!SaveConfig());
+        CHECK(SaveFailed());
+    });
+    CHECK(SaveConfig());
+    CHECK(!SaveFailed());
+    CHECK(saved()["theme"] == "Three" && saved()["compactRows"] == true && saved()["hudScale"] == 1.5);
 
     // Each mode's columns and colour steps are kept; a config from before M8 gets the defaults.
     std::ofstream(Folder() / "config.json") << R"({"overlayColumns": ["fkdr"], "duelsColumns": ["wlr", "best"], "wlrSteps": [4, 1, 2, 3]})";
@@ -517,23 +679,190 @@ void LobbyTests() {
     CHECK(Until("Gone", Ok));  // and can be asked for again
 }
 
+bool Tagged(const stats::PlayerStats& s) { return s.tags.size() == 1 && !s.tagsPending && !s.tagsFailed; }
+
+void SetNet(const std::function<void()>& f) {
+    std::lock_guard lock(g_netMu);
+    f();
+}
+
+void TagQueueTests() {
+    // Many people from chat are waiting for their tags when your lobby comes: the lobby is asked about first,
+    // several at once.
+    Fail("urchin/Limited", 429);
+    CHECK(Until("Limited", [](auto& s) { return s.tagsFailed != 0; }));  // told to wait a second
+    for (const char* n : {"C1", "C2", "C3"}) CHECK(Until(n, Ok));
+    std::vector<stats::LobbyPlayer> lobby;
+    for (const char* n : {"L1", "L2", "L3", "L4"}) lobby.push_back({n, ""});
+    int before;
+    SetNet([&] { before = g_batches; });
+    Fail("urchin/Limited", 0);
+    stats::SetLobby(lobby);
+    for (const auto& p : lobby) CHECK(Until(p.name, Tagged));
+    CHECK(Until("Limited", Tagged));
+    SetNet([&] {
+        auto at = [](const char* what) { return std::find(g_order.begin(), g_order.end(), what); };
+        CHECK(at("urchin/L1") != g_order.end());
+        CHECK(g_batches - before <= 5);
+    });
+
+    // A service asked for one player at a time: the lobby goes ahead of everyone already waiting.
+    Cfg().bordicKey = "bkey";
+    stats::providers::ApplyConfig();
+    const char* const chat[] = {"W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"};
+    for (const char* n : chat) stats::Request(n);
+    for (const char* n : chat) CHECK(Until(n, Ok));
+    stats::SetLobby({{"V1", ""}, {"V2", ""}});
+    for (const char* n : {"V1", "V2"}) CHECK(Until(n, [](auto& s) { return Ok(s) && !s.tagsPending; }));
+    CHECK(Asked("bordictags/V2") == 1 && Asked("bordictags/W8") == 0);
+    stats::LeaveLobby();
+    CHECK(Until("W8", [](auto& s) { return !s.tagsPending; }, 6000));
+
+    // Its key is refused: everyone says so, not only the first, and they're asked about again once keys are saved.
+    SetNet([] { g_badKey = "bkey"; });
+    auto unchecked = [](const stats::PlayerStats& s) { return s.tagsFailed && !s.tagsPending; };
+    CHECK(Until("N1", unchecked) && Until("N2", unchecked));
+    CHECK(Asked("bordictags/N1") == 1 && Asked("bordictags/N2") == 0);
+    CHECK(!stats::providers::Statuses()[3].active);
+    SetNet([] { g_badKey.clear(); });
+    stats::providers::ApplyConfig();
+    CHECK(Until("N1", Tagged) && Until("N2", Tagged));
+
+    // An old key refused after a new one was saved says nothing about the new one.
+    SetNet([] { g_badKey = "bkey"; });
+    stats::Request("Held");
+    for (int i = 0; i < 100 && !g_held; ++i) Sleep(20);
+    Cfg().bordicKey = "new";
+    stats::providers::ApplyConfig();
+    CHECK(Until("Held", Tagged));
+    CHECK(stats::providers::Statuses()[3].active);
+    Cfg().bordicKey.clear();
+    stats::providers::ApplyConfig();
+    SetNet([] { g_badKey.clear(); });
+
+    // One player the service won't take in a batch doesn't cost the others their tags.
+    Fail("urchin/Refused", 400);
+    stats::Request("Refused");
+    stats::Request("Beside");
+    CHECK(Until("Beside", Tagged, 6000));
+    CHECK(Until("Refused", Tagged, 6000));
+
+    // A reply that makes no sense isn't "no tags".
+    SetNet([] { g_garbled = true; });
+    CHECK(Until("Garbled", [](auto& s) { return s.tagsFailed && !s.tagsPending; }));
+    SetNet([] { g_garbled = false; });
+
+    // A refused key: nothing is asked until keys are saved, the same one included.
+    Fail("urchin/Locked", 403);
+    CHECK(Until("Locked", [](auto& s) { return s.tagsFailed && !s.tagsPending; }));
+    Fail("urchin/Locked", 0);
+    CHECK(!stats::providers::Statuses()[0].active);
+    CHECK(!Until("Locked", Tagged, 500));
+    const int asked = Asked("urchin/L1");
+    stats::providers::ApplyConfig();
+    CHECK(Until("Locked", Tagged));
+    CHECK(Until("Garbled", Tagged));
+    CHECK(Asked("urchin/L1") == asked);  // no longer around: not asked for nothing
+    stats::providers::ApplyConfig();     // nothing changed: nobody is asked again
+    const int locked = Asked("urchin/Locked");
+    Until("Locked", [](auto&) { return false; }, 500);
+    CHECK(Asked("urchin/Locked") == locked);
+
+    // With few requests left, only the lobby is looked up, until there are more.
+    SetNet([] { g_requestsLeft = 50; });
+    CHECK(Until("Spender", Ok));
+    stats::Request("Hubber");
+    stats::Request("Mine", stats::Priority::Lobby);
+    Sleep(900);
+    CHECK(Ok(Of("Mine")) && Asked("hypixel/Hubber") == 0);
+    SetNet([] { g_requestsLeft = 290; });
+    CHECK(Until("Hubber", Ok, 5000));
+    SetNet([] { g_requestsLeft = -1; });
+}
+
 void EncounterTests() {
     constexpr auto Bed = stats::GameMode::Bedwars;
     std::ofstream(Folder() / "encounters.json") << R"([{"name": "Old", "games": 3, "first": 1, "last": 2, "server": "mini0"}])";  // before M8
     encounters::Start();
-    encounters::Record({"Me", "Them"}, "mini1", "Me", Bed);
-    encounters::Record({"Me", "Them"}, "mini1", "Me", Bed);  // the same game
-    encounters::Record({"Me", "Them"}, "mini2", "Me", Bed);
-    encounters::Record({"Me", "Them"}, "mini2", "Me", stats::GameMode::Duels);  // the mode came late
+    const std::vector<stats::LobbyPlayer> two = {{"Me", ""}, {"Them", ""}};
+    encounters::Record(two, "mini1", "Me", Bed);
+    encounters::Record(two, "m1", "Me", Bed);  // the same game, by the sidebar's name for it
+    encounters::Record(two, "mini2", "Me", Bed);
+    encounters::Record(two, "mini2", "Me", stats::GameMode::Duels);  // the mode came late
     CHECK(encounters::Count() == 2);
     CHECK(encounters::Recent("old", 9).at(0).mode == Bed);
-    CHECK(encounters::TimesBefore("them", "mini2") == 1);
+    CHECK(encounters::TimesBefore("them", "", "mini2") == 1);
+
+    // An account keeps its history under a new name; whoever has the old name starts without one.
+    encounters::Record({{"Them", "id-1"}}, "mini3", "Me", Bed);
+    encounters::Record({{"Renamed", "id-1"}}, "mini4", "Me", Bed);
+    CHECK(encounters::Count() == 2);
+    CHECK(encounters::TimesBefore("Renamed", "id-1", "m4") == 3);
+    CHECK(encounters::TimesBefore("Them", "id-2", "m4") == 0);
+
+    auto disk = [] { return json::parse(std::ifstream(Folder() / "encounters.json"), nullptr, false); };
+    auto games = [&](const std::string& name) {
+        for (const auto& e : disk())
+            if (e["name"] == name) return e["games"].get<int>();
+        return 0;
+    };
     encounters::Stop();  // saves
-    std::ifstream in(Folder() / "encounters.json");
-    const auto j = json::parse(in, nullptr, false);
-    CHECK(j.is_array() && j.size() == 2);
-    for (const auto& e : j)
-        CHECK(e["name"] == "Old" ? e["games"] == 3 && e["mode"] == "bedwars" : e["games"] == 2 && e["mode"] == "duels");
+    CHECK(disk().is_array() && disk().size() == 2);
+    CHECK(games("Old") == 3 && games("Renamed") == 4);
+
+    // Another game met them too, and someone else: both games' are added up.
+    encounters::Start();
+    auto j = disk();
+    for (auto& e : j)
+        if (e["name"] == "Renamed") e["games"] = 6;
+    j.push_back({{"name", "Other"}, {"uuid", "id-3"}, {"games", 1}, {"first", 5}, {"last", (long long)std::time(nullptr)}, {"server", "m9"}, {"mode", "bedwars"}});
+    std::ofstream(Folder() / "encounters.json") << j;
+    encounters::Record({{"Renamed", "id-1"}}, "mini5", "Me", Bed);
+    encounters::Stop();
+    CHECK(games("Renamed") == 7 && games("Other") == 1);
+    CHECK(encounters::Count() == 3);  // and this game has them now
+    CHECK(encounters::TimesBefore("Renamed", "id-1", "m5") == 6);
+    encounters::Start();
+    encounters::Record({{"Renamed", "id-1"}}, "mini6", "Me", Bed);
+    encounters::Stop();
+    CHECK(games("Renamed") == 8);
+
+    // Someone known under another name, met by the new one before their account was known: one history,
+    // whichever of the two is first in the file.
+    for (bool accountFirst : {true, false}) {
+        const long long now = (long long)std::time(nullptr);
+        const json account = {{"name", "New"}, {"uuid", "id-5"}, {"games", 11}, {"first", 5}, {"last", now - 90}, {"server", "m1"}};
+        const json byName = {{"name", "New"}, {"uuid", ""}, {"games", 1}, {"first", 9}, {"last", now}, {"server", "m2"}};
+        std::ofstream(Folder() / "encounters.json") << (accountFirst ? json{account, byName} : json{byName, account});
+        encounters::Start();
+        CHECK(encounters::TimesBefore("New", "id-5", "") == 12);
+        encounters::Stop();
+    }
+    std::ofstream(Folder() / "encounters.json") << json::array({{{"name", "Old"}, {"uuid", "id-6"}, {"games", 5}, {"first", 5}, {"last", 6}, {"server", "m1"}},
+                                                                {{"name", "Renamed"}, {"uuid", "id-1"}, {"games", 8}, {"first", 5}, {"last", (long long)std::time(nullptr)}, {"server", "m6"}}});
+    encounters::Start();
+    encounters::Record({{"Newer", ""}}, "mini20", "Me", Bed);
+    encounters::Record({{"Newer", "id-6"}}, "mini21", "Me", Bed);
+    CHECK(encounters::TimesBefore("Newer", "id-6", "") == 7);
+    encounters::Stop();
+    CHECK(games("Newer") == 7);
+
+    // It can't be read at the start: what's in it stays. Unreadable for good: it's kept aside.
+    Block(Folder() / "encounters.json", [&] {
+        encounters::Start();
+        encounters::Record({{"Late", "id-4"}}, "mini7", "Me", Bed);
+    });
+    encounters::Stop();
+    CHECK(games("Renamed") == 8 && games("Late") == 1);
+    std::ofstream(Folder() / "encounters.json") << "[{";
+    encounters::Start();
+    int kept = 0;
+    for (const auto& f : fs::directory_iterator(Folder())) kept += f.path().filename().string().rfind("encounters.damaged-", 0) == 0;
+    CHECK(kept == 1);
+    encounters::Record({{"\xC3", ""}}, "mini8", "Me", Bed);  // half a character mustn't make the save throw
+    encounters::Clear();
+    encounters::Stop();
+    CHECK(disk().empty());
 }
 
 void StatsTests() {
@@ -606,7 +935,7 @@ void StatsTests() {
     // Bordic hears about nobody until it's asked for: a key alone only gets its tags.
     Cfg().bordicKey = "bkey";
     stats::providers::ApplyConfig();
-    CHECK(Until("Flaky", [](auto& s) { return Asked("bordictags/bkey") > 0 && !s.tagsPending; }));
+    CHECK(Until("Flaky", [](auto& s) { return Asked("bordictags/Flaky") > 0 && !s.tagsPending; }));
     CHECK(Asked("bordic/Flaky") == 0);
     Cfg().bordicWinstreak = true;
     stats::providers::ApplyConfig();
@@ -618,6 +947,7 @@ void StatsTests() {
 
     LobbyTests();
     LookupTests();
+    TagQueueTests();
 
     // A refused key stops all lookups until there's a new one. Stats already loaded stay.
     auto noKey = [](const stats::PlayerStats& s) { return s.state == State::NoKey; };
@@ -642,8 +972,10 @@ void StatsTests() {
         g_noRequestsLeft = true;
     }
     CHECK(Until("Last", Ok));
-    stats::Request("Waiting");
+    stats::Request("Waiting", stats::Priority::Lobby);
+    stats::Request("Talker");
     Sleep(500);
+    CHECK(Asked("mojang/Talker") == 0);  // someone in chat doesn't get as far as asking
     CHECK(Asked("mojang/Waiting") == 1);
     CHECK(Asked("hypixel/Waiting") == 0);
     const auto start = GetTickCount64();

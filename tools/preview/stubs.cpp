@@ -27,6 +27,18 @@ unsigned long long GetTickCount64() { return g_previewNow; }
 unsigned long long g_previewNow = 0;  // Windows has the real clock
 #endif
 
+// Players besides the sample eight, on the other four teams (and more, for a hub's tab list). Set by main.
+int g_previewExtra = 0;
+goose::chat::Place g_previewPlace = goose::chat::Place::Game;
+namespace {
+std::vector<std::string> Everyone() {
+    auto names = goose::ui::sample::LobbyNames();
+    for (int i = 0; i < g_previewExtra; ++i) names.push_back("Wanderer" + std::to_string(1000 + i * 37));
+    return names;
+}
+int Extra(const std::string& name) { return name.rfind("Wanderer", 0) == 0 ? (std::stoi(name.substr(8)) - 1000) / 37 : -1; }
+}  // namespace
+
 namespace goose {
 Config& Cfg() {
     static Config c = [] {
@@ -39,8 +51,11 @@ Config& Cfg() {
     }();
     return c;
 }
-void SaveConfig() {}
+bool SaveConfig() { return true; }
+bool g_saveFailed = false;  // set by main
+bool SaveFailed() { return g_saveFailed; }
 void RequestUnload() {}
+void OpenPage(const wchar_t*) {}
 }  // namespace goose
 
 namespace goose::autoplay {
@@ -50,7 +65,8 @@ std::string ModeName(const std::string&) { return "Doubles"; }
 
 namespace goose::chat {
 std::string CurrentGameKey() { return "m181CJ"; }
-Place CurrentPlace() { return Place::Game; }
+Place CurrentPlace() { return g_previewPlace; }
+bool Away(const std::string&) { return false; }
 stats::GameMode g_mode = stats::GameMode::Bedwars;
 int g_duel = 0;
 stats::GameMode CurrentMode() { return g_mode; }
@@ -59,7 +75,7 @@ Source CurrentSource() { return Source::Game; }
 const char* Name(Place) { return "game"; }
 const char* Name(Source) { return "game chat"; }
 std::vector<PartyJoin> Parties() { return {}; }
-std::vector<std::string> Players() { return ui::sample::LobbyNames(); }
+std::vector<std::string> Players() { return Everyone(); }
 std::string Server() { return "mini181CJ"; }
 }  // namespace goose::chat
 
@@ -67,13 +83,13 @@ namespace goose::encounters {
 void Clear() {}
 size_t Count() { return 214; }
 std::vector<Entry> Recent(const std::string&, size_t) {
-    return {{"Larkspur_", 5, 1766000000, 1766300000, "m181CJ"}, {"EmberVale", 2, 1765000000, 1766200000, "m77A", stats::GameMode::SkyWars}};
+    return {{"Larkspur_", "", 5, 1766000000, 1766300000, "m181CJ"}, {"EmberVale", "", 2, 1765000000, 1766200000, "m77A", stats::GameMode::SkyWars}};
 }
-int TimesBefore(const std::string& name, const std::string&) { return name == "Larkspur_" ? 4 : name == "EmberVale" ? 1 : 0; }
+int TimesBefore(const std::string& name, const std::string&, const std::string&) { return name == "Larkspur_" ? 4 : name == "EmberVale" ? 1 : 0; }
 }  // namespace goose::encounters
 
 namespace goose::notes {
-std::optional<Note> Find(const std::string& name, const std::string&) {
+std::optional<Note> Find(const std::string& name, const std::string&, bool) {
     for (const auto& n : All())
         if (n.name == name) return n;
     return std::nullopt;
@@ -86,6 +102,7 @@ std::vector<Note> All(const std::string&) {
             {"quietfern", "", Mark::None, "Friend of a guild mate", 1765000000}};
 }
 size_t Count() { return 3; }
+bool Unsaved() { return false; }
 stats::Tag AsTag(const Note& n) {
     const bool avoid = n.mark == Mark::Avoid, good = n.mark == Mark::Good;
     return {"You", avoid ? "Avoid" : good ? "Good" : "Note", avoid ? "Avoid" : good ? "Good teammate" : "Your note", n.text,
@@ -100,12 +117,21 @@ const GameHud& CurrentHud() {
     return h;
 }
 const TabList& CurrentTab() {
-    static TabList t = ui::sample::Tab();
+    static TabList t;
+    t = ui::sample::Tab();
+    for (const auto& name : Everyone())
+        if (Extra(name) >= 0) {
+            TabPlayer p;
+            p.name = name;
+            p.formatted = std::string("\xC2\xA7") + TeamColor(name) + name;
+            p.ping = 1;
+            t.players.push_back(p);
+        }
     return t;
 }
 int GameFramebuffer() { return 0; }
-char TeamColor(const std::string& name) { return ui::sample::TeamOf(name); }
-char TeamLetter(const std::string& name) { return ui::sample::TeamLetterOf(name); }
+char TeamColor(const std::string& name) { return Extra(name) < 0 ? ui::sample::TeamOf(name) : "bfd8"[Extra(name) / 2 % 4]; }
+char TeamLetter(const std::string& name) { return Extra(name) < 0 ? ui::sample::TeamLetterOf(name) : "AWPS"[Extra(name) / 2 % 4]; }
 std::vector<MappingStatus> Mappings() { return {{"Minecraft", true}, {"GuiIngame", true}}; }
 void PrintChat(const std::string&) {}
 }  // namespace goose::game
@@ -131,6 +157,7 @@ const char* Name(Kind k) {
     return n[(int)k];
 }
 void Push(Kind, const std::string&, const std::string&, unsigned) {}
+void PushAlways(const std::string&, const std::string&, unsigned) {}
 }  // namespace goose::notify
 
 namespace goose::quests {
@@ -159,6 +186,12 @@ std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
         s.name = n;
         for (const auto& l : lobby)
             if (l.name == n) s = l;
+        if (const int i = Extra(n); i >= 0 && g_previewExtra <= 8) {
+            s = lobby[i % 5];
+            s.name = n;
+            s.tags.clear();
+            if (i == 3) s.tags.push_back({"Urchin", "BC", "Blatant cheater", "", 0xAA0000, false});
+        }
         if (g_previewLoaded && s.state == State::Pending) s.state = State::Ok;
         out.push_back(s);
     }

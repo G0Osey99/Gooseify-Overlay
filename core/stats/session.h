@@ -19,7 +19,7 @@ struct View {
 
 void Start();
 void Stop();
-void SetSelf(const std::string& name);  // from the game's session, once known
+void SetSelf(const std::string& name);  // from the game's session; another name starts another session
 void Refresh();                         // refresh in a few seconds (a game ended, you were eliminated, you left)
 void Reset();                           // start a new session from the latest numbers
 

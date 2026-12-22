@@ -34,6 +34,7 @@ std::condition_variable g_cv;
 struct Job {
     std::string name;
     Priority priority;
+    ULONGLONG at = GetTickCount64();  // when it was asked for
 };
 std::deque<Job> g_queue;
 std::unordered_map<std::string, PlayerStats> g_cache;  // key: lowercase name
@@ -44,7 +45,14 @@ struct RetryState {
     ULONGLONG at = 0;  // GetTickCount64 of the next try
 };
 std::unordered_map<std::string, RetryState> g_retry;     // players whose last lookup failed
-std::unordered_map<std::string, ULONGLONG> g_tagsAsked;  // when the tag services were last asked
+struct TagsAsked {
+    ULONGLONG at = 0;       // when the tag services were last asked
+    unsigned services = 0;  // which have been
+};
+std::unordered_map<std::string, TagsAsked> g_tagsAsked;
+std::unordered_map<std::string, ULONGLONG> g_wanted;  // when they were last requested as part of your lobby
+constexpr ULONGLONG kWantedMs = 5000;
+constexpr ULONGLONG kChatWaitMs = 20'000;  // someone who spoke that long ago has scrolled by
 std::unordered_map<std::string, std::string> g_lobbyUuids;  // the current game's players, from the tab list
 constexpr ULONGLONG kTagsAgainMs = 60'000;
 constexpr int kQuietTries = 2;  // failures of a service that's down before a player shows an error
@@ -69,11 +77,18 @@ std::filesystem::path CacheFile() { return paths::DataDir() / L"stats_cache.json
 // being refused; after a 429, wait as long as Hypixel says.
 std::mutex g_rateMu;
 int g_rateRemaining = -1;       // -1: not known yet
+int g_rateLimit = 300;          // requests per window
 ULONGLONG g_rateResetAt = 0;    // GetTickCount64 when the window resets
 
 int HeaderInt(const http::Response& r, const char* name) {
     const std::string v = r.Header(name);
     return v.empty() ? -1 : std::atoi(v.c_str());
+}
+
+// Whether people who only spoke in chat may be looked up: the last of the requests are kept for your next lobby.
+bool ChatMayAsk() {
+    std::lock_guard lock(g_rateMu);
+    return g_rateRemaining < 0 || GetTickCount64() >= g_rateResetAt || g_rateRemaining > (std::min)(100, g_rateLimit / 2);
 }
 
 // False if Gooseify is unloading, so the request shouldn't be made.
@@ -97,6 +112,7 @@ void NoteRateLimit(const http::Response& r) {
     const ULONGLONG now = GetTickCount64();
     const int remaining = HeaderInt(r, "RateLimit-Remaining");
     const int reset = HeaderInt(r, "RateLimit-Reset");
+    if (const int limit = HeaderInt(r, "RateLimit-Limit"); limit > 0) g_rateLimit = limit;
     if (r.status == 429) {
         const int retry = HeaderInt(r, "Retry-After");
         g_rateRemaining = 0;
@@ -199,7 +215,7 @@ void SaveDiskCache() {
                 players.push_back(ToJson(s));
     }
     g_lastDiskSave = GetTickCount64();
-    if (!paths::WriteAtomic(CacheFile(), nlohmann::json{{"version", 1}, {"players", players}}.dump()))
+    if (!paths::WriteAtomic(CacheFile(), nlohmann::json{{"version", 1}, {"players", players}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)))
         GLOG("couldn't save stats_cache.json");
 }
 
@@ -220,7 +236,7 @@ bool Store(PlayerStats s, const std::string& apiKey, Priority priority) {
     }
     const std::string key = Lower(s.name);
     g_inFlight.erase(key);
-    if (s.state == State::Ok && !s.uuid.empty()) g_tagsAsked[key] = GetTickCount64();  // the worker asks them next
+    if (s.state == State::Ok && !s.uuid.empty()) g_tagsAsked[key] = {GetTickCount64(), ~0u};  // the worker asks them next
     auto it = g_cache.find(key);
     if (s.state == State::Error) {
         RetryState& r = g_retry[key];
@@ -244,6 +260,7 @@ bool Store(PlayerStats s, const std::string& apiKey, Priority priority) {
         s.tags = it->second.tags;
         s.tagsPending = it->second.tagsPending;
         s.tagsFailed = it->second.tagsFailed;
+        s.extrasFailed = it->second.extrasFailed;
         s.monthlyFinals = it->second.monthlyFinals;
         s.monthlyFinalDeaths = it->second.monthlyFinalDeaths;
         s.pingAvg = it->second.pingAvg;
@@ -259,6 +276,20 @@ bool Store(PlayerStats s, const std::string& apiKey, Priority priority) {
     g_cache[key] = std::move(s);
     g_dirty = true;
     return true;
+}
+
+// A queued lookup won't be made: forget a player who was never answered, so they're asked for if they turn up
+// again. g_mu held.
+void DroppedLocked(const std::string& name) {
+    const std::string key = Lower(name);
+    g_inFlight.erase(key);
+    if (const auto it = g_cache.find(key); it != g_cache.end() && it->second.state == State::Pending) g_cache.erase(it);
+}
+
+// The next lookup to make, or end(): your lobby first; within that, in the order asked for. g_mu held.
+std::deque<Job>::iterator NextLocked() {
+    const auto next = std::min_element(g_queue.begin(), g_queue.end(), [](const Job& a, const Job& b) { return a.priority < b.priority; });
+    return next != g_queue.end() && next->priority == Priority::Chat && !ChatMayAsk() ? g_queue.end() : next;
 }
 
 // Queues a lookup unless one is already on its way. g_mu held.
@@ -415,16 +446,20 @@ void WorkerLoop() {
         Priority priority;
         {
             std::unique_lock lock(g_mu);
-            g_cv.wait_for(lock, std::chrono::seconds(5), [] { return !g_queue.empty() || !g_running; });
+            g_cv.wait_for(lock, std::chrono::seconds(2), [] { return NextLocked() != g_queue.end() || !g_running; });
             if (!g_running) break;
-            if (g_queue.empty()) {  // idle: a good moment to save the cache
+            const ULONGLONG now = GetTickCount64();
+            std::erase_if(g_queue, [&](const Job& j) {
+                const bool late = j.priority == Priority::Chat && now - j.at > kChatWaitMs;
+                if (late) DroppedLocked(j.name);
+                return late;
+            });
+            const auto next = NextLocked();
+            if (next == g_queue.end()) {  // idle: a good moment to save the cache
                 lock.unlock();
                 if (GetTickCount64() - g_lastDiskSave >= kDiskSaveEveryMs) SaveDiskCache();
                 continue;
             }
-            // Your lobby first; within that, in the order asked for.
-            const auto next = std::min_element(g_queue.begin(), g_queue.end(),
-                                               [](const Job& a, const Job& b) { return a.priority < b.priority; });
             name = next->name;
             priority = next->priority;
             g_queue.erase(next);
@@ -451,7 +486,7 @@ void WorkerLoop() {
         const bool asked = s.state != State::NoKey;
         const std::string uuid = s.uuid;
         if (!Store(std::move(s), apiKey, priority)) continue;
-        if (resolved) providers::Enqueue(name, uuid);  // tags, monthly stats, winstreak estimate
+        if (resolved) providers::Enqueue(name, uuid, ~0u, priority == Priority::Lobby);  // tags, monthly stats, winstreak estimate
         if (asked) std::this_thread::sleep_for(std::chrono::milliseconds(120));  // stay well under Hypixel's rate limit
     }
 }
@@ -519,15 +554,29 @@ void SetLobby(const std::vector<LobbyPlayer>& players) {
     for (const auto& p : players) Request(p.name, Priority::Lobby);
 }
 
+bool Wanted(const std::string& name) {
+    std::lock_guard lock(g_mu);
+    const auto it = g_wanted.find(Lower(name));
+    return it != g_wanted.end() && GetTickCount64() - it->second < kWantedMs;
+}
+
+void NotAsked(const std::string& name, unsigned services) {
+    std::lock_guard lock(g_mu);
+    const std::string key = Lower(name);
+    for (auto& [who, asked] : g_tagsAsked) {
+        if (!key.empty() && who != key) continue;
+        asked.services &= ~services;
+        if (const auto it = g_cache.find(who); it != g_cache.end()) it->second.tagsPending &= ~services;
+    }
+}
+
 void LeaveLobby() {
     std::lock_guard lock(g_mu);
     g_lobbyUuids.clear();
+    g_wanted.clear();
     std::erase_if(g_queue, [](const Job& j) {
         if (j.priority != Priority::Lobby) return false;
-        const std::string key = Lower(j.name);
-        g_inFlight.erase(key);
-        // Never answered: forget them, so they're asked for if they turn up again.
-        if (const auto it = g_cache.find(key); it != g_cache.end() && it->second.state == State::Pending) g_cache.erase(it);
+        DroppedLocked(j.name);
         return true;
     });
 }
@@ -544,7 +593,10 @@ void Request(const std::string& name, Priority priority) {
         std::lock_guard lock(g_mu);
         const auto key = Lower(name);
         auto it = g_cache.find(key);
-        if (priority == Priority::Lobby) PromoteLocked(key);
+        if (priority == Priority::Lobby) {
+            PromoteLocked(key);
+            g_wanted[key] = GetTickCount64();
+        }
         // Looked up by name before, and the tab list says it's someone else: that was the account the
         // nick matches, or the other way round.
         if (const auto u = g_lobbyUuids.find(key); it != g_cache.end() && u != g_lobbyUuids.end() &&
@@ -567,17 +619,17 @@ void Request(const std::string& name, Priority priority) {
         } else if (it->second.state == State::Ok && !it->second.uuid.empty()) {
             // From the disk cache, the tag services haven't been asked yet; or one couldn't answer.
             const PlayerStats& s = it->second;
-            const auto asked = g_tagsAsked.find(key);
-            if (asked == g_tagsAsked.end()) services = ~0u;
-            else if (GetTickCount64() - asked->second >= kTagsAgainMs) services = s.tagsFailed & ~s.tagsPending;
+            TagsAsked& asked = g_tagsAsked[key];
+            services = ~asked.services;
+            if (GetTickCount64() - asked.at >= kTagsAgainMs) services |= (s.tagsFailed | s.extrasFailed) & ~s.tagsPending;
             if (services) {
-                g_tagsAsked[key] = GetTickCount64();
+                asked = {GetTickCount64(), ~0u};
                 uuid = s.uuid;
             }
         }
     }
     g_cv.notify_one();
-    if (services) providers::Enqueue(name, uuid, services);
+    if (services) providers::Enqueue(name, uuid, services, priority == Priority::Lobby);
 }
 
 std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {

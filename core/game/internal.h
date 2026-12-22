@@ -8,6 +8,7 @@
 #include "stats/modes.h"
 #include "game/game.h"
 #include "game/mappings.h"
+#include "game/parse.h"
 
 namespace goose::game::detail {
 
@@ -39,6 +40,7 @@ void ClearTab(JNIEnv* env);  // puts everyone's name back
 
 // sidebar.cpp: hub, pregame or game, from the sidebar; the lobby from the tab list in games.
 void UpdatePlace(JNIEnv* env);
+const chat::Sidebar& LastSidebar();
 // False for an NPC in the current game's tab list. formatted: the name with its team's prefix.
 bool IsGamePlayer(const std::string& name, const std::string& formatted);
 

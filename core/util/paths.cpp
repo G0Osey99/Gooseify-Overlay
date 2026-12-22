@@ -27,15 +27,21 @@ std::filesystem::path DataDir() {
 
 bool WriteAtomic(const std::filesystem::path& file, const std::string& content) {
     auto tmp = file;
-    tmp += L".tmp";
+    tmp += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";  // two games may save at once
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out) return false;
         out << content;
         out.flush();
-        if (!out) return false;
+        if (!out) {
+            out.close();
+            DeleteFileW(tmp.c_str());
+            return false;
+        }
     }
-    return MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    DeleteFileW(tmp.c_str());
+    return false;
 }
 
 std::wstring Widen(const std::string& s) {

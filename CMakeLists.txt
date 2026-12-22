@@ -78,6 +78,7 @@ add_library(gooseify_core SHARED
   core/util/threads.cpp
   core/notify.cpp
   core/util/paths.cpp
+  core/util/files.cpp
   core/util/secret.cpp
   core/config.cpp
   core/net/http.cpp
@@ -102,6 +103,7 @@ add_library(gooseify_core SHARED
   core/game/sidebar.cpp
   core/game/tablist.cpp
   core/game/hud.cpp
+  core/game/generators.cpp
   core/game/log_watcher.cpp
   core/render/hook.cpp
   core/ui/theme.cpp
@@ -109,6 +111,8 @@ add_library(gooseify_core SHARED
   core/ui/hud.cpp
   core/ui/columns.cpp
   core/ui/rows.cpp
+  core/ui/place.cpp
+  core/ui/search.cpp
   core/ui/controls.cpp
   core/ui/tablist.cpp
   core/ui/hud_overlay.cpp
@@ -158,6 +162,8 @@ if(GOOSE_TESTS)
     tests/tests.cpp
     core/game/parse.cpp
     core/ui/rows.cpp
+    core/ui/place.cpp
+    core/ui/search.cpp
     core/stats/calc.cpp
     core/stats/modes.cpp
     core/stats/tag_parse.cpp)
@@ -170,6 +176,7 @@ if(GOOSE_TESTS)
     tests/state_tests.cpp
     core/config.cpp
     core/util/secret.cpp
+    core/util/files.cpp
     core/game/autoplay.cpp
     core/game/card.cpp
     core/game/lookup.cpp
@@ -185,4 +192,44 @@ if(GOOSE_TESTS)
   target_compile_definitions(gooseify_state_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
   target_link_libraries(gooseify_state_tests PRIVATE nlohmann_json::nlohmann_json)
   add_test(NAME state COMMAND gooseify_state_tests)
+
+  # Chat, the sidebar and the tab list as they come in, and what's sent because of them.
+  add_executable(gooseify_chat_tests
+    tests/chat_tests.cpp
+    core/game/autoplay.cpp
+    core/game/chat.cpp
+    core/game/generators.cpp
+    core/game/parse.cpp
+    core/stats/calc.cpp
+    core/stats/modes.cpp)
+  target_include_directories(gooseify_chat_tests PRIVATE core)
+  target_compile_definitions(gooseify_chat_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+  target_link_libraries(gooseify_chat_tests PRIVATE nlohmann_json::nlohmann_json)
+  add_test(NAME chat COMMAND gooseify_chat_tests)
+
+  # What's read from the game, against a stand-in for its Java side; Session Stats and quests.
+  add_executable(gooseify_game_tests
+    tests/game_tests.cpp
+    core/game/sidebar.cpp
+    core/game/hud.cpp
+    core/game/generators.cpp
+    core/game/parse.cpp
+    core/stats/session.cpp
+    core/stats/quests.cpp
+    core/stats/calc.cpp
+    core/stats/modes.cpp)
+  target_include_directories(gooseify_game_tests PRIVATE core tests "${GOOSE_JDK}/include" "${GOOSE_JDK}/include/win32")
+  target_compile_definitions(gooseify_game_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+  target_link_libraries(gooseify_game_tests PRIVATE nlohmann_json::nlohmann_json)
+  add_test(NAME game COMMAND gooseify_game_tests)
+  add_test(NAME session COMMAND gooseify_game_tests session)
+  add_test(NAME quests COMMAND gooseify_game_tests quests)
+
+  # Requests, against a server of its own on this PC.
+  add_executable(gooseify_http_tests tests/http_tests.cpp core/net/http.cpp core/util/paths.cpp)
+  target_include_directories(gooseify_http_tests PRIVATE core ${GOOSE_GENERATED})
+  target_compile_definitions(gooseify_http_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+  target_link_libraries(gooseify_http_tests PRIVATE winhttp ws2_32)
+  add_dependencies(gooseify_http_tests gooseify_version)
+  add_test(NAME http COMMAND gooseify_http_tests)
 endif()

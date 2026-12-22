@@ -41,9 +41,11 @@ void DrawTagLegend(const std::vector<stats::PlayerStats>& players, float width) 
         unsigned color;
     };
     std::vector<Entry> entries;
+    bool unverified = false;
     for (const auto& p : players) {
         for (const auto& t : p.tags) {
             if (t.source == notes::kSource) continue;  // your own say what they mean
+            unverified |= !t.verified;
             std::string text = t.legendText.empty() ? t.label : t.legendText;
             if (const size_t paren = text.find(" ("); paren != std::string::npos) text.resize(paren);
             text = t.source + ": " + text;
@@ -56,6 +58,8 @@ void DrawTagLegend(const std::vector<stats::PlayerStats>& players, float width) 
     }
     if (entries.empty()) return;
     std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.text < b.text; });
+
+    if (unverified) entries.push_back({"BC?", "not verified", 0x909096});
 
     const float gap = ImGui::GetStyle().ItemSpacing.x * 3, inner = 5;
     auto entryWidth = [&](const Entry& e) {
@@ -83,10 +87,30 @@ void DrawTagLegend(const std::vector<stats::PlayerStats>& players, float width) 
         for (const Entry* e : line) {
             if (!first) ImGui::SameLine(0, gap);
             first = false;
-            ImGui::TextColored(Rgb(e->color), "%s", e->badge.c_str());
+            ImGui::TextColored(Rgb(OnPanel(e->color)), "%s", e->badge.c_str());
             ImGui::SameLine(0, inner);
             ImGui::TextColored(T().textDim, "%s", e->text.c_str());
         }
+    }
+}
+
+// Leaves out columns from the end until a table fits in this width; tags stay to the last. In a hub nobody
+// is looked up, so there every column that would only say "-" goes.
+void FitColumns(std::vector<const columns::Column*>& cols, const std::vector<stats::PlayerStats>& stats, float width) {
+    auto isTags = [](const columns::Column* c) { return std::string(c->id) == "tags"; };
+    if (std::none_of(stats.begin(), stats.end(), [](const stats::PlayerStats& s) { return s.requested || s.state != stats::State::Pending; }))
+        std::erase_if(cols, [&](const columns::Column* c) { return !isTags(c); });
+    const float digit = ImGui::CalcTextSize("0").x, pad = ImGui::GetStyle().CellPadding.x * 2;
+    auto wide = [&](const columns::Column* c) {
+        return (std::max)(ImGui::CalcTextSize(c->header).x, digit * (RightAligned(*c) ? 5 : 8)) + pad;
+    };
+    float used = ImGui::GetTextLineHeight() + pad + digit * 19 + pad;  // the face, and a team letter and a long name
+    for (const auto* c : cols) used += wide(c);
+    while (used > width && !cols.empty()) {
+        auto it = cols.end() - 1;
+        if (isTags(*it) && cols.size() > 1) --it;
+        used -= wide(*it);
+        cols.erase(it);
     }
 }
 
@@ -103,7 +127,7 @@ void DrawTabList() {
     const auto stats = stats::Snapshot(names);
     const std::string self = session::Self();
     const stats::Playing now = chat::NowPlaying();
-    const auto cols = columns::Visible(now.mode, true);
+    auto cols = columns::Visible(now.mode, true);
     const bool showTags = std::any_of(cols.begin(), cols.end(), [](const columns::Column* c) { return std::string(c->id) == "tags"; });
 
     // Some clients (Lunar) keep drawing their own list, so ours is opaque and at least as big as theirs.
@@ -132,46 +156,65 @@ void DrawTabList() {
         if (!tab.header.empty()) McCentered(tab.header);
         columns::DrawKeyProblem();
 
-        // Centre the table when the window is wider than it (last frame's width).
+        // As many tables side by side as it takes for everyone to fit, as the game's own list does.
+        const float rowH = ImGui::GetTextLineHeight() + ImGui::GetStyle().CellPadding.y * 2;
+        const int footerLines = tab.footer.empty() ? 0 : 1 + (int)std::count(tab.footer.begin(), tab.footer.end(), '\n');
+        const float below = (footerLines + (showTags ? 2 : 0)) * ImGui::GetTextLineHeightWithSpacing() + t.hudPadding.y + 8;
+        const int players = (int)tab.players.size();
+        const int fit = (std::max)(1, (int)((io.DisplaySize.y - ImGui::GetCursorScreenPos().y - below) / rowH) - 1);  // less the header
+        const int tables = std::clamp((players + fit - 1) / fit, 1, 4);
+        const int perTable = (std::min)(fit, (players + tables - 1) / tables);
+        const float gap = t.tabCellPadding.x * 2;
+        if (tables > 1) FitColumns(cols, stats, (io.DisplaySize.x - t.hudPadding.x * 2 - gap * (tables - 1)) / tables);
+
+        // Centre the tables when the window is wider than them (last frame's width).
         static float tableWidth = 0;
         const float avail = ImGui::GetContentRegionAvail().x;
         if (tableWidth > 0 && avail > tableWidth) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - tableWidth) * 0.5f);
-        if (ImGui::BeginTable(stats::Id(now.mode), 2 + (int)cols.size(), ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
-            ImGui::TableSetupColumn("");
-            ImGui::TableSetupColumn("Player");
-            unsigned right = 0;
-            for (size_t i = 0; i < cols.size(); ++i) {
-                ImGui::TableSetupColumn(cols[i]->header);
-                if (columns::RightAligned(*cols[i])) right |= 4u << i;
-            }
-            HeadersRow(right);  // real headers, so their width counts when sizing columns
-            const float head = ImGui::GetTextLineHeight();
-            for (size_t i = 0; i < tab.players.size(); ++i) {
-                const auto& p = tab.players[i];
-                const columns::Row r{&stats[i], &p, chat::TeamColorCode(p.formatted), chat::TeamLetter(p.formatted),
-                                     !self.empty() && p.name == self};
-                ImGui::TableNextRow();
-
-                ImGui::TableNextColumn();  // face, then the hat layer on top (64x64 skin layout)
-                columns::TeamStripe(r.team);
-                if (p.skin) {
-                    const auto tex = (ImTextureID)(uintptr_t)p.skin;
-                    ImGui::Image(tex, {head, head}, {8 / 64.f, 8 / 64.f}, {16 / 64.f, 16 / 64.f});
-                    ImGui::GetWindowDrawList()->AddImage(tex, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
-                                                         {40 / 64.f, 8 / 64.f}, {48 / 64.f, 16 / 64.f});
-                } else {
-                    ImGui::Dummy({head, head});
+        const float left = ImGui::GetCursorScreenPos().x;
+        for (int n = 0; n < tables; ++n) {
+            if (n) ImGui::SameLine(0, gap);
+            ImGui::PushID(n);
+            if (ImGui::BeginTable(stats::Id(now.mode), 2 + (int)cols.size(),
+                                  ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | (tables > 1 ? ImGuiTableFlags_NoHostExtendX : 0))) {
+                ImGui::TableSetupColumn("");
+                ImGui::TableSetupColumn("Player");
+                unsigned right = 0;
+                for (size_t i = 0; i < cols.size(); ++i) {
+                    ImGui::TableSetupColumn(cols[i]->header);
+                    if (columns::RightAligned(*cols[i])) right |= 4u << i;
                 }
+                HeadersRow(right);  // real headers, so their width counts when sizing columns
+                const float head = ImGui::GetTextLineHeight();
+                for (int i = n * perTable; i < (std::min)(players, (n + 1) * perTable); ++i) {
+                    const auto& p = tab.players[i];
+                    const columns::Row r{&stats[i], &p, chat::TeamColorCode(p.formatted), chat::TeamLetter(p.formatted),
+                                         !self.empty() && p.name == self};
+                    ImGui::TableNextRow();
 
-                ImGui::TableNextColumn();
-                if (r.self) ImGui::PushFont(Font().tabStrong);
-                McText(p.formatted);
-                if (r.self) ImGui::PopFont();
-                columns::DrawCells(r, cols, now, false);
+                    ImGui::TableNextColumn();  // face, then the hat layer on top (64x64 skin layout)
+                    if (n == 0) columns::TeamStripe(r.team);  // it sits in the window's left padding
+                    if (p.skin) {
+                        const auto tex = (ImTextureID)(uintptr_t)p.skin;
+                        ImGui::Image(tex, {head, head}, {8 / 64.f, 8 / 64.f}, {16 / 64.f, 16 / 64.f});
+                        ImGui::GetWindowDrawList()->AddImage(tex, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                                             {40 / 64.f, 8 / 64.f}, {48 / 64.f, 16 / 64.f});
+                    } else {
+                        ImGui::Dummy({head, head});
+                    }
+
+                    ImGui::TableNextColumn();
+                    if (r.self) ImGui::PushFont(Font().tabStrong);
+                    McText(p.formatted);
+                    if (r.self) ImGui::PopFont();
+                    columns::DrawCells(r, cols, now, false);
+                }
+                ImGui::EndTable();
+                tableWidth = ImGui::GetItemRectMax().x - left;
             }
-            ImGui::EndTable();
-            tableWidth = ImGui::GetItemRectSize().x;
+            ImGui::PopID();
         }
+        if (players > tables * perTable) ImGui::TextColored(T().textDim, "and %d more", players - tables * perTable);
         if (showTags) DrawTagLegend(stats, tableWidth);
         if (!tab.footer.empty()) McCentered(tab.footer);
     }
