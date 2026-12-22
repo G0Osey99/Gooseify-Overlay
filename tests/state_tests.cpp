@@ -15,6 +15,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -61,10 +62,11 @@ std::map<std::string, int> g_failing;  // host/player -> status to answer with
 std::string g_goodKey = "good";
 bool g_noRequestsLeft = false;
 int g_requestsLeft = -1;  // of 300, if not -1
+bool g_badHypixel = false;  // Hypixel answers with nonsense
 bool g_garbled = false;   // the tag service answers with nonsense
 int g_batches = 0;
 std::string g_badKey;               // Bordic refuses this one
-std::atomic<int> g_held{0};         // requests to Bordic for "Held..." that are waiting
+std::set<std::string> g_held;        // "Held..." players Bordic has been asked about: it takes half a second over them
 #define CHECK_URL(u) if ((u).find("api.urchin.gg/v3/players") == std::string::npos) std::printf("unexpected POST to %s\n", (u).c_str())
 std::vector<std::string> g_order;              // every request, in order
 std::map<std::string, std::string> g_owners;   // account UUID -> the name Hypixel has for it
@@ -88,6 +90,10 @@ fs::path Folder() {
 int Asked(const std::string& what) {
     std::lock_guard lock(g_netMu);
     return g_asked[what];
+}
+bool Held(const std::string& who) {
+    std::lock_guard lock(g_netMu);
+    return g_held.count(who) > 0;
 }
 void Fail(const std::string& what, int status) {  // 0: works again
     std::lock_guard lock(g_netMu);
@@ -173,7 +179,10 @@ Response Get(const std::string& url, const Headers& headers) {
                              : url.find("bordic") != std::string::npos  ? "bordic"
                                                                         : "urchin";
     if (who.rfind("Slow", 0) == 0) Sleep(300);
-    if (host == "bordictags" && who.rfind("Held", 0) == 0) ++g_held, Sleep(500);
+    if (host == "bordictags" && who.rfind("Held", 0) == 0) {
+        { std::lock_guard lock(g_netMu); g_held.insert(who); }
+        Sleep(500);
+    }
     std::lock_guard lock(g_netMu);
     const std::string what = host + "/" + who;
     ++g_asked[what];
@@ -192,6 +201,7 @@ Response Get(const std::string& url, const Headers& headers) {
     } else if (host == "hypixel") {
         if (headers.empty() || paths::Narrow(headers[0].second) != g_goodKey) r.status = 403;
         else r.body = json{{"player", {{"displayname", g_owners.count(who) ? g_owners[who] : who}, {"stats", {{"Bedwars", {{"final_kills_bedwars", 10}}}, {"SkyWars", {{"wins", 4}}}, {"Duels", {{"wins", 8}}}}}}}}.dump();
+        if (g_badHypixel) r.body = "<html>";
         if (g_requestsLeft >= 0) r.headers = {{"RateLimit-Limit", "300"}, {"RateLimit-Remaining", std::to_string(g_requestsLeft)}, {"RateLimit-Reset", "2"}};
         if (g_noRequestsLeft) r.headers = {{"RateLimit-Remaining", "0"}, {"RateLimit-Reset", "100"}};
     } else {
@@ -248,6 +258,11 @@ bool Until(const std::string& name, const std::function<bool(const stats::Player
     } while (GetTickCount64() < end);
     return false;
 }
+void SetNet(const std::function<void()>& f) {
+    std::lock_guard lock(g_netMu);
+    f();
+}
+
 bool Ok(const stats::PlayerStats& s) { return s.state == State::Ok; }
 
 // Everything printed since the last call, colour codes removed, once `done` lines are there.
@@ -681,11 +696,6 @@ void LobbyTests() {
 
 bool Tagged(const stats::PlayerStats& s) { return s.tags.size() == 1 && !s.tagsPending && !s.tagsFailed; }
 
-void SetNet(const std::function<void()>& f) {
-    std::lock_guard lock(g_netMu);
-    f();
-}
-
 void TagQueueTests() {
     // Many people from chat are waiting for their tags when your lobby comes: the lobby is asked about first,
     // several at once.
@@ -723,7 +733,7 @@ void TagQueueTests() {
     auto unchecked = [](const stats::PlayerStats& s) { return s.tagsFailed && !s.tagsPending; };
     CHECK(Until("N1", unchecked) && Until("N2", unchecked));
     CHECK(Asked("bordictags/N1") == 1 && Asked("bordictags/N2") == 0);
-    CHECK(!stats::providers::Statuses()[3].active);
+    CHECK(!stats::providers::Statuses()[3].active && stats::providers::Statuses()[3].health.level == stats::Health::Refused);
     SetNet([] { g_badKey.clear(); });
     stats::providers::ApplyConfig();
     CHECK(Until("N1", Tagged) && Until("N2", Tagged));
@@ -731,11 +741,20 @@ void TagQueueTests() {
     // An old key refused after a new one was saved says nothing about the new one.
     SetNet([] { g_badKey = "bkey"; });
     stats::Request("Held");
-    for (int i = 0; i < 100 && !g_held; ++i) Sleep(20);
+    for (int i = 0; i < 100 && !Held("Held"); ++i) Sleep(20);
     Cfg().bordicKey = "new";
     stats::providers::ApplyConfig();
     CHECK(Until("Held", Tagged));
     CHECK(stats::providers::Statuses()[3].active);
+    // Nor does an old key that worked.
+    stats::Request("Held2");
+    for (int i = 0; i < 100 && !Held("Held2"); ++i) Sleep(20);
+    Cfg().bordicKey = "newer";
+    stats::providers::ApplyConfig();
+    Sleep(800);
+    CHECK(Asked("bordictags/Held2") == 1 && stats::providers::Statuses()[3].health.level == stats::Health::Checking);
+    CHECK(Until("Held2", Tagged));
+    CHECK(stats::providers::Statuses()[3].health.level == stats::Health::Working);
     Cfg().bordicKey.clear();
     stats::providers::ApplyConfig();
     SetNet([] { g_badKey.clear(); });
@@ -901,6 +920,23 @@ void StatsTests() {
     // Stats that turn 30 minutes old are refreshed. If that fails, the old ones stay.
     CHECK(Until("Ageing", [](auto& s) { return s.finals == 10; }, 6000));
 
+    // The status indicators: what the last answer said, not how many failed before it.
+    using stats::Health;
+    auto urchin = [] { return stats::providers::Statuses()[0].health; };
+    CHECK(stats::HypixelHealth().level == Health::Working && stats::HypixelHealth().answeredAgo < 30);
+    SetNet([] { g_badHypixel = true; });
+    CHECK(Until("Mangled", [](auto& s) { return s.state == State::Error; }));
+    CHECK(stats::HypixelHealth().level == Health::Trouble && stats::HypixelHealth().error == "Bad Hypixel reply");
+    SetNet([] { g_badHypixel = false; });
+    CHECK(Until("Clear", Ok));
+    CHECK(stats::HypixelHealth().level == Health::Working);
+    Fail("urchin/Unlucky2", 502);
+    CHECK(Until("Unlucky2", [](auto& s) { return s.tagsFailed && !s.tagsPending; }));
+    CHECK(urchin().level == Health::Trouble && urchin().error == "HTTP 502");
+    CHECK(Until("Lucky", [](auto& s) { return s.tags.size() == 1 && !s.tagsPending; }));
+    CHECK(urchin().level == Health::Working && urchin().error.empty());
+    CHECK(stats::providers::Statuses()[1].health.level == Health::Off);
+
     // A failed lookup is tried again by itself, but not at once.
     auto failed = [](const stats::PlayerStats& s) { return s.state == State::Error; };
     Fail("mojang/Flaky", 400);
@@ -923,6 +959,7 @@ void StatsTests() {
     CHECK(Until("Outage", failed, 9000));
     CHECK(Asked("hypixel/Outage") == 3);
     CHECK(Of("Outage").error == "Hypixel is down");
+    CHECK(stats::HypixelHealth().level == Health::Trouble && stats::HypixelHealth().error == "Hypixel is down");
     Fail("hypixel/Outage", 0);
     CHECK(Until("Outage", Ok, 10000));
 
@@ -953,15 +990,16 @@ void StatsTests() {
     auto noKey = [](const stats::PlayerStats& s) { return s.state == State::NoKey; };
     CHECK(stats::Key() == stats::KeyState::Ok);
     stats::SetApiKey("expired");
+    CHECK(stats::HypixelHealth().level == Health::Checking);
     CHECK(Until("Newcomer", noKey));
-    CHECK(stats::Key() == stats::KeyState::Refused);
+    CHECK(stats::Key() == stats::KeyState::Refused && stats::HypixelHealth().level == Health::Refused);
     CHECK(Until("Another", noKey));
     Until("Newcomer", Ok, 500);
     CHECK(Asked("hypixel/Newcomer") == 1);
     CHECK(Asked("mojang/Another") == 0);
     CHECK(Ok(Of("Flaky")));
     stats::SetApiKey("");
-    CHECK(stats::Key() == stats::KeyState::Missing);
+    CHECK(stats::Key() == stats::KeyState::Missing && stats::HypixelHealth().level == Health::Off);
     stats::SetApiKey("good");
     CHECK(Until("Newcomer", Ok));
     CHECK(Until("Another", Ok));

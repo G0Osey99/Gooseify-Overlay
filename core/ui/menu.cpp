@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include "config.h"
 #include "core.h"
@@ -86,6 +87,97 @@ std::string TakeKey(Field<N>& f) {
     return key;
 }
 
+// ---- How the services are doing: an icon and colour for each, from its last answer ----
+
+using stats::Health;
+
+Health HypixelHealth() {
+    Health h = stats::HypixelHealth();
+    if (h.level == Health::Checking && session::Self().empty()) h.error = "Checked once Gooseify knows your name, in the game";
+    return h;
+}
+
+// Your own stats are the test lookup, for Hypixel and through it for every other service.
+void TestLookup() {
+    const std::string self = session::Self();
+    if (self.empty()) return;
+    stats::Request(self);  // a no-op once cached
+    static ULONGLONG retriedAt = 0;
+    const ULONGLONG now = GetTickCount64();
+    const auto state = stats::Snapshot({self})[0].state;
+    if (stats::HypixelHealth().level != Health::Checking || (state != stats::State::Ok && state != stats::State::Nicked)) return;
+    if (retriedAt && now - retriedAt < 30'000) return;
+    retriedAt = now;
+    stats::Retry(self);  // loaded from the disk or with another key: that says nothing about this one
+}
+
+const char* HealthIcon(Health::Level l) {
+    switch (l) {
+        case Health::Working: return ICON_CIRCLE_CHECK;
+        case Health::Checking: return ICON_LOADER;
+        case Health::Trouble: return ICON_TRIANGLE_ALERT;
+        case Health::Refused: return ICON_CIRCLE_X;
+        default: return nullptr;  // a ring, drawn
+    }
+}
+
+ImVec4 HealthColor(Health::Level l) {
+    return l == Health::Working ? T().good : l == Health::Trouble ? T().mild : l == Health::Refused ? T().bad : T().textDim;
+}
+
+std::string HealthText(const Health& h) {
+    auto ago = [&] {
+        if (h.answeredAgo < 5) return std::string("just now");
+        if (h.answeredAgo < 60) return std::to_string(h.answeredAgo) + " s ago";
+        if (h.answeredAgo < 3600) return std::to_string(h.answeredAgo / 60) + " min ago";
+        return std::to_string(h.answeredAgo / 3600) + " h ago";
+    };
+    switch (h.level) {
+        case Health::Working: return "Working. Last answer " + ago();
+        case Health::Checking: return h.error.empty() ? "Checking" : h.error;
+        case Health::Trouble:
+            return "Trouble: " + h.error + ". It's tried again by itself" + (h.answeredAgo >= 0 ? ". Last worked " + ago() : "");
+        case Health::Refused: return "Refused" + (h.error.empty() ? "" : ": " + h.error) + ". Paused for 10 minutes, or until you save a key here";
+        default: return "Not set up";
+    }
+}
+
+void DrawHealth(const Health& h, const std::string& which, const char* more = nullptr) {
+    if (h.level == Health::Off) return;
+    ImGui::PushStyleColor(ImGuiCol_Text, HealthColor(h.level));
+    c::Note((std::string(HealthIcon(h.level)) + "  " + which + HealthText(h)).c_str());
+    ImGui::PopStyleColor();
+    if (more && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", more);
+}
+
+// Every service in one line, so a glance is enough.
+void DrawHealthStrip(const std::vector<std::pair<const char*, Health>>& services) {
+    if (!c::Block("Status", nullptr, "working service api")) return;
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x, icon = ImGui::GetFontSize();
+    bool first = true;
+    for (const auto& [name, h] : services) {
+        const float width = icon + c::Px(6) + ImGui::CalcTextSize(name).x;
+        if (!first) {
+            ImGui::SameLine(0, c::Px(20));
+            if (ImGui::GetCursorScreenPos().x + width > right) ImGui::NewLine();
+        }
+        first = false;
+        ImGui::BeginGroup();
+        if (const char* glyph = HealthIcon(h.level)) {
+            ImGui::TextColored(HealthColor(h.level), "%s", glyph);
+        } else {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddCircle({p.x + icon * 0.5f, p.y + icon * 0.5f}, icon * 0.4f, ImGui::GetColorU32(T().textDim), 0, c::Px(1.5f));
+            ImGui::Dummy({icon, icon});
+        }
+        ImGui::SameLine(0, c::Px(6));
+        ImGui::TextColored(h.level == Health::Off ? T().textDim : T().text, "%s", name);
+        ImGui::EndGroup();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: %s", name, HealthText(h).c_str());
+    }
+    c::BlockEnd();
+}
+
 void DrawHypixelKey() {
     if (c::Input("Hypixel API key",
                  "Stats come from Hypixel's API. Get a key at developer.hypixel.net and paste it here. A development key stops working after a while; a personal one, which you apply for there, doesn't",
@@ -97,27 +189,8 @@ void DrawHypixelKey() {
     }
     if (c::Button("Where keys come from", "Sign in there with your Minecraft account", ICON_EXTERNAL_LINK "  Open page")) OpenPage(L"https://developer.hypixel.net/dashboard");
     if (Cfg().hypixelApiKey.empty()) return;
-    // Whether the key works: your own stats are the test lookup.
-    const std::string self = session::Self();
-    if (self.empty()) {
-        c::Note("Saved. It's checked once Gooseify knows your name, in the game");
-        return;
-    }
-    stats::Request(self);  // a no-op once cached
-    const auto s = stats::Snapshot({self})[0];
-    auto say = [](const ImVec4& color, const std::string& text) {
-        ImGui::PushStyleColor(ImGuiCol_Text, color);
-        c::Note(text.c_str());
-        ImGui::PopStyleColor();
-    };
-    if (stats::Key() == stats::KeyState::Refused)
-        say(T().bad, ICON_CIRCLE_X "  Hypixel refused this key, so lookups are paused. Get a new one and save it here");
-    else if (s.state == stats::State::Ok)
-        say(T().good, ICON_CIRCLE_CHECK "  Working: your stats loaded");
-    else if (s.state == stats::State::Error || s.state == stats::State::NoKey)
-        say(T().bad, std::string(ICON_CIRCLE_X "  ") + (s.error.empty() ? "Not working" : s.error));
-    else
-        c::Note("Checking the key");
+    TestLookup();
+    DrawHealth(HypixelHealth(), "");
 }
 
 // Shown on the Overlay page until there's a working Hypixel key, the one step stats can't work without, and
@@ -355,10 +428,28 @@ void DrawServicesPage() {
         {"Bordic", &Cfg().bordicKey, "Cubelify tags. Key from Vega's Discord bot (optional)"},
     };
     c::BeginPage(ICON_PLUG, "Services", "Where stats and blacklist tags come from. Keys stay on this computer, encrypted");
+
+    // A section's services: its tags, then its figures ("Urchin MFKDR").
+    const auto statuses = stats::providers::Statuses();
+    const Health hypixel = HypixelHealth();
+    auto healthOf = [&](const stats::providers::Status& s) {
+        Health h = s.health;
+        if (h.level == Health::Checking && hypixel.level != Health::Working) h.error = "Checked once Hypixel works: players are found there first";
+        return h;
+    };
+    auto belongs = [](const stats::providers::Status& s, const char* section) { return std::string_view(s.name).substr(0, strlen(section)) == section; };
+    std::vector<std::pair<const char*, Health>> strip = {{"Hypixel", hypixel}};
+    for (const auto& f : fields) {
+        Health worst;
+        for (const auto& s : statuses)
+            if (const Health h = healthOf(s); belongs(s, f.name) && h.level > worst.level) worst = h;
+        strip.emplace_back(f.name, worst);
+    }
+    c::Section(nullptr);
+    DrawHealthStrip(strip);
     c::Section("Hypixel");
     DrawHypixelKey();
 
-    const auto statuses = stats::providers::Statuses();
     bool changed = false;
     for (auto& f : fields) {
         c::Section(f.name);
@@ -371,20 +462,15 @@ void DrawServicesPage() {
         if (f.value == &Cfg().xadiaKey) changed |= c::Switch("Verified reports only", nullptr, &Cfg().xadiaVerifiedOnly);
         if (f.value == &Cfg().bordicKey)
             changed |= c::Switch("Ping and hidden winstreaks", "No key needed. Sends Bordic the UUID of every player Gooseify looks up", &Cfg().bordicWinstreak);
+        bool tagsWork = false;
         for (const auto& s : statuses) {
-            // Its tags, then its figures ("Urchin MFKDR"), which say which they are.
-            if (std::string_view(s.name).substr(0, strlen(f.name)) != f.name) continue;
-            const std::string which = strcmp(s.name, f.name) == 0 ? "" : std::string(s.name) + ": ";
-            if (!s.active && !s.lastError.empty()) {
-                ImGui::PushStyleColor(ImGuiCol_Text, T().bad);
-                c::Note((which + s.lastError).c_str());
-                ImGui::PopStyleColor();
-            } else if (s.active) {
-                char line[256];
-                snprintf(line, sizeof line, "%s%d looked up, %d failed%s%s", which.c_str(), s.ok, s.failed,
-                         s.lastError.empty() ? "" : "; last: ", s.lastError.c_str());
-                c::Note(line);
-            }
+            if (!belongs(s, f.name)) continue;
+            // Two lines saying the same is one too many.
+            const bool figures = strcmp(s.name, f.name) != 0;
+            if (figures && s.health.level == Health::Working && tagsWork) continue;
+            tagsWork |= !figures && s.health.level == Health::Working;
+            const std::string counts = std::to_string(s.ok) + " looked up, " + std::to_string(s.failed) + " failed since the game started";
+            DrawHealth(healthOf(s), figures ? std::string(s.name) + ": " : "", counts.c_str());
         }
     }
     if (changed) {

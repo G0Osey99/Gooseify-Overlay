@@ -10,6 +10,13 @@ namespace goose::stats {
 
 enum class State { Pending, Ok, Nicked, NoKey, Error };
 
+// How a service is doing, from its last answer. In order: the later ones need more attention.
+struct Health {
+    enum Level { Off, Working, Checking, Trouble, Refused } level = Off;  // Checking: nothing back yet with this key
+    int answeredAgo = -1;  // seconds since it last worked; -1: it hasn't
+    std::string error;     // Trouble and Refused: what it said
+};
+
 // A blacklist entry from Urchin, Xadia or Watcher.
 struct Tag {
     std::string source;  // "Urchin", "Xadia", "Watcher"
@@ -92,6 +99,7 @@ void NotAsked(const std::string& name, unsigned services);
 // Whether lookups can work at all. While they can't, nothing is asked and players' state is NoKey.
 enum class KeyState { Ok, Missing, Refused };
 KeyState Key();
+Health HypixelHealth();
 // Copy of the cached stats for these names, in the same order, with your own notes as tags (notes.h).
 std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names);
 void ClearCache();

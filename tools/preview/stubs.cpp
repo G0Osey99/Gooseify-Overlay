@@ -177,6 +177,10 @@ void Request(const std::string&, Priority) {}
 KeyState g_previewKey = KeyState::Ok;  // set by main
 bool g_previewLoaded = false;          // nobody still loading
 KeyState Key() { return g_previewKey; }
+Health HypixelHealth() {
+    if (g_previewKey == KeyState::Refused) return {Health::Refused, -1, ""};
+    return {Health::Working, 12, ""};
+}
 void SetApiKey(const std::string&) {}
 std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
     const auto lobby = ui::sample::Lobby();
@@ -202,5 +206,11 @@ std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
 namespace goose::stats::providers {
 void ApplyConfig() {}
 std::string Names(unsigned) { return "Urchin"; }
-std::vector<Status> Statuses() { return {{"Urchin", true, 31, 0, ""}, {"Watcher", true, 29, 2, "HTTP 502"}}; }
+std::vector<Status> Statuses() {
+    return {{"Urchin", true, 31, 0, "", {Health::Working, 3, ""}},
+            {"Xadia", false, 4, 1, "key refused (403)", {Health::Refused, 900, "key refused (403)"}},
+            {"Watcher", true, 29, 2, "HTTP 502", {Health::Trouble, 130, "HTTP 502"}},
+            {"Bordic", false, 0, 0, "", {}},
+            {"Urchin MFKDR", true, 30, 0, "", {Health::Working, 3, ""}}};
+}
 }  // namespace goose::stats::providers
