@@ -147,7 +147,7 @@ Players' stats are kept in `stats_cache.json` for 2 hours, so meeting them again
 
 - **Copy crash report**, in the launcher or on the menu's About page, puts what's needed for a [GitHub issue](https://github.com/G0Osey99/Gooseify/issues) on your clipboard: the version, your launcher, the errors from the last two runs and the top of Java's own report. API keys, your Windows name, chat and players are left out, and nothing is uploaded.
 - Gooseify catches errors in its own threads and per-frame work, logs them as `error in …: … (recovered)` in `%LOCALAPPDATA%\Gooseify\gooseify.log`, and carries on.
-- If something still gets to a fatal error, the log gets a `FATAL:` line with a stack of `module+0xoffset` frames. Before rebuilding, turn the `gooseify_….dll+0x…` frames into function names:
+- If something still gets to a fatal error, the log gets a `FATAL:` line with a stack of `module+0xoffset` frames. Before rebuilding, turn the `gooseify.dll+0x…` frames into function names:
 
   ```powershell
   .\tools\symbolize.ps1 0x37ab0 0xa1f7d

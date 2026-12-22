@@ -1,6 +1,7 @@
 #include "inject.h"
 
 #include <windows.h>
+#include <tlhelp32.h>
 
 #include <filesystem>
 
@@ -72,6 +73,21 @@ BOOL CALLBACK CollectWindow(HWND hwnd, LPARAM lp) {
     return TRUE;
 }
 
+bool HasModule(DWORD pid, const std::wstring& path) {
+    HANDLE snap = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < 5 && snap == INVALID_HANDLE_VALUE; ++i) {  // Windows asks to try again while the game is loading things
+        snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+        if (snap == INVALID_HANDLE_VALUE && GetLastError() != ERROR_BAD_LENGTH) return false;
+    }
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    bool found = false;
+    MODULEENTRY32W m{};
+    m.dwSize = sizeof m;
+    for (BOOL more = Module32FirstW(snap, &m); more && !found; more = Module32NextW(snap, &m)) found = _wcsicmp(m.szExePath, path.c_str()) == 0;
+    CloseHandle(snap);
+    return found;
+}
+
 enum class Load { Ok, Refused, Slow };
 
 // Has the game call LoadLibraryW on the DLL.
@@ -121,12 +137,8 @@ bool DllMissing() {
 Outcome Inject(unsigned long pid) {
     if (Loaded(pid)) return {true, "Gooseify is already loaded in this game"};
     if (DllMissing()) return {false, "gooseify.dll isn't next to Gooseify.exe. Unzip everything again, and check your virus scanner"};
-    std::error_code ec;
-    const fs::path temp = fs::temp_directory_path(ec);
-    // A copy, under a name of its own, so Gooseify can be updated while a game still has the old one loaded.
-    const fs::path copy = temp / (L"gooseify_" + std::to_wstring(GetTickCount64()) + L"_" + std::to_wstring(pid) + L".dll");
-    if (ec || !fs::copy_file(OurDll(), copy, fs::copy_options::overwrite_existing, ec))
-        return {false, "Couldn't copy gooseify.dll to Windows' temporary folder. Check your virus scanner, and that the disk isn't full"};
+    // Straight from our own folder. (Copies in %TEMP% under changing names are what malware does.)
+    const std::wstring dll = OurDll().wstring();
 
     HANDLE proc = OpenProcess(kRights | SYNCHRONIZE, FALSE, pid);
     if (!proc) return {false, GetLastError() == ERROR_ACCESS_DENIED ? "The game runs as administrator, so Gooseify has to as well" : "The game has closed"};
@@ -135,7 +147,17 @@ Outcome Inject(unsigned long pid) {
         CloseHandle(proc);
         return {false, "The game runs on 32-bit Java. Gooseify needs 64-bit Java"};
     }
-    const Load load = LoadInto(proc, copy.wstring());
+    // One that was just unloaded takes a moment to leave the game. While it's there, loading it again does nothing.
+    bool left = false;
+    for (int i = 0; !left && i < 30; ++i) {
+        left = !HasModule(pid, dll);
+        if (!left) Sleep(100);
+    }
+    if (!left) {
+        CloseHandle(proc);
+        return {false, "An unloaded Gooseify is still in this game's memory. Restart the game to load it again"};
+    }
+    const Load load = LoadInto(proc, dll);
     bool running = false, closed = false;  // the DLL is in; now it has to start
     for (int i = 0; load == Load::Ok && !running && !closed && i < 100; ++i) {
         running = Loaded(pid);
@@ -164,13 +186,6 @@ void DeleteOldCopies() {
         const std::wstring name = it->path().filename().wstring();
         if (name.rfind(L"gooseify_", 0) != 0 || it->path().extension() != L".dll") continue;
         std::error_code ignored;
-        // The copy keeps the DLL's own date, so go by when Windows made the file.
-        WIN32_FILE_ATTRIBUTE_DATA made{};
-        FILETIME now{};
-        GetSystemTimeAsFileTime(&now);
-        auto ticks = [](const FILETIME& t) { return (static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
-        // (Another launcher may be about to load a new one.)
-        if (GetFileAttributesExW(it->path().c_str(), GetFileExInfoStandard, &made) && ticks(now) < ticks(made.ftCreationTime) + 5ull * 60 * 10'000'000) continue;
         fs::remove(it->path(), ignored);  // one that's still loaded in a game can't be deleted, so it stays
     }
 }

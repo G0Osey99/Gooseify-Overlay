@@ -1,4 +1,4 @@
-﻿# Turns "gooseify_123.dll+0x1a2b" offsets (from a crash in gooseify.log or a Windows crash
+﻿# Turns "gooseify.dll+0x1a2b" offsets (from a crash in gooseify.log or a Windows crash
 # report) into function names, using build\Release\gooseify.pdb.
 # Run it before rebuilding: the PDB has to come from the same build as the DLL that crashed.
 #

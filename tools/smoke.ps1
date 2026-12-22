@@ -50,6 +50,13 @@ try {
     if ($one.HasExited) { throw 'the game went down while unloading' }
     if ((Launch '--inject') -ne 0) { throw 'injecting again failed' }
 
+    foreach ($f in $exe, (Join-Path (Resolve-Path $Dir) 'gooseify.dll')) {
+        $v = (Get-Item $f).VersionInfo
+        Write-Host "$($v.OriginalFilename): $($v.FileDescription), $($v.FileVersion), $($v.CompanyName)"
+        if (-not $v.FileVersion -or $v.ProductName -ne 'Gooseify') { throw "$f has no version details" }
+    }
+    if (Get-ChildItem $env:TEMP -Filter 'gooseify_*.dll') { throw 'copies of the DLL were left in the temporary folder' }
+
     # The window, with auto-inject on, and a game that opens after it.
     '{"autoInject": true, "autoDelay": 1}' | Set-Content (Join-Path $data 'launcher.json')
     $window = Start-Process $exe -PassThru; $started += $window

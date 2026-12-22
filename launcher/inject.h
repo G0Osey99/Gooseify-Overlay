@@ -18,6 +18,6 @@ Outcome Inject(unsigned long pid);  // blocks, for over a minute at worst: not f
 Outcome Unload(unsigned long pid);  // asks; the game does it within a frame or two
 
 bool DllMissing();
-void DeleteOldCopies();  // of the DLL, that earlier injections left in %TEMP%
+void DeleteOldCopies();  // of the DLL, that v0.9.0-beta.1 left in %TEMP%
 
 }  // namespace launcher

@@ -143,7 +143,7 @@ target_include_directories(gooseify_core PRIVATE ${GOOSE_GENERATED})
 # --- Fonts: assets/fonts (Inter, Lucide) as byte arrays inside the DLL ---
 include(cmake/fonts.cmake)
 goose_embed_fonts(${GOOSE_GENERATED}/fonts_data.cpp)
-target_sources(gooseify_core PRIVATE ${GOOSE_GENERATED}/fonts_data.cpp core/ui/sample.cpp)
+target_sources(gooseify_core PRIVATE ${GOOSE_GENERATED}/fonts_data.cpp core/ui/sample.cpp core/gooseify.rc)
 target_include_directories(gooseify_core PRIVATE core "${GOOSE_JDK}/include" "${GOOSE_JDK}/include/win32")
 target_compile_definitions(gooseify_core PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_link_libraries(gooseify_core PRIVATE imgui minhook nlohmann_json::nlohmann_json winhttp)

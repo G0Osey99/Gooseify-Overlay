@@ -144,7 +144,7 @@ Clicked Draw(View& v) {
             Status(T().bad, status);
             c::RowEnd();
         }
-        if (!v.update.empty() && c::Button((v.update + " is out").c_str(), "Quit Gooseify, then unzip it over the old one", ICON_EXTERNAL_LINK "  Get it")) out.openReleases = true;
+        if (!v.update.empty() && c::Button((v.update + " is out").c_str(), "Close the game and quit Gooseify, then unzip it over the old one", ICON_EXTERNAL_LINK "  Get it")) out.openReleases = true;
     }
 
     c::Section(v.dllMissing || !v.update.empty() ? "Open now" : nullptr);  // titled so it isn't taken for the card above

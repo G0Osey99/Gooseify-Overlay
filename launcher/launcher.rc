@@ -2,22 +2,7 @@
 
 1 ICON "../assets/icon/gooseify.ico"
 
-VS_VERSION_INFO VERSIONINFO
-FILEOS VOS_NT_WINDOWS32
-FILETYPE VFT_APP
-BEGIN
-    BLOCK "StringFileInfo"
-    BEGIN
-        BLOCK "040904b0"
-        BEGIN
-            VALUE "FileDescription", "Gooseify"
-            VALUE "ProductName", "Gooseify"
-            VALUE "OriginalFilename", "Gooseify.exe"
-            VALUE "LegalCopyright", "MIT License. Not affiliated with Hypixel or Mojang"
-        END
-    END
-    BLOCK "VarFileInfo"
-    BEGIN
-        VALUE "Translation", 0x409, 1200
-    END
-END
+#define GOOSE_FILE_TYPE VFT_APP
+#define GOOSE_FILE_NAME "Gooseify.exe"
+#define GOOSE_FILE_ABOUT "Gooseify launcher"
+#include "../assets/version.rc2"

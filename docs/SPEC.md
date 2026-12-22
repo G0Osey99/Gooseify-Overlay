@@ -9,7 +9,7 @@ This is a clean-room build. We use Zeachify's public changelog and the names of 
 ```
 Gooseify.exe (launcher)                     javaw.exe (Minecraft)
   ├─ finds the game window (LWJGL / GLFW30)   └─ gooseify.dll
-  ├─ copies gooseify.dll to %TEMP%               ├─ render hook: opengl32!wglSwapBuffers → ImGui (OpenGL2 backend)
+  ├─ takes gooseify.dll from its own folder     ├─ render hook: opengl32!wglSwapBuffers → ImGui (OpenGL2 backend)
   └─ LoadLibraryW via CreateRemoteThread          ├─ input: subclassed WndProc (menu key, swallow input while menu open)
                                                   ├─ jvm: JNI_GetCreatedJavaVMs, game-thread class loader, launcher detection
                                                   ├─ game: chat, sidebar, tab list and titles read through JNI; latest.log as a fallback
