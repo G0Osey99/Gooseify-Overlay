@@ -401,7 +401,7 @@ int main(int argc, char** argv) {
             Rasterise(img, ImGui::GetDrawData(), font);
             const std::string file = out + "/" + name + (scale > 1 ? "-150" : "") + ".png";
             WritePng(file, img);
-            std::printf("%s\n", file.c_str());
+            std::printf("%s (fonts %d x %d)\n", file.c_str(), font.w, font.h);
         }
     }
     ImGui::DestroyContext();

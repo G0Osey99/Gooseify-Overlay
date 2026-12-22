@@ -283,11 +283,25 @@ void Act(const Clicked& did) {
     if (did.restartAsAdmin) RestartAsAdmin();
 }
 
+// Windows without a graphics driver (remote desktop, some virtual machines) only takes small textures, and draws
+// blocks for letters when the fonts don't fit in one. Smaller letters then.
+void MakeFonts() {
+    GLint most = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &most);
+    for (float scale = g_scale;; scale *= 0.85f) {
+        InitFonts(scale);
+        unsigned char* pixels = nullptr;
+        int w = 0, h = 0;
+        ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+        if (most <= 0 || (std::max)(w, h) <= most || scale < 0.7f) return;
+    }
+}
+
 void Render() {
     if (g_newFonts) {
         g_newFonts = false;
         ImGui_ImplOpenGL2_DestroyFontsTexture();
-        InitFonts(g_scale);
+        MakeFonts();
         ImGui_ImplOpenGL2_CreateFontsTexture();
     }
     ImGui_ImplOpenGL2_NewFrame();
@@ -407,7 +421,7 @@ int RunWindow(bool tray, bool restarted) {
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui_ImplWin32_InitForOpenGL(g_wnd);
-    InitFonts(g_scale);
+    MakeFonts();
     ImGui_ImplOpenGL2_Init();
     AddIcon();
     DeleteOldCopies();

@@ -113,7 +113,7 @@ void InitFonts(float scale) {
     // The menu's fonts are sized for a window's height. This window is small whatever the screen, so ask for
     // the height that gives this scale.
     ImGui::GetIO().DisplaySize = {1920 * scale, 1080 * scale};
-    goose::ui::InitFonts((int)std::lround(1080 * scale));
+    goose::ui::InitFonts((int)std::lround(1080 * scale), true);
     goose::ui::ApplyTheme(Font().uiScale);
 }
 
