@@ -850,6 +850,31 @@ void BackupTests() {
     const auto disk = json::parse(std::ifstream(Folder() / "encounters.json"));
     CHECK(std::any_of(disk.begin(), disk.end(), [](const json& e) { return e["name"] == "Mate" && e["games"] == 9 && e["first"] == 3; }));
 
+    // Another game has saved since: its newer note stays, and its games aren't added to the backup's.
+    encounters::Start();
+    auto saved = disk;
+    for (auto& e : saved)
+        if (e["name"] == "Mate") e["games"] = 12;
+    std::ofstream(Folder() / "encounters.json") << saved;
+    auto written = json::parse(notes::Export());
+    for (auto& n : written)
+        if (n["name"] == "Added") n["at"] = 300, n["text"] = "newest";
+    std::ofstream(Folder() / "notes.json") << written;
+    for (auto& n : j["notes"])
+        if (n["name"] == "Added") n["at"] = 200;
+    for (auto& e : j["encounters"])
+        if (e["name"] == "Mate") e["games"] = 15;
+    std::ofstream(Folder() / "backups" / "other.json") << j;
+    CHECK(backup::Import("other.json").rfind("Added or updated", 0) == 0);
+    CHECK(notes::Find("Added")->text == "newest");
+    encounters::Record({{"Mate", "id-mate"}}, "mini72", "Me", stats::GameMode::Bedwars);  // a game after it does count
+    encounters::Stop();
+    CHECK(encounters::TimesBefore("Mate", "id-mate", "") == 16);
+    encounters::Start();  // and it's saved only once
+    encounters::Record({{"Mate", "id-mate"}}, "mini73", "Me", stats::GameMode::Bedwars);
+    encounters::Stop();
+    CHECK(encounters::TimesBefore("Mate", "id-mate", "") == 17);
+
     std::ofstream(Folder() / "backups" / "bad.json") << "{}";
     CHECK(backup::Import("bad.json") == "bad.json isn't a Gooseify backup");
     CHECK(backup::Import("gone.json") == "Couldn't read gone.json");

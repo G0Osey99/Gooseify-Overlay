@@ -28,9 +28,9 @@ std::filesystem::path File() { return paths::DataDir() / L"notes.json"; }
 const char* Id(Mark m) { return m == Mark::Avoid ? "avoid" : m == Mark::Good ? "good" : ""; }
 
 struct Change {
-    enum { Put, Remove, Learn } what = Put;  // Learn: which account, or that it's a nick
-    std::string name, uuid;                  // whose note
-    Note note;                               // Put and Learn: what it becomes
+    enum { Put, Remove, Learn, Restore } what = Put;  // Learn: which account, or that it's a nick. Restore: Put, unless there's a newer one
+    std::string name, uuid;                           // whose note
+    Note note;                                        // what it becomes
 };
 // Changes not saved yet, because the file couldn't be read or written. notes.json isn't touched until
 // they can be added to what's in it.
@@ -63,12 +63,13 @@ void Apply(const Change& c) {  // g_mu held
         it->nick = c.note.nick;
         return;
     }
+    if (c.what == Change::Restore && found && it->at >= c.note.at) return;
     Note note = c.note;
     if (found) {
         if (note.uuid.empty()) note.uuid = it->uuid, note.nick |= it->nick;
         g_notes.erase(it);
     }
-    if (c.what == Change::Put) g_notes.push_back(std::move(note));
+    if (c.what != Change::Remove) g_notes.push_back(std::move(note));
 }
 
 // notes.json's notes, or nothing if it isn't a list.
@@ -189,7 +190,7 @@ int Import(const std::string& json) {
     int taken = 0;
     for (const Note& n : *notes) {
         if (const auto it = Match(n.name, n.uuid, n.nick); it != g_notes.end() && it->at >= n.at) continue;
-        const Change c{Change::Put, n.name, n.uuid, n};
+        const Change c{Change::Restore, n.name, n.uuid, n};  // compared again with what another game has saved
         Apply(c);
         g_unsaved.push_back(c);
         ++taken;

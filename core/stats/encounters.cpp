@@ -38,11 +38,13 @@ std::string ServerId(const std::string& s) { return chat::ShortServer(s); }
 
 struct Kept : Entry {
     int added = 0;       // games counted since the last save
+    int restored = 0;    // a backup's total, and the games counted since: there are at least this many. 0: none
     bool dirty = false;  // changed since the last save
 };
 
 // Adds one record of a player to another of the same one.
 void Combine(Kept& into, const Kept& e) {
+    if (into.restored || e.restored) into.restored = (into.restored ? into.restored : into.games) + (e.restored ? e.restored : e.games);
     into.games += e.games;
     into.added += e.added;
     into.dirty |= e.dirty;
@@ -159,6 +161,7 @@ void Merge(Book& into, const Kept& e) {
     const bool had = into.Find(e.name, e.uuid);
     Kept& m = into.Get(e.name, e.uuid);
     m.games = had ? m.games + e.added : e.added ? e.added : e.games;  // not there: new, or cleared by another game
+    m.games = (std::max)(m.games, e.restored);  // not added: they may be the same games
     m.first = m.first && e.first ? (std::min)(m.first, e.first) : e.first ? e.first : m.first;
     if (e.last >= m.last) {
         m.last = e.last;
@@ -205,7 +208,7 @@ void SaveIfDirty(int waitMs = 0) {
     if (g_clears != clears) return;  // cleared in the meantime: that is saved next
     g_cleared = false;
     // From here on: what was saved, and what has happened since.
-    for (auto& [key, e] : book->byKey) e.added = 0, e.dirty = false;
+    for (auto& [key, e] : book->byKey) e.added = e.restored = 0, e.dirty = false;
     std::unordered_map<std::string, const Kept*> before;
     for (const Kept& e : all) before[e.uuid.empty() ? "n:" + Lower(e.name) : e.uuid] = &e;
     for (auto& [key, now] : g_book.byKey) {
@@ -214,12 +217,13 @@ void SaveIfDirty(int waitMs = 0) {
         Kept since = now;
         if (b != before.end()) {
             since.added -= b->second->added;
-            if (!since.added && now.mode == b->second->mode && now.lastServer == b->second->lastServer) continue;
+            if (!since.added && now.restored == b->second->restored && now.mode == b->second->mode && now.lastServer == b->second->lastServer) continue;
         }
         if (n != before.end() && key != byName && !g_book.byKey.count(byName)) since.added -= n->second->added;  // their account has become known
         Merge(*book, since);
         Kept& m = *book->Find(now.name, now.uuid);
         m.added = since.added;
+        m.restored = since.restored;
         m.dirty = true;
     }
     g_book = std::move(*book);
@@ -289,6 +293,7 @@ void Record(const std::vector<stats::LobbyPlayer>& players, const std::string& o
         if (!counted) {
             ++e.games;
             ++e.added;
+            if (e.restored) ++e.restored;
             e.lastServer = server;
         }
         if (!e.first) e.first = now;
@@ -343,9 +348,8 @@ int Import(const std::string& json) {
         // An older name must not take over the one they have now.
         const std::string name = newer ? e.name : had->name, uuid = e.uuid.empty() && had ? had->uuid : e.uuid;  // copies: Get may move had
         Kept& now = g_book.Get(name, uuid);
-        const int more = (std::max)(0, e.games - now.games);
-        now.games += more;
-        now.added += more;
+        now.games = (std::max)(now.games, e.games);
+        now.restored = (std::max)(now.restored, e.games);
         if (e.first && (!now.first || e.first < now.first)) now.first = e.first;
         if (e.last > now.last) {
             now.last = e.last;
