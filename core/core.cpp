@@ -20,6 +20,7 @@
 #include "util/crash.h"
 #include "util/log.h"
 #include "util/paths.h"
+#include "util/perf.h"
 
 namespace goose {
 
@@ -77,6 +78,18 @@ void Run(HMODULE self) {
     std::error_code ec;
     GLOG("game folder: %s", paths::Narrow(std::filesystem::current_path(ec).wstring()).c_str());  // where Java leaves its crash reports
     LoadConfig();
+
+    auto unloadAsked = [&](DWORD waitMs) {
+        if (!unload) Sleep(waitMs);
+        else if (WaitForSingleObject(unload, waitMs) == WAIT_OBJECT_0) g_unload = true;
+        return g_unload.load();
+    };
+    // The frame test times the game first with nothing of ours running, like it does again after unloading.
+    if (Cfg().frameTest) perf::StartTest();
+    const bool hooked = render::Install();
+    while (hooked && perf::TestStarting() && !unloadAsked(100)) {
+    }
+
     if (Cfg().updateCheck) updates::Start();
     stats::SetApiKey(Cfg().hypixelApiKey);
     stats::providers::ApplyConfig();
@@ -90,15 +103,11 @@ void Run(HMODULE self) {
     session::Start();
     logwatch::Start();
 
-    if (render::Install()) {
-        while (!g_unload) {
-            if (!unload) Sleep(100);
-            else if (WaitForSingleObject(unload, 100) == WAIT_OBJECT_0) g_unload = true;
-        }
+    if (hooked) {
+        render::Begin();
+        while (!g_unload) unloadAsked(100);
         // ImGui and the WndProc subclass are torn down on the game thread during the next frame.
         while (!render::ShutdownDone()) Sleep(50);
-        GLOG("unload: removing render hook");
-        render::Uninstall();
     } else {
         GLOG("render hook failed; unloading");
         g_unload = true;  // so nothing below waits out a rate limit
@@ -115,6 +124,12 @@ void Run(HMODULE self) {
     crash::Guard("unload: notes", notes::Flush);
     updates::Stop();
     http::Close();
+    if (hooked) {
+        // The frame test's last part, with everything of ours stopped. A game that's minimised may draw no frames.
+        for (int i = 0; i < 700 && !perf::TestDone(); ++i) Sleep(100);
+        GLOG("unload: removing render hook");
+        render::Uninstall();
+    }
     if (unload) CloseHandle(unload);
     CloseHandle(instance);  // a fresh copy may load now
     if (!render::SafeToFree()) {

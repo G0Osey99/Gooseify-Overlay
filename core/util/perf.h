@@ -21,6 +21,15 @@ private:
     double from_;
 };
 
+// The frame test (Debug page): the game's frames before, with and after Gooseify, for the log. See frame_test.h.
+void StartTest();                 // before the first frame
+bool TestFrame(bool inFront);     // each frame, first. True: Gooseify should do nothing in this one
+bool TestStarting();              // still timing the frames without Gooseify. From any thread
+void TestUnloaded();              // Gooseify is out of the frame; time the ones that follow
+bool TestDone();                  // no test, or its last part is over. From any thread
+void Swapped(double ms);          // the driver's own part of the frame that just ended
+double Clock();                   // milliseconds
+
 std::string Summary();  // this minute so far
 
 }  // namespace goose::perf

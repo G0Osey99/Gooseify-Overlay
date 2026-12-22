@@ -27,6 +27,7 @@
 #include "ui/rows.h"
 #include "ui/search.h"
 #include "util/frame_log.h"
+#include "util/frame_test.h"
 #include "util/report.h"
 
 namespace {
@@ -957,8 +958,52 @@ void FrameLogTests() {
     CHECK(log.Slow() == 0);
 }
 
+void FrameTestTests() {
+    using goose::perf::FrameTest;
+    using goose::perf::FrameTimes;
+    FrameTimes times;
+    CHECK(times.Average() == 0 && times.Slowest(0.01) == 0);
+    for (int i = 0; i < 990; ++i) times.Add(2);
+    for (int i = 0; i < 10; ++i) times.Add(6);  // three times as long, and never "slow" by the minute's count
+    CHECK(times.Slowest(0.01) > 5.9 && times.Slowest(0.01) < 6.1 && times.Slowest(0.02) < 2.1);
+    times.Add(5000);
+    CHECK(times.Slowest(0.0001) > 99);
+
+    FrameTest test;
+    double now = 1000;
+    // Runs until a stage ends, and says how long that took.
+    auto run = [&](double frame, bool inFront, std::string* line) {
+        const double from = now;
+        line->clear();
+        while (line->empty() && now - from < 100'000) *line = test.Frame(now += frame, inFront, 0.5);
+        return now - from;
+    };
+    std::string line;
+    CHECK(test.Frame(now, true, 0).empty() && test.Now() == FrameTest::Off);  // not asked for
+    test.Begin();
+    for (int i = 0; i < 1000; ++i) test.Frame(now += 10, false, 0);  // the launcher is in front: doesn't count
+    CHECK(test.Now() == FrameTest::Before);
+    const double took = run(2, true, &line);
+    CHECK(took > 12'900 && took < 13'200 && test.Now() == FrameTest::With);
+    CHECK(line.find("before Gooseify: 2.00 ms a frame") == 0 && line.find("0.50 ms in the driver") != std::string::npos);
+    run(3, true, &line);
+    CHECK(line.find("with Gooseify: 3.00 ms a frame") == 0 && test.Now() == FrameTest::Waiting);
+    CHECK(run(3, true, &line) >= 100'000);  // nothing until it's unloaded
+    test.Unloaded();
+    run(2.5, true, &line);
+    CHECK(line.find("after unloading: 2.50 ms a frame") == 0 && test.Now() == FrameTest::Done);
+    // Never in front: it gives up, so Gooseify still loads.
+    test.Begin();
+    CHECK(run(10, false, &line) < 61'000 && line.find("not measured") != std::string::npos && test.Now() == FrameTest::With);
+    // Unloaded before it did anything: nothing to compare.
+    test.Begin();
+    test.Unloaded();
+    CHECK(test.Now() == FrameTest::Done);
+}
+
 int main() {
     FrameLogTests();
+    FrameTestTests();
     TestMenuKey();
     TestCut();
     StripColorsTests();

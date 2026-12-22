@@ -236,6 +236,7 @@ void LoadConfig() {
         readSteps("wlrSteps", g_cfg.wlrSteps);
         g_cfg.snapHuds = Value(j, "snapHuds", true);
         g_cfg.developer = Value(j, "developer", false);
+        g_cfg.frameTest = Value(j, "frameTest", false);
         g_cfg.menuScale = std::clamp(Value(j, "menuScale", 1.0f), 0.75f, 1.5f);
         g_cfg.reduceMotion = Value(j, "reduceMotion", false);
         g_cfg.updateCheck = Value(j, "updateCheck", true);
@@ -368,6 +369,7 @@ static nlohmann::json ToJson() {
     j["wlrSteps"] = std::vector<float>(std::begin(g_cfg.wlrSteps), std::end(g_cfg.wlrSteps));
     j["snapHuds"] = g_cfg.snapHuds;
     j["developer"] = g_cfg.developer;
+    j["frameTest"] = g_cfg.frameTest;
     j["menuScale"] = g_cfg.menuScale;
     j["reduceMotion"] = g_cfg.reduceMotion;
     j["updateCheck"] = g_cfg.updateCheck;
