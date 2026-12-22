@@ -723,7 +723,7 @@ void TagQueueTests() {
     auto unchecked = [](const stats::PlayerStats& s) { return s.tagsFailed && !s.tagsPending; };
     CHECK(Until("N1", unchecked) && Until("N2", unchecked));
     CHECK(Asked("bordictags/N1") == 1 && Asked("bordictags/N2") == 0);
-    CHECK(!stats::providers::Statuses()[3].active);
+    CHECK(!stats::providers::Statuses()[3].active && stats::providers::Statuses()[3].health.level == stats::Health::Refused);
     SetNet([] { g_badKey.clear(); });
     stats::providers::ApplyConfig();
     CHECK(Until("N1", Tagged) && Until("N2", Tagged));
@@ -901,6 +901,17 @@ void StatsTests() {
     // Stats that turn 30 minutes old are refreshed. If that fails, the old ones stay.
     CHECK(Until("Ageing", [](auto& s) { return s.finals == 10; }, 6000));
 
+    // The status indicators: what the last answer said, not how many failed before it.
+    using stats::Health;
+    auto urchin = [] { return stats::providers::Statuses()[0].health; };
+    CHECK(stats::HypixelHealth().level == Health::Working && stats::HypixelHealth().answeredAgo < 30);
+    Fail("urchin/Unlucky2", 502);
+    CHECK(Until("Unlucky2", [](auto& s) { return s.tagsFailed && !s.tagsPending; }));
+    CHECK(urchin().level == Health::Trouble && urchin().error == "HTTP 502");
+    CHECK(Until("Lucky", [](auto& s) { return s.tags.size() == 1 && !s.tagsPending; }));
+    CHECK(urchin().level == Health::Working && urchin().error.empty());
+    CHECK(stats::providers::Statuses()[1].health.level == Health::Off);
+
     // A failed lookup is tried again by itself, but not at once.
     auto failed = [](const stats::PlayerStats& s) { return s.state == State::Error; };
     Fail("mojang/Flaky", 400);
@@ -923,6 +934,7 @@ void StatsTests() {
     CHECK(Until("Outage", failed, 9000));
     CHECK(Asked("hypixel/Outage") == 3);
     CHECK(Of("Outage").error == "Hypixel is down");
+    CHECK(stats::HypixelHealth().level == Health::Trouble && stats::HypixelHealth().error == "Hypixel is down");
     Fail("hypixel/Outage", 0);
     CHECK(Until("Outage", Ok, 10000));
 
@@ -953,15 +965,16 @@ void StatsTests() {
     auto noKey = [](const stats::PlayerStats& s) { return s.state == State::NoKey; };
     CHECK(stats::Key() == stats::KeyState::Ok);
     stats::SetApiKey("expired");
+    CHECK(stats::HypixelHealth().level == Health::Checking);
     CHECK(Until("Newcomer", noKey));
-    CHECK(stats::Key() == stats::KeyState::Refused);
+    CHECK(stats::Key() == stats::KeyState::Refused && stats::HypixelHealth().level == Health::Refused);
     CHECK(Until("Another", noKey));
     Until("Newcomer", Ok, 500);
     CHECK(Asked("hypixel/Newcomer") == 1);
     CHECK(Asked("mojang/Another") == 0);
     CHECK(Ok(Of("Flaky")));
     stats::SetApiKey("");
-    CHECK(stats::Key() == stats::KeyState::Missing);
+    CHECK(stats::Key() == stats::KeyState::Missing && stats::HypixelHealth().level == Health::Off);
     stats::SetApiKey("good");
     CHECK(Until("Newcomer", Ok));
     CHECK(Until("Another", Ok));

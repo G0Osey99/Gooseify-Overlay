@@ -81,6 +81,7 @@ struct Provider {
     std::string lastError;
     ULONGLONG refusedUntil = 0;  // the key was refused: ask nothing until then, or until keys are saved
     int applied = 0;             // times keys were saved
+    ULONGLONG answeredAt = 0;    // when it last worked with this key; 0: not yet
 
     Provider(unsigned b, const char* n, int ms, size_t batch, ActiveFn a, FetchFn f, ClearFn c)
         : bit(b), name(n), intervalMs(ms), most(batch), active(a), fetch(f), clear(c) {}
@@ -387,6 +388,7 @@ void Loop(Provider& p) {
             case Result::Ok:
                 p.ok += (int)batch.size();
                 p.lastError.clear();
+                p.answeredAt = GetTickCount64();
                 break;
             case Result::Skip: break;
             case Result::Split:
@@ -505,7 +507,7 @@ void ApplyConfig() {
             if (p.refusedUntil) again |= p.bit;
             p.refusedUntil = 0;
             ++p.applied;
-            if (again & p.bit) p.lastError.clear();
+            if (again & p.bit) p.lastError.clear(), p.answeredAt = 0;
             if (!p.active(next)) p.queue.clear();
         }
         if (p.active(next)) continue;
@@ -526,7 +528,15 @@ std::vector<Status> Statuses() {
     std::vector<Status> out;
     for (Provider* p : g_all) {
         std::lock_guard lock(p->mu);
-        out.push_back({p->name, p->active(keys) && GetTickCount64() >= p->refusedUntil, p->ok, p->failed, p->lastError});
+        const ULONGLONG now = GetTickCount64();
+        const bool on = p->active(keys), refused = now < p->refusedUntil;
+        Health h;
+        if (on) {
+            if (p->answeredAt) h.answeredAgo = (int)((now - p->answeredAt) / 1000);
+            h.error = p->lastError;
+            h.level = refused ? Health::Refused : !p->lastError.empty() ? Health::Trouble : p->answeredAt ? Health::Working : Health::Checking;
+        }
+        out.push_back({p->name, on && !refused, p->ok, p->failed, p->lastError, h});
     }
     return out;
 }

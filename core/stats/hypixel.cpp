@@ -61,6 +61,8 @@ std::thread g_worker;
 std::string g_apiKey;  // guarded by g_mu
 // Hypixel refused the key: ask nothing until it changes, or for 10 minutes in case Hypixel was wrong.
 ULONGLONG g_refusedUntil = 0;  // guarded by g_mu
+ULONGLONG g_answeredAt = 0;   // when Hypixel last took this key; 0: not yet. Guarded by g_mu, like the next
+std::string g_lastTrouble;    // what went wrong since, if anything
 constexpr ULONGLONG kRefusedMs = 10 * 60'000;
 bool g_dirty = false;  // the cache changed since it was last saved (guarded by g_mu)
 std::string Lower(std::string s);  // below
@@ -320,6 +322,9 @@ void NoteFailure(PlayerStats& s, const char* service, const http::Response& r) {
     GLOG("%s: status %d %s", service, r.status, r.error.c_str());
     s.serviceDown = r.status == 0 || r.status >= 500;
     s.error = r.status == 0 ? "No connection" : r.status >= 500 ? std::string(service) + " is down" : std::string(service) + " error " + std::to_string(r.status);
+    if (!s.serviceDown && service != std::string("Hypixel")) return;  // Mojang not liking one name says nothing
+    std::lock_guard lock(g_mu);
+    g_lastTrouble = s.error;
 }
 
 // Mojang's UUID for a name. "" with s.error empty: no account has it.
@@ -399,6 +404,10 @@ PlayerStats Lookup(const std::string& name, const std::string& tabUuid, const st
         s.state = State::Error;
         s.error = "Bad Hypixel reply";
         return s;
+    }
+    {
+        std::lock_guard lock(g_mu);
+        if (g_apiKey == apiKey) g_answeredAt = GetTickCount64(), g_lastTrouble.clear();
     }
     const nlohmann::json player = j.contains("player") ? j["player"] : nlohmann::json();
     s.fetchedAt = (long long)std::time(nullptr);
@@ -586,6 +595,16 @@ KeyState Key() {
     return g_apiKey.empty() ? KeyState::Missing : KeyUsableLocked() ? KeyState::Ok : KeyState::Refused;
 }
 
+Health HypixelHealth() {
+    std::lock_guard lock(g_mu);
+    Health h;
+    if (g_apiKey.empty()) return h;
+    if (g_answeredAt) h.answeredAgo = (int)((GetTickCount64() - g_answeredAt) / 1000);
+    h.error = g_lastTrouble;
+    h.level = !KeyUsableLocked() ? Health::Refused : !g_lastTrouble.empty() ? Health::Trouble : g_answeredAt ? Health::Working : Health::Checking;
+    return h;
+}
+
 void Request(const std::string& name, Priority priority) {
     std::string uuid;
     unsigned services = 0;  // tag services to ask
@@ -694,6 +713,8 @@ void SetApiKey(const std::string& key) {
         std::lock_guard lock(g_mu);
         g_apiKey = key;
         g_refusedUntil = 0;
+        g_answeredAt = 0;
+        g_lastTrouble.clear();
         g_retry.clear();  // whoever is still on screen is asked for again within a second
     }
     g_cv.notify_one();
