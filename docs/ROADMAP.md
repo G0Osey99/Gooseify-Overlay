@@ -8,7 +8,7 @@ What's next, in order:
 
 1. **M9.5 — Audit fixes** — *done, to be checked in game.* Bugs the audit found by reading the code and running parts of it against made-up input. A few fixes depend on Hypixel's exact wording.
 2. **M9.6 — Hypixel's rules** — *done.* What changed, and what stays as it is.
-3. **M9.7 — More for each game** — the missing features worth the most.
+3. **M9.7 — More for each game** — *done, to be checked in game.* The missing features worth the most, apart from Seraph and three that Hypixel's rules speak against.
 4. **M10 — Public release** — *done as a beta* (v0.9.0-beta.1, then beta.2), ahead of M9.7. Version 1.0.0 follows once the in-game checks pass.
 5. **In-game checks** — last. The list below passed on beta.1 (2026-12-21); what's new since then is still to be checked.
 
@@ -117,29 +117,32 @@ Read on 2026-12-21: the [API policy](https://developer.hypixel.net/policies/) (u
 
 - [x] **Stars in Hypixel's colours**: each prestige's own gradient, bracket and star, in both tab lists, the overlay, `/gs` and party invites.
 
-By value to a player. Nothing here reads hidden information or plays for you.
+By value to a player. Nothing here reads hidden information or plays for you. What adds lines to chat, makes a sound or changes which figures show is off until it's turned on.
 
-1. **Bed Wars stats for the mode you're in** (M): solo, doubles, threes or fours, not only overall. Hypixel already sends them.
-2. **Next event and game time** (S–M): Diamond II to Sudden Death, from the sidebar. It also corrects the generator timers.
-3. **Beds and players left per team** (M), with eliminated players marked. Builds on Part 3's roster.
-4. **This game's kills, finals and beds** (S–M), from chat, so without the API.
-5. **Your party marked** in the overlay (M).
-6. **A shorter overlay** (S–M): name, tags, stars and FKDR, with tags next to the name.
-7. **Alerts** (S): an optional sound; other teams' beds; "all beds destroyed"; blindness as well as fatigue.
-8. **Duels opponent card** (S) once their name is known.
-9. **Backup** (S): export and import notes and encounters.
-10. **Seraph tags** (S–M), if its terms allow it.
-11. **Only if M9.6 allows**: requeue for SkyWars and Duels, session history, stars gained.
+- [x] **Bed Wars stats for the mode you're in** (M): solo, doubles, threes or fours, not only overall. Hypixel already sends them.
+- [x] **Next event and game time** (S–M): Diamond II to Sudden Death, from the sidebar. It also corrects the generator timers.
+- [x] **Beds and players left per team** (M), with eliminated players marked. Builds on Part 3's roster.
+- [x] **This game's kills, finals and beds** (S–M), from chat, so without the API.
+- [x] **Your party marked** in the overlay (M).
+- [x] **A shorter overlay** (S–M): name, tags, stars and FKDR, with tags next to the name.
+- [x] **Alerts** (S): an optional sound; other teams' beds; "all beds destroyed"; blindness as well as fatigue.
+- [x] **Duels opponent card** (S) once their name is known.
+- [x] **Backup** (S): export and import notes and encounters.
 
 Picked from Zeachify's changelog (2026-12-21):
 
-12. **Dreams and private games don't count** (S–M) in Session Stats, and it says so when a game won't. The scoreboard marks them `[D]` and `[P]`.
-13. **More in Session Stats** (S–M): average game time, a comparison with this month (needs an Urchin key), and choosing which figures show.
-14. **Respawn countdown** (S–M) next to dead players in the tab list, from the death messages in chat.
-15. **Stats when someone says your name** in chat (S), like party invites.
-16. **Hover a chat tag** (S–M) for its service and reason.
-17. **A settings button on each HUD** (S) in the HUD editor.
-18. **Low arrows and Magic Milk alerts** (S–M), from your own inventory and effects.
+- [x] **Dreams and private games don't count** (S–M) in Session Stats, and it says so when a game won't. The scoreboard marks them `[D]` and `[P]`.
+- [x] **More in Session Stats** (S–M): average game time, a comparison with this month (needs an Urchin key), and choosing which figures show.
+- [x] **Respawn countdown** (S–M) next to dead players in the tab list, from the death messages in chat.
+- [x] **Stats when someone says your name** in chat (S), like party invites.
+- [x] **Hover a chat tag** (S–M) for its service and reason.
+- [x] **A settings button on each HUD** (S) in the HUD editor.
+- [x] **Low arrows and Magic Milk alerts** (S–M), from your own inventory and effects.
+
+Not built, with reasons:
+- **Seraph tags**: its terms (updated 9 April 2026) neither allow nor forbid clients like this one, and forbid passing its data on without written permission. Ask Seraph first.
+- **Requeue for SkyWars and Duels**: M9.6 kept auto requeue to Bed Wars, off by default. More of it is more automation.
+- **Session history and stars gained**: Hypixel's API policy says not to track sessions this way. Session Stats already stretches that; this would go further.
 
 Left out: rolling nicks, finding out who is nicked, sniper and cheater warnings, automatic replies, and anything that needs a server.
 
@@ -176,6 +179,11 @@ Last on purpose: these need someone at the computer, on Hypixel. Do them in this
 **Since beta.1, still to check**
 - Slow frames: Debug → *Last minute* after a few games on beta.2.
 - Stars: the star shapes and gradients next to Hypixel's own, in Bed Wars and SkyWars, in the overlay and both tab lists.
+- M9.7, in a Bed Wars game: the next event and game time against the sidebar; each team's bed and players left; your kills, finals and beds; the countdown after a death (5 s) in the overlay and tab list; crossed-out names once someone is eliminated.
+- M9.7, the wording it relies on: party lines (join, leave, transfer, `/party list`), "All beds have been destroyed!", "Your Magic Milk wore off!", and `[D]` and `[P]` on the scoreboard.
+- M9.7, turned on by hand: Bed Wars stats for this mode, the short overlay, sounds, other teams' beds, low arrows and Magic Milk, your name in chat, the Duels opponent.
+- Point at a chat tag with chat open, on each launcher. Debug → Mappings has no MISS for the new names.
+- Save a backup and restore it on another PC. The *Settings* button on each HUD in the editor.
 
 **1. It starts** (each of Lunar, Forge, vanilla, OptiFine)
 - The launcher: Inject, Unload, Inject again. Auto-inject with the game opened afterwards, on each client, while it's still loading (raise *Wait first* if one crashes). Close to the clock and back, Start with Windows, a game run as administrator, 150% scaling.
