@@ -28,7 +28,10 @@ struct PartyInvite {
 };
 std::optional<PartyInvite> ReadPartyInvite(const std::string& plain);
 
-// What the sidebar says, from its lines and title (colour codes and non-ASCII removed).
+// Plain ASCII from a sidebar line. The tick and cross of a team's bed become '+' and 'x'; other symbols go.
+std::string SidebarText(const std::string& line);
+
+// What the sidebar says, from its lines and title (SidebarText).
 struct Sidebar {
     Place place = Place::Unknown;
     stats::GameMode mode = stats::GameMode::Bedwars;  // also in that mode's lobby; Bed Wars anywhere else
@@ -39,6 +42,19 @@ struct Sidebar {
     int diamondTier = 0, emeraldTier = 0;  // 1 to 3, from the next event ("Emerald II in 3:20"); 0 if it doesn't say
     bool teamMode = false;    // more than one player a team (known in the pregame lobby)
     bool foreign = false;     // a game or pregame lobby in a language Gooseify can't read
+    struct Team {
+        char letter = 0;
+        bool bed = false;
+        int left = 0;  // players still in, once the bed is gone; 0: out, or the bed still stands
+        bool yours = false;
+    };
+    std::vector<Team> beds;  // each team's line, those that say
+    std::string event;       // the next one: "Emerald II"; "" if it doesn't say
+    int eventIn = -1;        // seconds until it
+    int gameTime = -1;       // seconds since the start, going by the event; -1: can't be told
+    int bedwars = 0;         // stats::BedwarsModeName's number, from a pregame lobby; 0 if it doesn't say
+    // Hypixel doesn't count it towards your stats: a Dream, or a private game.
+    bool dream = false, privateGame = false;
 };
 // Pregame and game are Bed Wars, SkyWars or Duels; any other game reads as a hub. An empty title
 // (unreadable) is taken for Bed Wars unless the lines say otherwise.

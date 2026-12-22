@@ -14,6 +14,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -53,6 +54,7 @@ int g_checks = 0, g_failed = 0;
 Place g_place = Place::Unknown;
 GameMode g_mode = GameMode::Bedwars;
 std::string g_server;
+bool g_counts = true, g_milkWoreOff = false, g_screen = false;
 std::vector<std::string> g_did;
 std::vector<stats::LobbyPlayer> g_players;
 int g_handedOver = 0;  // times the tab list's players were passed on
@@ -86,7 +88,10 @@ namespace goose {
 namespace chat {
 Place CurrentPlace() { return g_place; }
 GameMode CurrentMode() { return g_mode; }
-void SetPlace(Place p, const std::string& server, GameMode mode, int, bool) {
+LiveGame::Tally Tally() { return {4, 2, 1}; }
+bool TakeMilkWoreOff() { return std::exchange(g_milkWoreOff, false); }
+void SetPlace(Place p, const std::string& server, GameMode mode, int, bool, int, bool counts) {
+    g_counts = counts;
     g_place = p;
     g_server = server;
     g_mode = mode;
@@ -99,6 +104,8 @@ void OnTitle(const std::string& title, const std::string& sub) { g_did.push_back
 }  // namespace chat
 namespace game {
 void PrintChat(const std::string& m) { g_did.push_back("print " + m); }
+bool ScreenOpen() { return g_screen; }
+bool ChatReadable() { return true; }
 namespace detail {  // game.cpp's
 jclass g_cls[map::ClsCount]{};
 jmethodID g_meth[map::MethCount]{};
@@ -232,6 +239,20 @@ struct Game {
         all.push_back(bare);
         world->fields[loadedEntityList] = List(all);
     }
+    void Inventory(const std::vector<std::pair<int, int>>& items, bool using_ = false) {  // id, count
+        std::vector<Object*> slots = {nullptr};  // empty slots are null
+        for (const auto& [id, count] : items) {
+            Object *stack = New(), *item = New();
+            item->numbers[getIdFromItem] = id;
+            stack->gives[getItem] = item;
+            stack->values[stackSize] = count;
+            slots.push_back(stack);
+        }
+        Object* inventory = New();
+        inventory->fields[mainInventory] = List(slots);
+        player->fields[playerInventory] = inventory;
+        player->numbers[isUsingItem] = using_;
+    }
     void Effects(const std::vector<std::tuple<int, int, int>>& effects) {  // id, seconds, amplifier
         std::vector<Object*> all;
         for (const auto& [id, seconds, amp] : effects) {
@@ -353,6 +374,52 @@ void HudTests(Game& g) {
     CHECK(g_did.size() == 2);  // once each
     g_did.clear();
 
+    // The sidebar's event and beds, and this game's counts.
+    g.Sidebar("BED WARS", {"12/21/26 m181CJ", "Diamond II in 4:10", "R Red: \xE2\x9C\x93 YOU", "B Blue: 1", "Kills: 0"});
+    Sleep(1020);
+    NextFrame(), game::detail::UpdatePlace(env);
+    read();
+    CHECK(hud.event == "Diamond II" && hud.eventIn == 250 && hud.gameTime == 110);
+    CHECK(hud.teams.size() == 2 && hud.teams[0].bed && hud.teams[1].left == 1);
+    CHECK(hud.counted && hud.kills == 4 && hud.finals == 2 && hud.beds == 1);
+    CHECK(g_counts);
+
+    // Arrows: only with a bow, once at five and once at none, and not into a chest.
+    g_did.clear();
+    auto have = [&](const std::vector<std::pair<int, int>>& items, bool using_ = false) {
+        g.Inventory(items, using_);
+        read();
+    };
+    have({{262, 9}});
+    have({{262, 4}});
+    CHECK(g_did.empty());
+    have({{261, 1}, {262, 6}});
+    have({{261, 1}, {262, 5}});
+    CHECK(g_did.size() == 1 && Did("notify Low on arrows|5 left"));
+    have({{261, 1}, {262, 4}});
+    have({{261, 1}});
+    CHECK(g_did.size() == 2 && Did("notify Out of arrows|"));
+    have({{261, 1}, {262, 16}});
+    g_screen = true;
+    have({{261, 1}});
+    g_screen = false;
+    CHECK(g_did.size() == 2);
+
+    // Magic Milk: drunk, not dropped. The game says when it's over.
+    auto milk = [&] { return std::any_of(hud.effects.begin(), hud.effects.end(), [](const auto& e) { return e.name == "Magic Milk"; }); };
+    have({{335, 2}});
+    have({{335, 1}});
+    CHECK(!milk());
+    have({{335, 1}}, true);
+    have({});
+    CHECK(milk());
+    read();
+    CHECK(milk());
+    g_milkWoreOff = true;
+    read();
+    CHECK(!milk());
+    g_did.clear();
+
     // Titles.
     auto title = [&](const char* t, const char* sub, int timer) {
         g.gui->fields = {{displayedTitle, t ? String(t) : nullptr}, {displayedSubTitle, sub ? String(sub) : nullptr}};
@@ -465,6 +532,22 @@ void SessionTests() {
     CHECK(Within(9000, [] { return session::Get().delta.wins == 1; }));
     CHECK(session::Get().delta.finals == 2 && session::Get().delta.finalDeaths == 1 && !session::Get().live);
 
+    // A Dream or private game: nothing in it counts, not even its time.
+    session::DoesNotCount();
+    session::GameStarted();
+    session::StartClock(GameMode::Bedwars);
+    session::Count(session::Event::Final);
+    session::StopClock();
+    CHECK(session::Get().uncounted && !session::Get().live && session::Get().delta.finals == 2 && session::Get().time[0].games == 0);
+    session::LeftServer();
+    CHECK(!session::Get().uncounted);
+    // Game time: once per game, and it's still there when the session goes on.
+    session::StartClock(GameMode::Bedwars);
+    Sleep(2100);
+    session::StopClock();
+    session::StopClock();
+    CHECK(session::Get().time[0].games == 1 && session::Get().time[0].Average() >= 2);
+
     // Switched off: nothing more is asked, not even after a game. Back on soon after, the session goes on.
     session::Enable(false);
     const int before = g_lookups;
@@ -483,7 +566,9 @@ void SessionTests() {
     session::Start();
     CHECK(Within(4000, [] { return session::Get().ready; }));
     CHECK(session::Get().delta.finals == 2 && session::Get().delta.wins == 1);
+    CHECK(session::Get().time[0].games == 1 && session::Get().time[0].seconds >= 2);
     session::Reset();
+    CHECK(session::Get().time[0].games == 0);
     CHECK(session::Get().delta.finals == 0 && session::Get().delta.wins == 0);
     // Another account starts its own.
     session::SetSelf("Alt");

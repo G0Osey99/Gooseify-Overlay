@@ -40,7 +40,14 @@ namespace goose::game::map {
     X(PotionEffect, "PotionEffect", "net.minecraft.potion.PotionEffect", "pf") \
     X(EntityPlayerSP, "EntityPlayerSP", "net.minecraft.client.entity.EntityPlayerSP", "bew") \
     X(GuiChat, "GuiChat", "net.minecraft.client.gui.GuiChat", "awv") \
-    X(GuiTextField, "GuiTextField", "net.minecraft.client.gui.GuiTextField", "avw")
+    X(GuiTextField, "GuiTextField", "net.minecraft.client.gui.GuiTextField", "avw") \
+    X(EntityPlayer, "EntityPlayer", "net.minecraft.entity.player.EntityPlayer", "wn") \
+    X(InventoryPlayer, "InventoryPlayer", "net.minecraft.entity.player.InventoryPlayer", "wm") \
+    X(ItemStack, "ItemStack", "net.minecraft.item.ItemStack", "zx") \
+    X(Item, "Item", "net.minecraft.item.Item", "zw") \
+    X(ChatStyle, "ChatStyle", "net.minecraft.util.ChatStyle", "ez") \
+    X(HoverEvent, "HoverEvent", "net.minecraft.event.HoverEvent", "ew") \
+    X(HoverAction, "HoverEvent.Action", "net.minecraft.event.HoverEvent$Action", "ew$a")
 
 enum Cls {
 #define X(id, ...) id,
@@ -126,7 +133,13 @@ inline constexpr ClassName kClasses[ClsCount] = {
     X(getAmplifier, "PotionEffect.getAmplifier", PotionEffect, "getAmplifier", "func_76458_c", "c", "()I", false) \
     X(sendChatMessage, "EntityPlayerSP.sendChatMessage", EntityPlayerSP, "sendChatMessage", "func_71165_d", "e", "(Ljava/lang/String;)V", false) \
     X(fieldText, "GuiTextField.getText", GuiTextField, "getText", "func_146179_b", "b", "()Ljava/lang/String;", false) \
-    X(addToSentMessages, "GuiNewChat.addToSentMessages", GuiNewChat, "addToSentMessages", "func_146239_a", "a", "(Ljava/lang/String;)V", false)
+    X(addToSentMessages, "GuiNewChat.addToSentMessages", GuiNewChat, "addToSentMessages", "func_146239_a", "a", "(Ljava/lang/String;)V", false) \
+    X(isUsingItem, "EntityPlayer.isUsingItem", EntityPlayer, "isUsingItem", "func_71039_bw", "bS", "()Z", false) \
+    X(getItem, "ItemStack.getItem", ItemStack, "getItem", "func_77973_b", "b", "()Lnet/minecraft/item/Item;", false) \
+    X(getIdFromItem, "Item.getIdFromItem", Item, "getIdFromItem", "func_150891_b", "b", "(Lnet/minecraft/item/Item;)I", true) \
+    X(getChatStyle, "IChatComponent.getChatStyle", IChatComponent, "getChatStyle", "func_150256_b", "b", "()Lnet/minecraft/util/ChatStyle;", false) \
+    X(setChatHoverEvent, "ChatStyle.setChatHoverEvent", ChatStyle, "setChatHoverEvent", "func_150209_a", "a", "(Lnet/minecraft/event/HoverEvent;)Lnet/minecraft/util/ChatStyle;", false) \
+    X(newHoverEvent, "new HoverEvent", HoverEvent, "<init>", "<init>", "<init>", "(Lnet/minecraft/event/HoverEvent$Action;Lnet/minecraft/util/IChatComponent;)V", false)
 
 enum Meth {
 #define X(id, ...) id,
@@ -167,7 +180,11 @@ inline constexpr MemberName kMethods[MethCount] = {
     X(displayedTitle, "GuiIngame.displayedTitle", GuiIngame, "displayedTitle", "field_175201_x", "x", "Ljava/lang/String;", false) \
     X(displayedSubTitle, "GuiIngame.displayedSubTitle", GuiIngame, "displayedSubTitle", "field_175200_y", "y", "Ljava/lang/String;", false) \
     X(titlesTimer, "GuiIngame.titlesTimer", GuiIngame, "titlesTimer", "field_175195_w", "w", "I", false) \
-    X(chatInput, "GuiChat.inputField", GuiChat, "inputField", "field_146415_a", "a", "Lnet/minecraft/client/gui/GuiTextField;", false)
+    X(chatInput, "GuiChat.inputField", GuiChat, "inputField", "field_146415_a", "a", "Lnet/minecraft/client/gui/GuiTextField;", false) \
+    X(playerInventory, "EntityPlayer.inventory", EntityPlayer, "inventory", "field_71071_by", "bi", "Lnet/minecraft/entity/player/InventoryPlayer;", false) \
+    X(mainInventory, "InventoryPlayer.mainInventory", InventoryPlayer, "mainInventory", "field_70462_a", "a", "[Lnet/minecraft/item/ItemStack;", false) \
+    X(stackSize, "ItemStack.stackSize", ItemStack, "stackSize", "field_77994_a", "b", "I", false) \
+    X(showText, "HoverEvent.Action.SHOW_TEXT", HoverAction, "SHOW_TEXT", "SHOW_TEXT", "a", "Lnet/minecraft/event/HoverEvent$Action;", true)
 
 enum Fld {
 #define X(id, ...) id,
@@ -213,6 +230,12 @@ inline constexpr ClassRename kNotchDescClasses[] = {
     {"net/minecraft/client/settings/KeyBinding", "avb"},
     {"net/minecraft/client/gui/FontRenderer", "avn"},
     {"net/minecraft/client/entity/EntityPlayerSP", "bew"},
+    {"net/minecraft/entity/player/InventoryPlayer", "wm"},
+    {"net/minecraft/item/ItemStack", "zx"},
+    {"net/minecraft/item/Item", "zw"},
+    {"net/minecraft/util/ChatStyle", "ez"},
+    {"net/minecraft/event/HoverEvent", "ew"},
+    {"net/minecraft/event/HoverEvent$Action", "ew$a"},
 };
 
 }  // namespace goose::game::map

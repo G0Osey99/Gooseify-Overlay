@@ -96,9 +96,12 @@ add_library(gooseify_core SHARED
   core/stats/tag_parse.cpp
   core/stats/encounters.cpp
   core/stats/notes.cpp
+  core/stats/backup.cpp
   core/game/jvm.cpp
   core/game/chat.cpp
   core/game/parse.cpp
+  core/game/live_game.cpp
+  core/game/party.cpp
   core/game/card.cpp
   core/game/lookup.cpp
   core/game/autoplay.cpp
@@ -188,6 +191,8 @@ if(GOOSE_TESTS)
   add_executable(gooseify_tests
     tests/tests.cpp
     core/game/parse.cpp
+    core/game/live_game.cpp
+    core/game/party.cpp
     core/ui/rows.cpp
     core/ui/place.cpp
     core/ui/search.cpp
@@ -214,6 +219,7 @@ if(GOOSE_TESTS)
     core/stats/providers.cpp
     core/stats/encounters.cpp
     core/stats/notes.cpp
+    core/stats/backup.cpp
     core/stats/calc.cpp
     core/stats/modes.cpp
     core/stats/tag_parse.cpp)
@@ -228,7 +234,9 @@ if(GOOSE_TESTS)
     core/game/autoplay.cpp
     core/game/chat.cpp
     core/game/generators.cpp
+    core/game/live_game.cpp
     core/game/parse.cpp
+    core/game/party.cpp
     core/stats/calc.cpp
     core/stats/modes.cpp)
   target_include_directories(gooseify_chat_tests PRIVATE core)

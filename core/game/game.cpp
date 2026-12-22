@@ -156,7 +156,8 @@ void Resolve(JNIEnv* env) {
     for (int i = 0; i < FldCount; ++i) {
         const auto& f = kFields[i];
         if (!g_cls[f.owner]) continue;
-        g_fld[i] = env->GetFieldID(g_cls[f.owner], memberName(f), memberDesc(f).c_str());
+        g_fld[i] = f.isStatic ? env->GetStaticFieldID(g_cls[f.owner], memberName(f), memberDesc(f).c_str())
+                              : env->GetFieldID(g_cls[f.owner], memberName(f), memberDesc(f).c_str());
         if (Failed(env)) g_fld[i] = nullptr;
     }
 

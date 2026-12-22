@@ -83,7 +83,67 @@ GameMode ModeFromId(const std::string& id) {
     return id == "skywars" ? GameMode::SkyWars : id == "duels" ? GameMode::Duels : GameMode::Bedwars;
 }
 
+namespace {
+struct BedwarsMode {
+    const char* name;
+    const char* key;  // before each of its figures
+} constexpr kBedwars[kBedwarsModes] = {{"Overall", ""},           {"Solo", "eight_one"},     {"Doubles", "eight_two"},
+                                       {"3v3v3v3", "four_three"}, {"4v4v4v4", "four_four"}, {"4v4", "two_four"}};
+struct BedwarsField {
+    int BedwarsRecord::*field;
+    const char* id;
+    const char* key;
+} constexpr kBedwarsFields[] = {{&BedwarsRecord::finals, "finals", "_final_kills_bedwars"}, {&BedwarsRecord::finalDeaths, "finalDeaths", "_final_deaths_bedwars"},
+                                {&BedwarsRecord::wins, "wins", "_wins_bedwars"},            {&BedwarsRecord::losses, "losses", "_losses_bedwars"},
+                                {&BedwarsRecord::beds, "beds", "_beds_broken_bedwars"},     {&BedwarsRecord::bedsLost, "bedsLost", "_beds_lost_bedwars"},
+                                {&BedwarsRecord::winstreak, "ws", "_winstreak"}};
+}  // namespace
+
+const char* BedwarsModeName(int mode) { return kBedwars[mode > 0 && mode < kBedwarsModes ? mode : 0].name; }
+
+int BedwarsModeFrom(const std::string& text) {
+    std::string s;
+    for (unsigned char c : text) s += (char)std::tolower(c);
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    if (s.rfind("bedwars_", 0) == 0) s.erase(0, 8);
+    if (s == "threes") return 3;
+    if (s == "fours") return 4;
+    for (int i = 1; i < kBedwarsModes; ++i) {
+        std::string name = kBedwars[i].name;
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        if (s == name || s == kBedwars[i].key) return i;  // the whole of it: "Rush Doubles" is a Dream
+    }
+    return 0;
+}
+
+BedwarsStats ReadBedwarsModes(const json& stats) {
+    const json bw = Section(stats, "Bedwars");
+    BedwarsStats out;
+    for (int i = 1; i < kBedwarsModes; ++i)
+        for (const auto& f : kBedwarsFields) out[i].*f.field = Num(bw, std::string(kBedwars[i].key) + f.key, BedwarsRecord{}.*f.field);
+    return out;
+}
+
+json ToJson(const BedwarsStats& s) {
+    json out = json::object();
+    for (int i = 1; i < kBedwarsModes; ++i) {
+        if (s[i] == BedwarsRecord{}) continue;
+        for (const auto& f : kBedwarsFields) out[kBedwars[i].key][f.id] = s[i].*f.field;
+    }
+    return out;
+}
+
+BedwarsStats BedwarsFromJson(const json& j) {
+    BedwarsStats out;
+    for (int i = 1; i < kBedwarsModes; ++i) {
+        const json one = Section(j, kBedwars[i].key);
+        for (const auto& f : kBedwarsFields) out[i].*f.field = Num(one, f.id, BedwarsRecord{}.*f.field);
+    }
+    return out;
+}
+
 std::string Title(const Playing& p) {
+    if (p.mode == GameMode::Bedwars && p.bedwars) return std::string(Name(p.mode)) + " " + BedwarsModeName(p.bedwars);
     return p.mode == GameMode::Duels && p.duel ? std::string(DuelName(p.duel)) + " Duels" : Name(p.mode);
 }
 const char* RatioName(GameMode m) { return m == GameMode::SkyWars ? "KDR" : m == GameMode::Duels ? "WLR" : "FKDR"; }

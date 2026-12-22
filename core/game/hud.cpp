@@ -7,6 +7,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -192,7 +193,81 @@ void ReadEffects(JNIEnv* env, ULONGLONG now) {
               [](const Effect& a, const Effect& b) { return a.endsAt < b.endsAt; });
 }
 
-// Warnings from your own effects: a buff about to run out, or Mining Fatigue from an enemy trap.
+// ---- Your inventory: arrows running low, and Magic Milk drunk ------------------------------------
+constexpr int kBow = 261, kArrow = 262, kMilk = 335;
+constexpr ULONGLONG kMilkMs = 30'000;
+int g_arrows = -1, g_milk = -1;  // at the last read; -1: none yet
+bool g_drinking = false;         // an item was being used then
+ULONGLONG g_milkEnds = 0;
+bool g_milkWarned = false;
+
+void ReadInventory(JNIEnv* env, ULONGLONG now) {
+    if (!g_fld[thePlayer] || !g_fld[playerInventory] || !g_fld[mainInventory] || !g_fld[stackSize] || !Has(getItem) || !Has(getIdFromItem) || !Has(isUsingItem)) return;
+    jobject player = env->GetObjectField(g_mc, g_fld[thePlayer]);
+    if (Failed(env) || !player) return;
+    jobject inventory = env->GetObjectField(player, g_fld[playerInventory]);
+    if (Failed(env) || !inventory) return;
+    auto slots = static_cast<jobjectArray>(env->GetObjectField(inventory, g_fld[mainInventory]));
+    if (Failed(env) || !slots) return;
+    int arrows = 0, milk = 0;
+    bool bow = false;
+    const jsize n = (std::min)(env->GetArrayLength(slots), (jsize)64);
+    for (jsize i = 0; i < n; ++i) {
+        jobject stack = env->GetObjectArrayElement(slots, i);
+        if (Failed(env)) return;
+        if (!stack) continue;
+        jobject item = env->CallObjectMethod(stack, g_meth[getItem]);
+        if (Failed(env)) return;
+        const int id = item ? env->CallStaticIntMethod(g_cls[Item], g_meth[getIdFromItem], item) : 0;
+        if (Failed(env)) return;
+        const int count = env->GetIntField(stack, g_fld[stackSize]);
+        if (Failed(env)) return;
+        bow |= id == kBow;
+        if (id == kArrow) arrows += count;
+        if (id == kMilk) milk += count;
+        if (item) env->DeleteLocalRef(item);
+        env->DeleteLocalRef(stack);
+    }
+    const bool drinking = env->CallBooleanMethod(player, g_meth[isUsingItem]);
+    if (Failed(env)) return;
+    // Without a bow the arrows were only being carried, and dying takes the bow too. With a screen open they
+    // may be going into a chest.
+    if (bow && !ScreenOpen())
+        for (const int low : {0, 5})
+            if (g_arrows > low && arrows <= low) {
+                notify::Push(notify::Kind::Item, arrows ? "Low on arrows" : "Out of arrows", arrows ? std::to_string(arrows) + " left" : "", 0xFFAA00);
+                break;
+            }
+    // Drunk, rather than dropped or lost: it was being used a moment ago.
+    if (g_milk > 0 && milk == g_milk - 1 && g_drinking) {
+        g_milkEnds = now + kMilkMs;
+        g_milkWarned = false;
+    }
+    g_arrows = arrows;
+    g_milk = milk;
+    g_drinking = drinking;
+}
+
+void WatchMilk(ULONGLONG now) {
+    if (chat::TakeMilkWoreOff() || now >= g_milkEnds) g_milkEnds = 0;
+    if (!g_milkEnds) return;
+    Effect e;
+    e.id = -kMilk;  // not a potion's
+    e.name = "Magic Milk";
+    e.level = 0;
+    e.endsAt = g_milkEnds;
+    g_hud.effects.insert(std::upper_bound(g_hud.effects.begin(), g_hud.effects.end(), e, [](const Effect& a, const Effect& b) { return a.endsAt < b.endsAt; }), e);
+    if (now + 5000 >= g_milkEnds && !std::exchange(g_milkWarned, true))
+        notify::Push(notify::Kind::Item, "Magic Milk ending", "Traps see you again in 5 seconds", 0x55FFFF);
+}
+
+void ForgetInventory() {
+    g_arrows = g_milk = -1;
+    g_drinking = false;
+    g_milkEnds = 0;
+}
+
+// Warnings from your own effects: a buff about to run out, or what an enemy trap does to you.
 void WarnEffects(ULONGLONG now) {
     std::map<int, ULONGLONG> current;
     for (const auto& e : g_hud.effects) current[e.id] = e.endsAt;
@@ -201,6 +276,8 @@ void WarnEffects(ULONGLONG now) {
         const bool isNew = it == g_effectsBefore.end();
         if (e.id == 4 && isNew && chat::CurrentMode() == stats::GameMode::Bedwars)
             notify::Push(notify::Kind::Trap, "Mining Fatigue", "You walked into a trap", 0xFFAA00);
+        if (e.id == 15 && isNew && chat::CurrentMode() == stats::GameMode::Bedwars)
+            notify::Push(notify::Kind::Trap, "Blindness", "You walked into a trap", 0xFFAA00);
         const bool watched = e.id == 1 || e.id == 5 || e.id == 8 || e.id == 14;  // speed, strength, jump, invisibility
         // Over 5 s left at the previous read, 5 s or less now.
         if (watched && !isNew && it->second > g_effectsReadAt + 5000 && e.endsAt <= now + 5000)
@@ -219,6 +296,7 @@ void UpdateGameHud(JNIEnv* env) {
         if (g_hud.inGame) {
             g_hud = {};
             g_effectsBefore.clear();  // the next game starts fresh, not diffed against this one
+            ForgetInventory();
             g_diamondClock.Reset();
             g_emeraldClock.Reset();
         }
@@ -243,10 +321,22 @@ void UpdateGameHud(JNIEnv* env) {
         const chat::Sidebar& sidebar = LastSidebar();
         g_diamondClock.Update(g_hud.diamond, sidebar.diamondTier, sidebar.teams <= 4, now);
         g_emeraldClock.Update(g_hud.emerald, sidebar.emeraldTier, sidebar.teams <= 4, now);
+        g_hud.event = sidebar.event;
+        g_hud.eventIn = sidebar.eventIn;
+        g_hud.gameTime = sidebar.gameTime;
+        g_hud.teams.clear();
+        for (const auto& t : sidebar.beds) g_hud.teams.push_back({t.letter, t.bed, t.left});
+        const auto tally = chat::Tally();
+        g_hud.counted = ChatReadable();
+        g_hud.kills = tally.kills;
+        g_hud.finals = tally.finals;
+        g_hud.beds = tally.beds;
+        ReadInventory(env, now);
     }
     ReadEffects(env, now);
     env->PopLocalFrame(nullptr);
     WarnEffects(now);
+    WatchMilk(now);
 }
 
 }  // namespace goose::game::detail

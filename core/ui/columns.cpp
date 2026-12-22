@@ -87,6 +87,29 @@ std::vector<const Column*> Visible(stats::GameMode mode, bool tab) {
     return out;
 }
 
+std::vector<const Column*> Short(stats::GameMode mode) {
+    if (mode == stats::GameMode::Duels) return {Find("title"), Find("wlr")};
+    return {Find("stars"), Find(mode == stats::GameMode::SkyWars ? "kdr" : "fkdr")};
+}
+
+void NameMarks(const Row& r, const ImVec2& from) {
+    const ImVec2 end = ImGui::GetItemRectMax();
+    const float gap = ImGui::GetFontSize() * 0.4f;
+    if (r.out) {
+        const float y = std::floor((from.y + end.y) * 0.5f) + 0.5f;
+        ImGui::GetWindowDrawList()->AddLine({from.x, y}, {end.x, y}, ImGui::GetColorU32(T().text), 1.5f);
+    }
+    if (r.party) {
+        ImGui::SameLine(0, gap);
+        ImGui::TextColored(T().party, ICON_USERS);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("In your party");
+    }
+    if (r.respawn > 0 && !r.out) {
+        ImGui::SameLine(0, gap);
+        ImGui::TextColored(T().mild, "%ds", r.respawn);
+    }
+}
+
 float RowPaddingY() { return Cfg().compactRows || (Font().height > 0 && Font().height < 720) ? 1.f : 4.f; }
 
 namespace {
@@ -166,6 +189,7 @@ void TeamStripe(char team) {
 void DrawCells(const Row& r, const std::vector<const Column*>& cols, const stats::Playing& now, bool menuOpen) {
     const stats::PlayerStats& s = *r.s;
     const bool bedwars = now.mode == stats::GameMode::Bedwars;
+    const stats::BedwarsRecord bed = s.Bed(now);
     const stats::Record& rec = now.mode == stats::GameMode::SkyWars ? s.sky.all : s.duels.Of(now.duel);  // unused in Bed Wars
     const ImVec4 plain = r.self ? T().textBright : T().text;
     const bool ok = s.state == stats::State::Ok;
@@ -241,24 +265,24 @@ void DrawCells(const Row& r, const std::vector<const Column*>& cols, const stats
             else {
                 ImGui::TextColored(TeamColor(title.color), "%s", title.text.c_str());
             }
-        } else if (id == "fkdr") Ratio(s.Fkdr(), FkdrColor(s.Fkdr()));
+        } else if (id == "fkdr") Ratio(bed.Fkdr(), FkdrColor(bed.Fkdr()));
         else if (id == "mfkdr") {
             if (!s.HasMonthly() || (s.monthlyFinals == 0 && s.monthlyFinalDeaths == 0))
                 RightText(T().textUnknown, "-");
             else
                 Ratio(s.Mfkdr(), FkdrColor(s.Mfkdr()));
         } else if (id == "wlr") {
-            const double wlr = bedwars ? s.Wlr() : rec.Wlr();
+            const double wlr = bedwars ? bed.Wlr() : rec.Wlr();
             Ratio(wlr, now.mode == stats::GameMode::Duels ? RatioColor(now.mode, wlr) : plain);
         } else if (id == "kdr") Ratio(rec.Kdr(), now.mode == stats::GameMode::SkyWars ? RatioColor(now.mode, rec.Kdr()) : plain);
-        else if (id == "bblr") Ratio(s.Bblr(), plain);
+        else if (id == "bblr") Ratio(bed.Bblr(), plain);
         else if (id == "kills") Number(rec.kills, T().text);
-        else if (id == "finals") Number(s.finals, T().text);
-        else if (id == "wins") Number(bedwars ? s.wins : rec.wins, T().text);
-        else if (id == "beds") Number(s.beds, T().text);
-        else if (id == "ws" && bedwars) DrawWinstreak(s);
+        else if (id == "finals") Number(bed.finals, T().text);
+        else if (id == "wins") Number(bedwars ? bed.wins : rec.wins, T().text);
+        else if (id == "beds") Number(bed.beds, T().text);
+        else if (id == "ws" && bedwars && !now.bedwars) DrawWinstreak(s);
         else if (id == "ws" || id == "best") {
-            const int ws = id == "ws" ? rec.winstreak : rec.bestWinstreak;
+            const int ws = id != "ws" ? rec.bestWinstreak : bedwars ? bed.winstreak : rec.winstreak;
             RightText(ws < 0 ? T().textUnknown : T().text, ws < 0 ? "?" : std::to_string(ws));  // "?": hidden
         }
     }
@@ -302,8 +326,11 @@ void DrawTeams(const std::vector<Team>& teams, stats::GameMode mode) {
     if (teams.empty()) return;
     const float gap = ImGui::GetFontSize() * 0.9f, inner = ImGui::GetFontSize() * 0.35f;
     ImGui::TextColored(T().textDim, "Teams");
+    const float line = ImGui::GetCursorScreenPos().x + ImGui::GetFontSize() * 28;  // about as wide as the table
     for (const Team& t : teams) {
         ImGui::SameLine(0, gap);
+        if (ImGui::GetCursorScreenPos().x + ImGui::GetFontSize() * 4 > line) ImGui::NewLine();
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (t.Out() ? 0.5f : 1.f));
         if (t.strongest) {
             ImGui::TextColored(T().caution, ICON_TROPHY);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Strongest team, by %s and %s", stats::RatioName(mode), mode == stats::GameMode::Duels ? "wins" : "stars");
@@ -315,9 +342,21 @@ void DrawTeams(const std::vector<Team>& teams, stats::GameMode mode) {
         const std::string name = t.letter ? std::string(1, t.letter) : t.self ? "You" : teams.size() == 2 ? "Them" : "?";
         ImGui::TextColored(TeamColor(t.team), "%s", name.c_str());
         ImGui::PopFont();
-        ImGui::SameLine(0, inner);
-        if (t.known) ImGui::TextColored(RatioColor(mode, t.ratio), "%.2f", t.ratio);
-        else ImGui::TextColored(T().textUnknown, "-");
+        if (t.live) {
+            ImGui::SameLine(0, inner);
+            if (t.bed) ImGui::TextColored(T().good, ICON_BED);
+            else if (t.Out()) ImGui::TextColored(T().bad, ICON_X);
+            else ImGui::TextColored(T().mild, ICON_USER "%d", t.left);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(t.bed ? "Bed still there" : t.Out() ? "Eliminated" : "Bed gone, %d left", t.left);
+        }
+        if (t.known) {
+            ImGui::SameLine(0, inner);
+            ImGui::TextColored(RatioColor(mode, t.ratio), "%.2f", t.ratio);
+        } else if (!t.live) {
+            ImGui::SameLine(0, inner);
+            ImGui::TextColored(T().textUnknown, "-");
+        }
+        ImGui::PopStyleVar();
         if (t.self) {
             const ImVec2 to = ImGui::GetItemRectMax();
             ImGui::GetWindowDrawList()->AddLine({from.x, to.y}, {to.x, to.y}, ImGui::GetColorU32(T().textBright), 1.5f);

@@ -62,7 +62,7 @@ std::string OwnTag(const stats::PlayerStats& s) {
 
 std::string Headline(const stats::PlayerStats& s, const stats::Playing& now) {
     std::string first;
-    double wlr = s.Wlr();
+    double wlr = s.Bed(now).Wlr();
     if (now.mode == stats::GameMode::Duels) {
         const stats::Record& r = s.duels.Of(now.duel);
         const stats::DuelTitle title = stats::TitleFor(now.duel, r.wins);
@@ -75,6 +75,26 @@ std::string Headline(const stats::PlayerStats& s, const stats::Playing& now) {
            Item("WLR", kPlain + Fixed(wlr));
 }
 
+std::vector<std::string> TagLines(const stats::PlayerStats& s) {
+    std::vector<std::string> out;
+    for (const stats::Tag& t : s.tags) {
+        std::string line = std::string(SS) + TagColor(t.color) + OneLine(t.label) + kDim;
+        if (t.source != notes::kSource) line += " from " + t.source;
+        if (!t.verified) line += " (unverified)";
+        if (!t.reason.empty()) line += " - " + OneLine(t.reason);
+        out.push_back(line);
+    }
+    return out;
+}
+
+std::string Hover(const stats::PlayerStats& s, const stats::Playing& now) {
+    std::string out = SS "b" + s.name;
+    if (s.state == stats::State::Ok) out += kDim + " in " + stats::Title(now) + "\n" + Headline(s, now);
+    else if (s.state == stats::State::Nicked) out += kDim + " is nicked";
+    for (const auto& line : TagLines(s)) out += "\n" + line;
+    return out;
+}
+
 std::vector<std::string> Lines(const stats::PlayerStats& s, const stats::Playing& now, int seen) {
     using stats::State;
     std::vector<std::string> out;
@@ -84,9 +104,10 @@ std::vector<std::string> Lines(const stats::PlayerStats& s, const stats::Playing
             out.push_back(name + kDim + "in " + stats::Title(now));
             out.push_back(Headline(s, now));
             if (now.mode == stats::GameMode::Bedwars) {
-                std::string more = Item("Finals", kPlain + Commas(s.finals)) + "  " + Item("Wins", kPlain + Commas(s.wins)) + "  " +
-                                   Item("BBLR", kPlain + Fixed(s.Bblr())) + "  " +
-                                   Item("WS", (s.winstreakApprox ? kPlain + "~" : "") + Streak(s.winstreak));
+                const stats::BedwarsRecord r = s.Bed(now);
+                std::string more = Item("Finals", kPlain + Commas(r.finals)) + "  " + Item("Wins", kPlain + Commas(r.wins)) + "  " +
+                                   Item("BBLR", kPlain + Fixed(r.Bblr())) + "  " +
+                                   Item("WS", (s.winstreakApprox && !now.bedwars ? kPlain + "~" : "") + Streak(r.winstreak));
                 if (s.HasMonthly()) more += "  " + Item("Monthly FKDR", RatioColor(now.mode, s.Mfkdr()) + Fixed(s.Mfkdr()));
                 out.push_back(more);
             } else {
@@ -102,22 +123,16 @@ std::vector<std::string> Lines(const stats::PlayerStats& s, const stats::Playing
         case State::Error: out.push_back(name + kDim + "couldn't be looked up (" + (s.error.empty() ? "no reason given" : s.error) + ")"); break;
         case State::Pending: out.push_back(name + kDim + "couldn't be looked up in time. Try again in a moment"); break;
     }
-    for (const stats::Tag& t : s.tags) {
-        std::string line = std::string(SS) + TagColor(t.color) + OneLine(t.label) + kDim;
-        if (t.source != notes::kSource) line += " from " + t.source;
-        if (!t.verified) line += " (unverified)";
-        if (!t.reason.empty()) line += " - " + OneLine(t.reason);
-        out.push_back(line);
-    }
+    for (auto& line : TagLines(s)) out.push_back(std::move(line));
     if (s.state == State::Ok && (s.tagsFailed || s.tagsPending)) out.push_back(kDim + "Not every tag service answered");
     if (seen > 0) out.push_back(kDim + "Played together " + kPlain + std::to_string(seen) + kDim + (seen == 1 ? " time before" : " times before"));
     return out;
 }
 
-std::string InviteLine(const stats::PlayerStats& s, const std::string& what) {
+static std::string Line(const stats::PlayerStats& s, const std::string& what, const stats::Playing& now) {
     using stats::State;
     std::string line = SS "b" + s.name + " " + kDim + what + "  ";
-    if (s.state == State::Ok) line += Headline(s, {});
+    if (s.state == State::Ok) line += Headline(s, now);
     else line += s.state == State::Nicked ? SS "c" "nicked" : "no stats";
     for (const stats::Tag& t : s.tags) {
         line += std::string("  " SS) + TagColor(t.color) + OneLine(t.label) + (t.verified ? "" : " (unverified)");
@@ -126,6 +141,9 @@ std::string InviteLine(const stats::PlayerStats& s, const std::string& what) {
     if (s.state == State::Ok && (s.tagsFailed || s.tagsPending)) line += "  " + kDim + "not every tag service answered";
     return line;
 }
+
+std::string InviteLine(const stats::PlayerStats& s, const std::string& what) { return Line(s, what, {}); }
+std::string MentionLine(const stats::PlayerStats& s, const stats::Playing& now) { return Line(s, "said your name", now); }
 
 bool MeetsInviteMinimum(const stats::PlayerStats& s) {
     return s.state != stats::State::Ok || (s.Fkdr() >= Cfg().inviteMinFkdr && s.stars >= Cfg().inviteMinStars);

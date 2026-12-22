@@ -56,7 +56,13 @@ struct PlayerStats {
     // either set, "no tags" doesn't mean clean. Not saved to disk.
     unsigned tagsPending = 0, tagsFailed = 0;
     unsigned extrasFailed = 0;  // the same for services that give figures instead; only for asking again
+    BedwarsStats modes;       // Bed Wars by size of game
     long long fetchedAt = 0;  // unix seconds of the Hypixel lookup; 0 while pending
+    // Bed Wars' figures for the size being played, or the overall ones.
+    BedwarsRecord Bed(const Playing& p) const {
+        if (p.bedwars > 0 && p.bedwars < kBedwarsModes) return modes[p.bedwars];
+        return {finals, finalDeaths, wins, losses, beds, bedsLost, winstreak};
+    }
     double Fkdr() const { return finalDeaths ? (double)finals / finalDeaths : finals; }
     bool HasMonthly() const { return monthlyFinals >= 0 && monthlyFinalDeaths >= 0; }
     double Mfkdr() const { return monthlyFinalDeaths ? (double)monthlyFinals / monthlyFinalDeaths : monthlyFinals; }
@@ -64,7 +70,7 @@ struct PlayerStats {
     double Bblr() const { return bedsLost ? (double)beds / bedsLost : beds; }
     // The figures that say most in a mode: its ratio (RatioName), and its measure of experience.
     double Ratio(const Playing& p) const {
-        return p.mode == GameMode::SkyWars ? sky.all.Kdr() : p.mode == GameMode::Duels ? duels.Of(p.duel).Wlr() : Fkdr();
+        return p.mode == GameMode::SkyWars ? sky.all.Kdr() : p.mode == GameMode::Duels ? duels.Of(p.duel).Wlr() : Bed(p).Fkdr();
     }
     double Experience(const Playing& p) const {  // stars, or wins in Duels
         return p.mode == GameMode::SkyWars ? sky.stars : p.mode == GameMode::Duels ? duels.Of(p.duel).wins : stars;

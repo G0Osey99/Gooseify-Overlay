@@ -89,6 +89,16 @@ std::optional<std::vector<Note>> Parse(const std::string& text) {
     return out;
 }
 
+std::string ToText(const std::vector<Note>& notes) {
+    nlohmann::json arr = nlohmann::json::array();
+    for (const Note& n : notes) {
+        arr.push_back({{"name", n.name}, {"uuid", n.uuid}, {"mark", Id(n.mark)}, {"text", n.text}, {"at", n.at}});
+        if (n.nick) arr.back()["nick"] = true;
+    }
+    // Text that isn't valid UTF-8 is repaired rather than thrown about.
+    return arr.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
 // Adds the unsaved changes to what's in notes.json now, which another game may have changed. Notes
 // change rarely and there are few of them, so this is done straight away. g_mu held.
 void Save() {
@@ -105,13 +115,7 @@ void Save() {
             files::SetAside(File());
         }
     }
-    nlohmann::json arr = nlohmann::json::array();
-    for (const Note& n : g_notes) {
-        arr.push_back({{"name", n.name}, {"uuid", n.uuid}, {"mark", Id(n.mark)}, {"text", n.text}, {"at", n.at}});
-        if (n.nick) arr.back()["nick"] = true;
-    }
-    // Text that isn't valid UTF-8 is repaired rather than thrown about.
-    if (paths::WriteAtomic(File(), arr.dump(2, ' ', false, nlohmann::json::error_handler_t::replace))) g_unsaved.clear();
+    if (paths::WriteAtomic(File(), ToText(g_notes))) g_unsaved.clear();
     else GLOG("couldn't save notes.json; trying again later");
 }
 
@@ -171,6 +175,27 @@ void Set(Note note) {
 void Remove(const Note& note) {
     std::lock_guard lock(g_mu);
     if (Match(note.name, note.uuid, note.nick) != g_notes.end()) Do({Change::Remove, note.name, note.uuid, note});
+}
+
+std::string Export() {
+    std::lock_guard lock(g_mu);
+    return ToText(g_notes);
+}
+
+int Import(const std::string& json) {
+    const auto notes = Parse(json);
+    if (!notes) return -1;
+    std::lock_guard lock(g_mu);
+    int taken = 0;
+    for (const Note& n : *notes) {
+        if (const auto it = Match(n.name, n.uuid, n.nick); it != g_notes.end() && it->at >= n.at) continue;
+        const Change c{Change::Put, n.name, n.uuid, n};
+        Apply(c);
+        g_unsaved.push_back(c);
+        ++taken;
+    }
+    if (taken) Save();
+    return taken;
 }
 
 std::vector<Note> All(const std::string& filter) {

@@ -39,7 +39,9 @@ struct Config {
     bool chatTagsInHubs = false;  // also look up everyone who talks in a hub
     float hudScale = 0.85f;  // size of the overlay, Session Stats, Game HUD and notifications
     float menuScale = 1.0f;  // size of Gooseify's menu, on top of the window size (not Minecraft's GUI scale)
-    bool gameHud = true;     // generator timers and your potion effects, in games
+    bool gameHud = true;     // generator timers, the next event and your potion effects, in games
+    bool gameEvents = true;  // on it: the next event and the game's time
+    bool gameCounts = true;  // on it: your kills, final kills and beds this game
     bool questsHud = true;   // your Bed Wars quests, in lobbies (not in games); needs sessionHud
 
     // Automation. All off until you turn them on.
@@ -55,11 +57,14 @@ struct Config {
     bool notifications = true;
     float notifyX = -1, notifyY = -1;  // where you dragged them: top-left as a fraction of the screen; -1 unset
     float notifySeconds = 5.0f;
-    bool notifyKinds[6] = {true, true, true, true, true, true};
+    bool notifyKinds[8] = {true, true, true, true, true, true, false, false};
+    bool notifySound = false;  // Windows' own notification sound with each
 
     // Party invites: who they're from, looked up for you. Never answered for you.
     bool inviteStats = true;
     float inviteMinFkdr = 0, inviteMinStars = 0;  // under either: no notification
+    bool mentionStats = false;  // the stats of whoever says your name in chat
+    bool duelCard = false;      // your opponent's card in chat when a 1v1 starts
     // The player-list key's real code while Gooseify has it unbound; 0 when it isn't. If the game
     // ever saved the unbound key, the next load puts this back.
     int tabKeyUnboundFrom = 0;
@@ -75,6 +80,12 @@ struct Config {
     int overlaySort = 0;      // 0 by team, 1 by the mode's ratio, 2 by stars (wins in Duels), 3 tagged players first
     bool lobbySummary = true;  // the overlay's line of lobby averages, tagged and nicked players
     bool compactRows = false;  // tighter rows in the overlay and tab list
+    bool overlayShort = false;  // only names with their tags, stars and the mode's ratio
+    bool teamBeds = true;       // each team's bed, or how many are left, on the overlay's Teams line
+    bool bedwarsModeStats = false;  // Bed Wars figures for the size being played (doubles...) instead of overall
+    // Session Stats' rows in Bed Wars: any of "fkdr", "wlr", "bblr", "finals", "wins", "beds", "time".
+    std::vector<std::string> sessionRows{"fkdr", "wlr", "bblr", "finals", "wins", "beds"};
+    int sessionCompare = 0;  // what the session is held against: 0 overall, 1 this month (Urchin; only has FKDR)
     float fkdrSteps[4] = {1, 3, 5, 10};          // where FKDR's colour changes, low to high
     float kdrSteps[4] = {1, 2, 3, 5};            // SkyWars' KDR
     float wlrSteps[4] = {1, 2, 3, 5};            // Duels' WLR

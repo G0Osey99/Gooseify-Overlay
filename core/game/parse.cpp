@@ -67,9 +67,28 @@ bool PrivateChat(const std::string& plain) {
     return false;
 }
 
+std::string SidebarText(const std::string& line) {
+    std::string s = StripColors(line);
+    for (const auto& [mark, as] : {std::pair{"\xE2\x9C\x93", "+"}, {"\xE2\x9C\x94", "+"}, {"\xE2\x9C\x97", "x"}, {"\xE2\x9C\x98", "x"}})
+        for (size_t at; (at = s.find(mark)) != std::string::npos;) s.replace(at, 3, as);
+    std::erase_if(s, [](char c) { return (unsigned char)c >= 0x80; });
+    return s;
+}
+
+namespace {
+// Bed Wars' timetable. The next event says which tiers the generators are at, and how long the game has run.
+const struct Event {
+    const char* name;
+    int at;  // seconds into the game
+    int diamond, emerald;  // the tiers until then
+} kEvents[] = {{"Diamond II", 360, 1, 1},   {"Emerald II", 720, 2, 1}, {"Diamond III", 1080, 2, 2},  {"Emerald III", 1440, 3, 2},
+               {"Bed Gone", 1800, 3, 3}, {"Sudden Death", 2400, 3, 3}, {"Game End", 3000, 3, 3}};
+}  // namespace
+
 Sidebar ReadSidebar(const std::vector<std::string>& lines, const std::string& title) {
     using stats::GameMode;
-    static const std::regex team(R"(^[A-Z] (Red|Blue|Green|Yellow|Aqua|White|Pink|Gray): )");
+    static const std::regex team(R"(^([A-Z]) (?:Red|Blue|Green|Yellow|Aqua|White|Pink|Gray): *(\+|x|\d+)?( +YOU)?)");
+    static const std::regex event(R"(^ *([A-Za-z]+ [A-Za-z]+) in (\d+):(\d\d))");
     static const std::regex idLine(R"(^\d\d/\d\d/\d\d\s+([A-Za-z0-9]+))");
     Sidebar out;
     if (lines.empty()) return out;
@@ -80,7 +99,13 @@ Sidebar ReadSidebar(const std::vector<std::string>& lines, const std::string& ti
     std::string modeLine;
     for (const auto& l : lines) {
         std::smatch m;
-        if (std::regex_search(l, team)) teams = true, ++out.teams;
+        if (std::regex_search(l, m, team)) {
+            teams = true, ++out.teams;
+            const std::string state = m[2].str();
+            if (!state.empty()) out.beds.push_back({l[0], state == "+", std::isdigit((unsigned char)state[0]) ? std::atoi(state.c_str()) : 0, m[3].matched});
+        }
+        out.dream |= l.find("[D]") != std::string::npos;
+        out.privateGame |= l.find("[P]") != std::string::npos;
         like += std::regex_search(l, anyTeam) && l.size() > 1 && l[1] == ' ';
         if (std::regex_match(l, m, counted)) most = std::atoi(m[1].str().c_str());
         if (out.serverId.empty() && std::regex_search(l, m, idLine)) out.serverId = m[1].str();
@@ -95,14 +120,21 @@ Sidebar ReadSidebar(const std::vector<std::string>& lines, const std::string& ti
         clock |= starts("time left");
         streaks |= starts("overall winstreak") || starts("mode winstreak");
         if (starts("mode: ")) modeLine = s.substr(6);
-        // The next event says which tiers the generators are at.
-        static const struct {
-            const char* event;
-            int diamond, emerald;
-        } kEvents[] = {{"diamond ii in", 1, 1}, {"emerald ii in", 2, 1}, {"diamond iii in", 2, 2}, {"emerald iii in", 3, 2},
-                       {"bed gone in", 3, 3},   {"sudden death in", 3, 3}, {"game end in", 3, 3}};
-        for (const auto& e : kEvents)
-            if (starts(e.event)) out.diamondTier = e.diamond, out.emeraldTier = e.emerald;
+        int before = 0;  // when the event before this one was
+        for (const auto& e : kEvents) {
+            std::string named = std::string(e.name) + " in";
+            std::transform(named.begin(), named.end(), named.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+            if (starts(named.c_str())) {
+                out.diamondTier = e.diamond, out.emeraldTier = e.emerald;
+                if (std::regex_search(l, m, event)) {
+                    out.event = e.name;
+                    out.eventIn = std::atoi(m[2].str().c_str()) * 60 + std::atoi(m[3].str().c_str());
+                    // Further off than it can be: a private game with a timetable of its own.
+                    if (out.eventIn <= e.at - before) out.gameTime = e.at - out.eventIn;
+                }
+            }
+            before = e.at;
+        }
     }
     auto titled = [&](const char* with) { return title.find(with) != std::string::npos; };
     const int duel = stats::DuelTypeFrom(modeLine);
@@ -122,6 +154,10 @@ Sidebar ReadSidebar(const std::vector<std::string>& lines, const std::string& ti
         out.place = ours && teams ? Place::Game : ours && players && map ? Place::Pregame : Place::Hub;
         out.teamMode = out.place == Place::Pregame && (modeLine.empty() ? most > 8 : modeLine.find("solo") == std::string::npos);
         out.foreign = bedwars && out.place == Place::Hub && !players && like >= 2;
+        if (out.place == Place::Pregame) {
+            out.bedwars = stats::BedwarsModeFrom(modeLine);
+            out.dream |= !modeLine.empty() && !out.bedwars;
+        }
     }
     return out;
 }

@@ -32,6 +32,7 @@
 #include "game/lookup.h"
 #include "net/http.h"
 #include "notify.h"
+#include "stats/backup.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
 #include "stats/notes.h"
@@ -103,6 +104,9 @@ void Fail(const std::string& what, int status) {  // 0: works again
 }
 }  // namespace
 
+namespace goose {
+void OpenPage(const wchar_t*) {}
+}
 #ifndef _WIN32  // Windows runs the real one
 namespace goose::secret {
 std::optional<std::string> Protect(const std::string& plain) { return "test" + std::string(plain.rbegin(), plain.rend()); }
@@ -116,6 +120,9 @@ namespace goose::chat {
 Place CurrentPlace() { return g_place; }
 stats::GameMode CurrentMode() { return g_gameMode; }
 int CurrentDuel() { return 0; }
+int g_bedwarsMode = 0;
+int CurrentBedwars() { return Cfg().bedwarsModeStats ? g_bedwarsMode : 0; }
+void SetBedwarsMode(int mode) { g_bedwarsMode = mode; }
 std::string CurrentGameKey() { return "m1A"; }
 bool Arriving() { return false; }
 bool GameHere() { return g_place == Place::Game; }
@@ -306,6 +313,12 @@ void CardTests() {
     CHECK(text({}, 1) == "Ace in Bed Wars|[1184\xE2\x9C\xAA]  FKDR 13.06  WLR 4.36|Finals 51,200  Wins 9,640  BBLR 0.00  WS ?|"
                          "Sniper from Xadia (unverified) - queues|Played together 1 time before|");
     CHECK(text({stats::GameMode::Duels}).find("WLR 2.00  KDR 2.00|Wins 60  Kills 100  WS ?  Best 12|") != std::string::npos);
+    const std::string hover = chat::StripColors(game::card::Hover(s, {}));
+    CHECK(hover.rfind("Ace in Bed Wars\n[1184", 0) == 0 && hover.find("\nSniper from Xadia (unverified) - queues") != std::string::npos);
+    s.modes[2] = {30, 10, 8, 4, 2, 1};
+    stats::Playing doubles;
+    doubles.bedwars = 2;
+    CHECK(text(doubles).find("Ace in Bed Wars Doubles|") == 0 && text(doubles).find("FKDR 3.00  WLR 2.00|Finals 30  Wins 8  BBLR 2.00") != std::string::npos);
     s.tags[0].reason = "two\nlines \xF0\x9F\x98\x80!";
     CHECK(text({}).find("- two lines ?!|") != std::string::npos);
     // An invite has what you wrote about them, but not the services' reasons.
@@ -336,6 +349,11 @@ void LookupTests() {
     Fail("hypixel/Broken", 0);
     lookup::Command("Broken");
     CHECK(Printed(3).size() >= 3);
+
+    // Your name in chat: one line about whoever said it.
+    lookup::Mention("Asked");
+    const auto said = Printed(1);
+    CHECK(said.size() == 1 && said[0].rfind("Asked said your name", 0) == 0 && said[0].find("FKDR 10.00") != std::string::npos);
 
     // Party invites: 10 FKDR, no stars.
     lookup::Invite("Asked", "");
@@ -805,6 +823,41 @@ void TagQueueTests() {
     SetNet([] { g_requestsLeft = -1; });
 }
 
+void BackupTests() {
+    using notes::Mark;
+    const std::string start = notes::Export();
+    notes::Set({"Kept", "id-kept", Mark::Good, "first"});
+    encounters::Start();
+    encounters::Record({{"Mate", "id-mate"}}, "mini70", "Me", stats::GameMode::Bedwars);
+    encounters::Record({{"Mate", "id-mate"}}, "mini71", "Me", stats::GameMode::Bedwars);
+    const std::string file = backup::Export();
+    CHECK(!file.empty() && backup::List() == std::vector<std::string>{file});
+
+    CHECK(backup::Import(file) == "Nothing new in it");  // the same games aren't counted twice
+    CHECK(encounters::TimesBefore("Mate", "id-mate", "") == 2);
+    // On another PC, with a newer note on one of them and fewer games.
+    auto j = json::parse(std::ifstream(Folder() / "backups" / file));
+    for (auto& n : j["notes"])
+        if (n["name"] == "Kept") n["at"] = 5, n["text"] = "older";
+    j["notes"].push_back({{"name", "Added"}, {"uuid", "id-added"}, {"mark", "avoid"}, {"text", "from there"}, {"at", 7}});
+    for (auto& e : j["encounters"])
+        if (e["name"] == "Mate") e["games"] = 9, e["first"] = 3;
+    std::ofstream(Folder() / "backups" / "other.json") << j;
+    CHECK(backup::Import("other.json") == "Added or updated 1 note and 1 player");
+    CHECK(notes::Find("Kept")->text == "first" && notes::Find("Added")->mark == Mark::Avoid);
+    CHECK(encounters::TimesBefore("Mate", "id-mate", "") == 9);
+    encounters::Stop();
+    const auto disk = json::parse(std::ifstream(Folder() / "encounters.json"));
+    CHECK(std::any_of(disk.begin(), disk.end(), [](const json& e) { return e["name"] == "Mate" && e["games"] == 9 && e["first"] == 3; }));
+
+    std::ofstream(Folder() / "backups" / "bad.json") << "{}";
+    CHECK(backup::Import("bad.json") == "bad.json isn't a Gooseify backup");
+    CHECK(backup::Import("gone.json") == "Couldn't read gone.json");
+    encounters::Clear();
+    for (const auto& n : notes::All()) notes::Remove(n);
+    notes::Import(start);
+}
+
 void EncounterTests() {
     constexpr auto Bed = stats::GameMode::Bedwars;
     std::ofstream(Folder() / "encounters.json") << R"([{"name": "Old", "games": 3, "first": 1, "last": 2, "server": "mini0"}])";  // before M8
@@ -894,11 +947,11 @@ void StatsTests() {
     const long long now = (long long)std::time(nullptr);
     std::ofstream(Folder() / "stats_cache.json")
         << json{{"version", 1},
-                {"players", {{{"name", "Cached"}, {"uuid", "id-Cached"}, {"finals", 1}, {"fetchedAt", now}, {"skywars", {{"stars", 7.5}}}, {"duels", {{"sumo", {5, 1, 5, 1, 2, 3}}}}},
+                {"players", {{{"name", "Cached"}, {"uuid", "id-Cached"}, {"finals", 1}, {"fetchedAt", now}, {"skywars", {{"stars", 7.5}}}, {"duels", {{"sumo", {5, 1, 5, 1, 2, 3}}}}, {"bedwarsModes", {{"eight_two", {{"finals", 6}, {"finalDeaths", 2}}}}}},
                              {{"name", "Outdated"}, {"uuid", "id-Outdated"}, {"finals", 1}, {"fetchedAt", now}},
-                             {{"name", "Ageing"}, {"uuid", "id-Ageing"}, {"finals", 1}, {"fetchedAt", now - 2 * 3600 + 2}, {"skywars", json::object()}, {"duels", json::object()}},
-                             {{"name", "Hour"}, {"uuid", "id-Hour"}, {"finals", 1}, {"fetchedAt", now - 3600}, {"skywars", json::object()}, {"duels", json::object()}},
-                             {{"name", "OldNick"}, {"nicked", true}, {"fetchedAt", now - 3600}, {"skywars", json::object()}, {"duels", json::object()}}}}};
+                             {{"name", "Ageing"}, {"uuid", "id-Ageing"}, {"finals", 1}, {"fetchedAt", now - 2 * 3600 + 2}, {"skywars", json::object()}, {"duels", json::object()}, {"bedwarsModes", json::object()}},
+                             {{"name", "Hour"}, {"uuid", "id-Hour"}, {"finals", 1}, {"fetchedAt", now - 3600}, {"skywars", json::object()}, {"duels", json::object()}, {"bedwarsModes", json::object()}},
+                             {{"name", "OldNick"}, {"nicked", true}, {"fetchedAt", now - 3600}, {"skywars", json::object()}, {"duels", json::object()}, {"bedwarsModes", json::object()}}}}};
     Cfg() = {};
     Cfg().urchinKey = "key";
     Cfg().urchinMonthly = false;
@@ -913,6 +966,7 @@ void StatsTests() {
     CHECK(Asked("hypixel/Cached") == 0);
     CHECK(Asked("urchin/Cached") == 1);
     CHECK(Of("Cached").sky.stars == 7.5);
+    CHECK(Of("Cached").modes[2].Fkdr() == 3);
     CHECK(Of("Cached").duels.Of(stats::DuelTypeFrom("sumo")).bestWinstreak == 3);
     // Saved before SkyWars and Duels were: looked up again, and one reply fills every mode.
     CHECK(Until("Outdated", Ok));
@@ -1054,6 +1108,7 @@ int main() {
     ConfigTests();
     EncounterTests();
     NoteTests();
+    BackupTests();
     CardTests();
     AutoplayTests();
     StatsTests();

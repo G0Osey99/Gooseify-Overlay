@@ -41,8 +41,7 @@ std::vector<std::string> SidebarLines(JNIEnv* env, std::string& title) {
     if (Failed(env) || !objective) return lines;
     if (Has(objectiveTitle)) {
         auto t = static_cast<jstring>(env->CallObjectMethod(objective, g_meth[objectiveTitle]));
-        if (!Failed(env) && t) title = chat::StripColors(JavaString(env, t));
-        std::erase_if(title, [](char c) { return (unsigned char)c >= 0x80; });
+        if (!Failed(env) && t) title = chat::SidebarText(JavaString(env, t));
     }
     jobject scores = env->CallObjectMethod(board, g_meth[getSortedScores], objective);
     if (Failed(env) || !scores) return lines;
@@ -61,9 +60,7 @@ std::vector<std::string> SidebarLines(JNIEnv* env, std::string& title) {
                 if (!Failed(env) && shown) {
                     // Hypixel splits each line around a placeholder symbol (prefix + symbol + suffix),
                     // e.g. "12/21/26 m1" + symbol + "5R". Keep plain ASCII so the pieces join up.
-                    std::string s = chat::StripColors(JavaString(env, shown));
-                    std::erase_if(s, [](char c) { return (unsigned char)c >= 0x80; });
-                    lines.push_back(std::move(s));
+                    lines.push_back(chat::SidebarText(JavaString(env, shown)));
                 }
             }
         }
@@ -199,7 +196,8 @@ void UpdatePlace(JNIEnv* env) {
         g_roster.Clear();
         teamsServer = sidebar.serverId;
     }
-    chat::SetPlace(place, sidebar.serverId, sidebar.mode, sidebar.duel, sidebar.teamMode);
+    chat::SetPlace(place, sidebar.serverId, sidebar.mode, sidebar.duel, sidebar.teamMode, sidebar.bedwars,
+                   !sidebar.dream && !sidebar.privateGame);
     // For a moment after the game starts the tab list still holds the scrambled pregame names
     // (random 10-character names); wait for the real ones before using it.
     // Once none of the names the game started with is left (yours isn't scrambled, so one may stay),

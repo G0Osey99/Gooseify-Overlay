@@ -10,7 +10,9 @@
 
 #include "render/menu_key.h"
 #include "util/text.h"
+#include "game/live_game.h"
 #include "game/parse.h"
+#include "game/party.h"
 #include "stats/hypixel.h"
 #include "stats/quests.h"
 #include "stats/session_base.h"
@@ -120,6 +122,103 @@ void SidebarTests() {
     CHECK(hub.place == Place::Hub);
     CHECK(hub.mode == stats::GameMode::Bedwars);
     CHECK_EQ(hub.serverId, std::string());
+}
+
+void BedwarsSidebarTests() {
+    using chat::Place, chat::ReadSidebar;
+    const auto text = [](std::vector<std::string> lines) {
+        for (auto& l : lines) l = chat::SidebarText(l);
+        return lines;
+    };
+    const auto s = ReadSidebar(text({"\xC2\xA7" "712/21/26 m1A", "Emerald II in 1:22", "\xC2\xA7" "cR \xC2\xA7" "fRed: \xC2\xA7" "a\xE2\x9C\x93 YOU", "B Blue: 1", "G Green: \xE2\x9C\x97", "Kills: 0"}), "BED WARS");
+    CHECK(s.place == Place::Game && s.beds.size() == 3);
+    if (s.beds.size() == 3) {
+        CHECK(s.beds[0].letter == 'R' && s.beds[0].bed && s.beds[0].yours);
+        CHECK(s.beds[1].letter == 'B' && !s.beds[1].bed && s.beds[1].left == 1 && !s.beds[1].yours);
+        CHECK(s.beds[2].letter == 'G' && !s.beds[2].bed && s.beds[2].left == 0);
+    }
+    CHECK_EQ(s.event, std::string("Emerald II"));
+    CHECK_EQ(s.eventIn, 82);
+    CHECK_EQ(s.gameTime, 720 - 82);
+    CHECK_EQ(ReadSidebar({"Bed Gone in 6:00", "R Red: +"}, "BED WARS").gameTime, 1440);
+    CHECK_EQ(ReadSidebar({"Diamond III in 9:00", "R Red: +"}, "BED WARS").gameTime, -1);  // a timetable of its own
+    CHECK(!s.dream && !s.privateGame);
+
+    const auto lobby = [](const char* mode) { return ReadSidebar({"12/21/26 m1A", "Map: X", "Players: 3/16", std::string("Mode: ") + mode}, "BED WARS"); };
+    CHECK_EQ(lobby("Doubles").bedwars, 2);
+    CHECK_EQ(lobby("3v3v3v3").bedwars, 3);
+    CHECK(!lobby("4v4").dream && lobby("4v4").bedwars == 5);
+    CHECK(lobby("Rush Doubles").dream && !lobby("Rush Doubles").bedwars);
+    CHECK(ReadSidebar({"12/21/26 m1A [P]", "R Red: +"}, "BED WARS").privateGame);
+}
+
+void LiveGameTests() {
+    chat::LiveGame g;
+    auto player = [](const std::string& n) { return n == "Me" || n == "Bob" || n == "Al"; };
+    auto say = [&](const char* line, unsigned long long at = 1000) { g.OnLine(line, player, "Me", at); };
+    say("Bob was killed by Me.");
+    CHECK_EQ(g.Yours().kills, 1);
+    CHECK_EQ(g.RespawnIn("Bob", 1000), 5);
+    CHECK_EQ(g.RespawnIn("Bob", 3500), 3);
+    CHECK_EQ(g.RespawnIn("Bob", 6000), 0);
+    say("Al fell into the void.");
+    CHECK(g.RespawnIn("Al", 1000) == 5 && g.Yours().kills == 1);
+    say("Bob's heart was broken by Me. FINAL KILL!", 2000);
+    CHECK(g.Yours().finals == 1 && g.Yours().kills == 1 && g.Out("Bob") && !g.RespawnIn("Bob", 2000));
+    say("Me was killed by Al.");
+    CHECK(g.Yours().kills == 1 && g.RespawnIn("Me", 1000) == 5);
+    say("BED DESTRUCTION > Red Bed was iced by Me!");
+    say("BED DESTRUCTION > Your Bed was iced by Al!");
+    CHECK_EQ(g.Yours().beds, 1);
+    const auto before = g.Yours();
+    for (const char* other : {"Al disconnected.", "Al reconnected.", "Al purchased Sharpened Swords", "Stranger was killed by Me.", "Me2 was killed by Al."}) say(other, 90'000);
+    CHECK(g.Yours() == before && !g.RespawnIn("Al", 90'000) && !g.RespawnIn("Me2", 90'000));
+    g.Clear();
+    CHECK(!g.Out("Bob") && g.Yours() == chat::LiveGame::Tally{});
+}
+
+void PartyListTests() {
+    chat::PartyList p;
+    auto say = [&](const char* line) { p.OnLine(line, "Me"); };
+    say("[MVP+] Al joined the party.");
+    CHECK(p.Has("Al") && p.Size() == 1);
+    say("[VIP] Bob: Cat joined the party.");  // someone typing it
+    CHECK(!p.Has("Cat"));
+    say("[MVP+] Al has left the party.");
+    CHECK_EQ(p.Size(), (size_t)0);
+    say("You have joined [MVP++] Al's party!");
+    say("You'll be partying with: Bob, [VIP] Cat");
+    CHECK(p.Has("Al") && p.Has("Bob") && p.Has("Cat") && p.Size() == 3);
+    say("The party was transferred to Bob because [MVP++] Al left");
+    CHECK(!p.Has("Al") && p.Size() == 2);
+    say("Party Members (3)\n\nParty Leader: [MVP+] Dee \xE2\x97\x8F\nParty Members: Me \xE2\x97\x8F [VIP] Eve \xE2\x97\x8F");
+    CHECK(p.Has("Dee") && p.Has("Eve") && !p.Has("Bob") && !p.Has("Me") && p.Size() == 2);
+    say("Party > [MVP+] Fay: hi");
+    CHECK(p.Has("Fay"));
+    say("You left the party.");
+    CHECK_EQ(p.Size(), (size_t)0);
+    say("Al joined the party.");
+    say("[MVP+] Al has disbanded the party!");
+    CHECK_EQ(p.Size(), (size_t)0);
+    say("Al joined the party.");
+    p.OnLine("hello", "Alt");  // another account
+    CHECK_EQ(p.Size(), (size_t)0);
+}
+
+void BedwarsModeTests() {
+    const auto j = nlohmann::json::parse(R"({"Bedwars": {"final_kills_bedwars": 100, "eight_two_final_kills_bedwars": 30, "eight_two_final_deaths_bedwars": 10,
+        "eight_two_wins_bedwars": 8, "eight_two_losses_bedwars": 4, "eight_two_winstreak": 3, "four_four_beds_lost_bedwars": "x"}})");
+    const auto s = stats::ReadBedwarsModes(j);
+    CHECK(s[2].Fkdr() == 3 && s[2].Wlr() == 2 && s[2].winstreak == 3 && s[1].winstreak == -1 && s[4].bedsLost == 0);
+    CHECK(stats::BedwarsFromJson(stats::ToJson(s)) == s);
+    stats::PlayerStats p;
+    p.finals = 100, p.finalDeaths = 50, p.modes = s;
+    stats::Playing now;
+    CHECK_EQ(p.Ratio(now), 2.0);
+    now.bedwars = 2;
+    CHECK_EQ(p.Ratio(now), 3.0);
+    CHECK_EQ(stats::Title(now), std::string("Bed Wars Doubles"));
+    CHECK(stats::BedwarsModeFrom("BEDWARS_EIGHT_ONE") == 1 && stats::BedwarsModeFrom("BEDWARS_EIGHT_TWO_RUSH") == 0);
 }
 
 void TeamRosterTests() {
@@ -433,6 +532,9 @@ void RowTests() {
     CHECK(lobby.tagged == 1 && lobby.nicked == 1);
     CHECK_EQ(Summarize({}).known, 0);
     CHECK(Teams({{&weak, nullptr, 'c', 'R'}, {&strong, nullptr, '9', 'B'}}).empty());  // solos
+    // With the sidebar's beds they're there, without averages. Eliminated teams come last and are never the strongest.
+    const auto solos = Teams({{&weak, nullptr, 'c', 'R'}, {&strong, nullptr, '9', 'B'}}, {}, {{'R', true, 0}, {'B', false, 0}});
+    CHECK(solos.size() == 2 && solos[0].letter == 'R' && solos[0].bed && !solos[0].known && !solos[0].strongest && solos[1].Out());
 
     // Each mode by its own figures.
     using stats::GameMode;
@@ -868,6 +970,10 @@ int main() {
     DuelTypeTests();
     TitleTests();
     ModeStatsTests();
+    BedwarsSidebarTests();
+    LiveGameTests();
+    PartyListTests();
+    BedwarsModeTests();
     TeamRosterTests();
     SessionCountTests();
     OverlayGateTests();

@@ -35,7 +35,8 @@ namespace goose::ui {
 void DrawGameHud(bool menuOpen) {
     auto anyIn = [](const game::GameHud& h) {
         return h.inGame &&
-               (h.diamond.count || h.diamond.estimated || h.emerald.count || h.emerald.estimated || !h.effects.empty());
+               (h.diamond.count || h.diamond.estimated || h.emerald.count || h.emerald.estimated || !h.effects.empty() ||
+                (Cfg().gameEvents && !h.event.empty()) || (Cfg().gameCounts && h.counted));
     };
     const bool live = anyIn(game::CurrentHud());
     if (!live && !menuOpen) return;
@@ -45,8 +46,32 @@ void DrawGameHud(bool menuOpen) {
     }
     const game::GameHud h = hud::Sample() ? sample::GameHud(GetTickCount64()) : game::CurrentHud();
     const bool any = anyIn(h);
-    hud::Header();
-    if (!any) hud::Empty("Generator timers and your potions show here in games");
+    char clock[16] = "";
+    if (Cfg().gameEvents && h.gameTime >= 0) snprintf(clock, sizeof clock, "%d:%02d", h.gameTime / 60, h.gameTime % 60);
+    hud::Header(clock);
+    if (!any) hud::Empty("Generator timers, the next event and your potions show here in games");
+    if (Cfg().gameEvents && !h.event.empty()) {
+        ImGui::TextColored(T().textDim, "Next");
+        ImGui::SameLine();
+        ImGui::TextUnformatted(h.event.c_str());
+        if (h.eventIn >= 0) {
+            ImGui::SameLine();
+            ImGui::TextColored(h.eventIn <= 30 ? T().mild : T().textBright, "%d:%02d", h.eventIn / 60, h.eventIn % 60);
+        }
+    }
+    if (Cfg().gameCounts && h.counted) {
+        auto count = [](const char* label, int n) {
+            ImGui::TextColored(T().textDim, "%s", label);
+            ImGui::SameLine(0, ImGui::GetFontSize() * 0.35f);
+            ImGui::Text("%d", n);
+        };
+        const float gap = ImGui::GetFontSize() * 0.9f;
+        count("Kills", h.kills);
+        ImGui::SameLine(0, gap);
+        count("Finals", h.finals);
+        ImGui::SameLine(0, gap);
+        count("Beds", h.beds);
+    }
     if (any && ImGui::BeginTable("game", 3, ImGuiTableFlags_SizingFixedFit)) {
         auto gen = [](const char* name, const ImVec4& color, const game::Generator& g) {
             if (!g.count && !g.estimated) return;
@@ -70,7 +95,7 @@ void DrawGameHud(bool menuOpen) {
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(e.name.c_str());
             ImGui::TableNextColumn();
-            ImGui::TextColored(T().textDim, "%s", Roman(e.level));
+            if (e.level > 0) ImGui::TextColored(T().textDim, "%s", Roman(e.level));
             ImGui::TableNextColumn();
             ImGui::TextColored(left <= 5 ? T().bad : T().textBright, "%lld:%02lld", left / 60, left % 60);
         }

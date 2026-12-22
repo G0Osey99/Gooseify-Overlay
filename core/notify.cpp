@@ -26,6 +26,8 @@ const char* Name(Kind k) {
         case Kind::Trap: return "Traps (yours set off, or you walked into one)";
         case Kind::Potion: return "Your potions running out";
         case Kind::Invite: return "Party invites";
+        case Kind::OtherBed: return "Other teams' beds destroyed";
+        case Kind::Item: return "Low arrows and Magic Milk";
         case Kind::Count: break;
     }
     return "?";
@@ -37,6 +39,7 @@ void Add(Kind kind, const std::string& title, const std::string& body, unsigned 
     std::lock_guard lock(g_mu);
     for (const auto& it : g_items)
         if (it.title == title && it.body == body && now - it.at < kRepeatMs) return;
+    if (Cfg().notifySound) MessageBeep(MB_ICONASTERISK);  // plays on its own
     g_items.push_back({kind, title, body, color, now, ++g_seq});
     while (g_items.size() > kMaxItems) g_items.pop_front();
     GLOG("notify: %s - %s", title.c_str(), body.c_str());

@@ -146,6 +146,14 @@ std::optional<Book> Parse(const std::string& text) {
     return book;
 }
 
+std::string ToText(const Book& book) {
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& [key, e] : book.byKey)
+        arr.push_back({{"name", e.name}, {"uuid", e.uuid}, {"games", e.games}, {"first", e.first}, {"last", e.last},
+                       {"server", e.lastServer}, {"mode", stats::Id(e.mode)}});
+    return arr.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
 // Adds what changed here to a history that may have changed too.
 void Merge(Book& into, const Kept& e) {
     const bool had = into.Find(e.name, e.uuid);
@@ -186,11 +194,7 @@ void SaveIfDirty(int waitMs = 0) {
             if (!merging) Combine(book->Get(e.name, e.uuid), e);
             else if (e.dirty) Merge(*book, e);
         book->Prune((long long)std::time(nullptr));
-        nlohmann::json arr = nlohmann::json::array();
-        for (const auto& [key, e] : book->byKey)
-            arr.push_back({{"name", e.name}, {"uuid", e.uuid}, {"games", e.games}, {"first", e.first}, {"last", e.last},
-                           {"server", e.lastServer}, {"mode", stats::Id(e.mode)}});
-        saved = paths::WriteAtomic(File(), arr.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+        saved = paths::WriteAtomic(File(), ToText(*book));
         if (!saved) GLOG("couldn't save encounters.json; trying again soon");
     }
     std::lock_guard lock(g_mu);
@@ -320,6 +324,39 @@ std::vector<Entry> Recent(const std::string& filter, size_t max) {
 size_t Count() {
     std::lock_guard lock(g_mu);
     return g_book.byKey.size();
+}
+
+std::string Export() {
+    std::lock_guard lock(g_mu);
+    return ToText(g_book);
+}
+
+int Import(const std::string& json) {
+    const auto book = Parse(json);
+    if (!book) return -1;
+    std::lock_guard lock(g_mu);
+    int taken = 0;
+    for (const auto& [key, e] : book->byKey) {
+        const Kept* had = g_book.Find(e.name, e.uuid);
+        const bool newer = !had || e.last > had->last, longer = had && e.first && e.first < had->first;
+        if (had && e.games <= had->games && !newer && !longer) continue;
+        // An older name must not take over the one they have now.
+        const std::string name = newer ? e.name : had->name, uuid = e.uuid.empty() && had ? had->uuid : e.uuid;  // copies: Get may move had
+        Kept& now = g_book.Get(name, uuid);
+        const int more = (std::max)(0, e.games - now.games);
+        now.games += more;
+        now.added += more;
+        if (e.first && (!now.first || e.first < now.first)) now.first = e.first;
+        if (e.last > now.last) {
+            now.last = e.last;
+            now.lastServer = e.lastServer;
+            now.mode = e.mode;
+        }
+        now.dirty = true;
+        ++taken;
+    }
+    if (taken) MarkDirty();
+    return taken;
 }
 
 void Clear() {

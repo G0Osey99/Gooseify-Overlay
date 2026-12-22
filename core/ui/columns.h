@@ -24,6 +24,11 @@ const Column* Find(const std::string& id);
 
 // The user's columns for a mode, in the overlay or the tab list.
 std::vector<std::string>& Configured(stats::GameMode mode, bool tab);
+// The short overlay's: tags go next to the name, and only stars (or the title) and the mode's ratio are left.
+std::vector<const Column*> Short(stats::GameMode mode);
+// After a player's name, on the same line: the party icon, seconds until they respawn, and a line through the
+// name if they're out. from: where the name started.
+void NameMarks(const Row& r, const ImVec2& from);
 // The columns to draw, in order: the configured list minus ones that can't show anything (MFKDR
 // without an Urchin key, tags without any service key or note of your own, HP outside the tab list).
 std::vector<const Column*> Visible(stats::GameMode mode, bool tab);

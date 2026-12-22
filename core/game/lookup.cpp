@@ -16,7 +16,7 @@
 namespace goose::lookup {
 
 namespace {
-enum class For { Card, Inviter, Leader };
+enum class For { Card, Inviter, Leader, Mention };
 struct Waiting {
     std::string name;
     For what = For::Card;
@@ -71,6 +71,8 @@ void Invite(const std::string& from, const std::string& leader) {
     if (!leader.empty()) Add({leader, For::Leader});
 }
 
+void Mention(const std::string& from) { Add({from, For::Mention}); }
+
 void Command(const std::string& name) {
     if (name.empty()) game::PrintChat("Type /gs and a player's name for their stats");
     else Card(name);
@@ -86,6 +88,11 @@ void Tick() {
         if (!Ready(w, s, now)) {
             stats::Request(w.name, stats::Priority::Lobby);  // again if the service was down or the lobby changed
             return false;
+        }
+        if (w.what == For::Mention) {
+            // Their name is already on screen, so nothing to add means nothing to say.
+            if (s.state == stats::State::Ok || s.state == stats::State::Nicked) game::PrintChat(game::card::MentionLine(s, chat::NowPlaying()));
+            return true;
         }
         if (w.what != For::Card) {
             PrintInvite(w, s);

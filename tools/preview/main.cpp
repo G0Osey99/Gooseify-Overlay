@@ -257,9 +257,15 @@ int main(int argc, char** argv) {
         {"hud", [] { Cfg().tabMode = 0; }, false},
         // Everyone loaded: the strongest team has its trophy.
         {"hud-loaded", [] { goose::stats::g_previewLoaded = true; }, false},
-        {"tab", [] { goose::stats::g_previewLoaded = false; Cfg().tabMode = 2; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = false; }, false},
+        // M9.7's other views: the short overlay, and Session Stats against this month with the game time.
+        {"hud-short", [] { goose::stats::g_previewLoaded = false; Cfg().overlayShort = true; Cfg().sessionCompare = 1; Cfg().sessionRows = {"fkdr", "finals", "time"}; }, false},
+        {"tab", [] { Cfg().overlayShort = false; Cfg().sessionCompare = 0; Cfg().sessionRows = goose::Config{}.sessionRows; Cfg().tabMode = 2;
+                     Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = false; }, false},
         {"menu", [] { Cfg().tabMode = 0; Cfg().overlayVisible = Cfg().sessionHud = Cfg().gameHud = Cfg().questsHud = true; }, true},
         {"menu-huds", [] { goose::ui::ShowMenuPage("HUDs"); }, true},
+        {"menu-session", [] { goose::ui::ShowMenuPage("HUDs", "session"); }, true},
+        {"menu-chat", [] { goose::ui::ShowMenuPage("Overlay", "chat"); }, true},
+        {"menu-backup", [] { goose::ui::ShowMenuPage("History", "backup"); }, true},
         {"menu-appearance", [] { goose::ui::ShowMenuPage("Appearance"); }, true},
         {"menu-services", [] { goose::ui::ShowMenuPage("Services"); }, true},
         {"menu-about", [] { goose::ui::ShowMenuPage("About"); g_previewUpdate = "v0.9.0-beta.2"; }, true},

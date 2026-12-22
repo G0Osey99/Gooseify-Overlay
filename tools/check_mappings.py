@@ -82,7 +82,7 @@ def main():
             else:
                 checked += 1
 
-    for mcp, notch in re.findall(r'\{"(net/[^"]+)", "(\w+)"\}', header):
+    for mcp, notch in re.findall(r'\{"(net/[^"]+)", "([\w$]+)"\}', header):
         if classes.get(mcp) != notch:
             problems.append(f"descriptor class {mcp}: {notch}, should be {classes.get(mcp)}")
         else:

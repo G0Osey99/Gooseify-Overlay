@@ -30,3 +30,4 @@ inline int strncpy_s(char* dst, size_t n, const char* src, size_t) {
 }
 #define sscanf_s sscanf
 inline time_t _mkgmtime(std::tm* tm) { return timegm(tm); }
+inline int localtime_s(std::tm* out, const time_t* t) { return localtime_r(t, out) ? 0 : 1; }

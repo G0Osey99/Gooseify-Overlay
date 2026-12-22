@@ -48,6 +48,7 @@ void EndExtra();
 // The editor: the game dimmed, every HUD shown with sample data and draggable. Turned off when the
 // menu closes. Draw: Backdrop before the HUDs, Chrome after.
 bool Editing();
+const char* MenuPage(Id id);  // the menu page with this HUD's settings
 void SetEditing(bool on);
 void EditorBackdrop();
 void EditorChrome();
