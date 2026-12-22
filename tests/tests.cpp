@@ -17,11 +17,14 @@
 #include "stats/session_counts.h"
 #include "stats/tag_parse.h"
 #include "ui/overlay_gate.h"
+#include "../launcher/auto_inject.h"
 #include "../launcher/title.h"
+#include "net/updates.h"
 #include "ui/contrast.h"
 #include "ui/place.h"
 #include "ui/rows.h"
 #include "ui/search.h"
+#include "util/report.h"
 
 namespace {
 int g_checks = 0, g_failures = 0;
@@ -689,6 +692,119 @@ void LauncherTests() {
     CHECK(WrongVersion(L"Badlion Client v3.5").empty());
     CHECK_EQ(text::Trim(" \"abc-123\"\r\n"), std::string("abc-123"));
     CHECK_EQ(text::Trim(" \n"), std::string());
+
+    using launcher::RightVersion;
+    CHECK(RightVersion(L"Minecraft 1.8.9"));
+    CHECK(RightVersion(L"Lunar Client 1.8.9 (v2.16.1-2446/master)"));
+    CHECK(RightVersion(L"Badlion (1.8.9)"));
+    CHECK(!RightVersion(L"Minecraft 1.21.4"));
+    CHECK(!RightVersion(L"My Modpack"));
+    CHECK(!RightVersion(L"Minecraft 11.8.9"));
+    CHECK(!RightVersion(L"Client v1.8.9"));
+    CHECK(!RightVersion(L"Minecraft 1.8.90"));
+    CHECK(!RightVersion(L"Minecraft 1.8.9.1"));
+}
+
+void AutoInjectTests() {
+    using namespace launcher;
+    using Pids = std::vector<unsigned long>;
+    auto game = [](unsigned long pid, State s = State::Ready, bool known = true) {
+        Game g;
+        g.pid = pid;
+        g.state = s;
+        g.knownVersion = known;
+        return g;
+    };
+    AutoInject a;
+    CHECK(a.Due({game(1)}, true, 3000, 1000).empty());       // just opened
+    CHECK(a.Due({game(1)}, true, 3000, 3999).empty());
+    CHECK(a.Due({game(1)}, true, 3000, 4000) == Pids{1});    // open long enough
+    CHECK(a.Due({game(1)}, true, 3000, 5000).empty());       // once
+    CHECK(a.Due({game(1, State::Injecting)}, true, 3000, 6000).empty());
+    CHECK(a.Due({game(1, State::Loaded)}, true, 3000, 7000).empty());
+    CHECK(a.Due({game(1)}, true, 3000, 60'000).empty());     // unloaded by the player: left alone
+    CHECK(a.Due({}, true, 3000, 61'000).empty());            // closed
+    CHECK(a.Due({game(1)}, true, 3000, 62'000).empty());     // another game with its number starts afresh
+    CHECK(a.Due({game(1)}, true, 3000, 65'000) == Pids{1});
+
+    AutoInject b;  // off; then switched on with a game already open
+    CHECK(b.Due({game(2)}, false, 3000, 0).empty());
+    CHECK(b.Due({game(2)}, false, 3000, 9000).empty());
+    CHECK(b.Due({game(2)}, true, 3000, 9001) == Pids{2});
+
+    AutoInject c;  // injected by hand, then unloaded
+    CHECK(c.Due({game(3, State::Loaded)}, true, 0, 0).empty());
+    CHECK(c.Due({game(3)}, true, 0, 1000).empty());
+
+    AutoInject d;  // never these, and a failure isn't tried over and over
+    CHECK(d.Due({game(4, State::WrongVersion), game(5, State::Java32), game(6, State::NeedsAdmin), game(7, State::Ready, false), game(8, State::Failed)}, true, 0, 0).empty());
+    CHECK(d.Due({game(8)}, true, 0, 1000).empty());
+    CHECK((d.Due({game(9), game(10)}, true, 0, 2000) == Pids{9, 10}));
+}
+
+void UpdateTests() {
+    using updates::Newer;
+    auto list = [](std::initializer_list<const char*> tags) {
+        std::string j = "[";
+        for (const std::string t : tags) j += std::string(j.size() > 1 ? "," : "") + "{\"tag_name\":\"" + t + "\",\"prerelease\":" + (t.find("beta") != t.npos ? "true" : "false") + "}";
+        return j + "]";
+    };
+    const std::string none;
+    CHECK_EQ(Newer("v0.9.0-beta.1", list({"v0.9.0-beta.1"})), none);
+    CHECK_EQ(Newer("v0.9.0-beta.1", list({"v0.9.0-beta.2", "v0.9.0-beta.1"})), std::string("v0.9.0-beta.2"));
+    CHECK_EQ(Newer("v0.9.0-beta.9", list({"v0.9.0-beta.10"})), std::string("v0.9.0-beta.10"));
+    CHECK_EQ(Newer("v0.9.0-beta.2", list({"v0.9.0"})), std::string("v0.9.0"));  // the full release beats its betas
+    CHECK_EQ(Newer("v0.9.0", list({"v0.9.0-beta.2"})), none);
+    CHECK_EQ(Newer("v1.0.0", list({"v1.1.0-beta.1"})), none);  // betas only for betas
+    CHECK_EQ(Newer("v1.0.0", list({"v1.0.1", "v1.10.0", "v1.9.0"})), std::string("v1.10.0"));
+    // Built after a release; from no release at all.
+    CHECK_EQ(Newer("v0.9.0-beta.1-4-gabc1234", list({"v0.9.0-beta.1"})), none);
+    CHECK_EQ(Newer("v0.9.0-beta.1-4-gabc1234-dirty", list({"v0.9.0-beta.2"})), std::string("v0.9.0-beta.2"));
+    CHECK_EQ(Newer("f92372c", list({"v1.0.0"})), none);
+    CHECK_EQ(Newer("unknown", list({"v1.0.0"})), none);
+    // Nonsense.
+    CHECK_EQ(Newer("v1.0.0", "{\"message\":\"rate limited\"}"), none);
+    CHECK_EQ(Newer("v1.0.0", "not json"), none);
+    CHECK_EQ(Newer("v1.0.0", "[1,{},{\"tag_name\":3},{\"tag_name\":\"nightly\"},{\"tag_name\":\"v9999999999.0.0\"}]"), none);
+    CHECK_EQ(Newer("v1.0.0", "[{\"tag_name\":\"v2.0.0\",\"draft\":true}]"), none);
+}
+
+void ReportTests() {
+    const std::string log =
+        "[10:00:00] ---- Gooseify v0.1 loaded ----\n[10:00:01] error in oldest (recovered)\n"
+        "[11:00:00] ---- Gooseify v0.2 loaded ----\r\n[11:00:00] game folder: C:\\Users\\Jane Doe\\AppData\\Roaming\\.minecraft\r\n"
+        "[11:00:01] jvm probe: launcher=Lunar naming=mcp ok\r\n[11:00:02] stats Notch: 100 stars\r\n[11:00:03] sent: /msg Friend hi\r\n"
+        "[11:00:04] notify: Notch - joined\r\n[11:00:05] error in tab list: bad thing (recovered)\r\n"
+        "[12:00:00] ---- Gooseify v0.3 loaded ----\n[12:00:01] game folder: D:\\mc\n"
+        "[12:00:02] FATAL: std::terminate (key 01234567-89ab-cdef-0123-456789abcdef), thread 5. Stack:\n    gooseify.dll+0x123\n    C:\\Users\\Jane Doe\\x.dll+0x4\n"
+        "[12:00:03] nick Steve: gone\n    not a frame\n";
+    const std::string got = report::FromLog(log);
+    auto has = [](const std::string& in, const char* what) { return in.find(what) != std::string::npos; };
+    CHECK(!has(got, "v0.1") && !has(got, "oldest"));  // two runs back is too old
+    CHECK(has(got, "v0.2") && has(got, "v0.3") && has(got, "launcher=Lunar") && has(got, "bad thing"));
+    CHECK(has(got, "FATAL") && has(got, "gooseify.dll+0x123"));
+    CHECK(!has(got, "Notch") && !has(got, "Friend") && !has(got, "Steve") && !has(got, "not a frame") && !has(got, "game folder"));
+    CHECK_EQ(report::GameFolder(log), std::string("D:\\mc"));
+    CHECK_EQ(report::GameFolder(""), std::string());
+
+    const std::string java =
+        "#\n# A fatal error has been detected by the Java Runtime Environment:\n#\n#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at pc=0x1\n#\n"
+        "\n---------------  T H R E A D  ---------------\n\nsecret stack\nNative frames: (J=compiled Java code)\nC  [gooseify.dll+0x55]\nC  [ig9icd64.dll+0x7]\n\n"
+        "Java frames:\nj  x.y()\nCommand Line: --username Jane --accessToken eyJhbGciOi --uuid 0123456789abcdef0123456789abcdef\n";
+    const std::string top = report::FromJava(java);
+    CHECK(has(top, "EXCEPTION_ACCESS_VIOLATION") && has(top, "gooseify.dll+0x55") && has(top, "ig9icd64.dll"));
+    CHECK(!has(top, "accessToken") && !has(top, "Jane") && !has(top, "secret") && !has(top, "x.y"));
+
+    const std::string all = report::Build("v0.3", log, java);
+    CHECK(has(all, "v0.3") && has(all, "gooseify.dll+0x55") && !has(all, "Jane") && !has(all, "01234567-89ab") && !has(all, "eyJ"));
+    CHECK(has(all, "C:\\Users\\...\\x.dll+0x4"));
+    CHECK(has(report::Build("v0.3", "", ""), "nothing in it"));
+    CHECK_EQ(report::Redact("dpapi:AQAAANCMnd8= c:/users/bob/x 0x00007ff6a1b2c3d4"), std::string("(removed) c:/users/.../x 0x00007ff6a1b2c3d4"));
+    // Not endless.
+    std::string many = "[10:00:00] ---- Gooseify v1 loaded ----\n";
+    for (int i = 0; i < 500; ++i) many += "[10:00:01] error in thing " + std::to_string(i) + "\n";
+    const std::string few = report::FromLog(many);
+    CHECK(std::count(few.begin(), few.end(), '\n') == 80 && has(few, "thing 499"));
 }
 
 int main() {
@@ -719,6 +835,9 @@ int main() {
     PlaceTests();
     ColourAndSearchTests();
     LauncherTests();
+    AutoInjectTests();
+    UpdateTests();
+    ReportTests();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

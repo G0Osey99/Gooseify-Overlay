@@ -1,0 +1,178 @@
+#include "inject.h"
+
+#include <windows.h>
+
+#include <filesystem>
+
+#include "title.h"
+#include "util/paths.h"
+
+namespace launcher {
+
+namespace fs = std::filesystem;
+using goose::paths::Narrow;
+
+namespace {
+constexpr DWORD kRights = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ;
+
+// These names are the DLL's own (core/core.cpp).
+std::wstring InstanceName(DWORD pid) { return L"Local\\Gooseify." + std::to_wstring(pid); }
+std::wstring UnloadName(DWORD pid) { return L"Local\\Gooseify.Unload." + std::to_wstring(pid); }
+
+fs::path OurDll() {
+    wchar_t self[32768];
+    const DWORD n = GetModuleFileNameW(nullptr, self, 32768);
+    return fs::path(std::wstring(self, n)).parent_path() / L"gooseify.dll";
+}
+
+std::wstring ExeName(DWORD pid) {
+    std::wstring name;
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t buf[1024];
+        DWORD len = 1024;
+        if (QueryFullProcessImageNameW(p, 0, buf, &len)) name = fs::path(std::wstring(buf, len)).filename().wstring();
+        CloseHandle(p);
+    }
+    return name;
+}
+
+BOOL CALLBACK CollectWindow(HWND hwnd, LPARAM lp) {
+    auto& out = *reinterpret_cast<std::vector<Game>*>(lp);
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    // LWJGL 2 (vanilla / OptiFine / Forge 1.8.9) or GLFW (Lunar, newer launchers).
+    wchar_t cls[64]{};
+    GetClassNameW(hwnd, cls, 64);
+    if (wcscmp(cls, L"LWJGL") != 0 && wcscmp(cls, L"GLFW30") != 0) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    for (const Game& g : out)
+        if (g.pid == pid) return TRUE;  // one game, two windows
+    const std::wstring exe = ExeName(pid);
+    if (_wcsicmp(exe.c_str(), L"javaw.exe") != 0 && _wcsicmp(exe.c_str(), L"java.exe") != 0) return TRUE;
+
+    wchar_t title[256]{};
+    GetWindowTextW(hwnd, title, 256);
+    Game g;
+    g.pid = pid;
+    g.title = title[0] ? Narrow(title) : "Minecraft";
+    g.knownVersion = RightVersion(title);
+    if (Loaded(pid)) {
+        g.state = State::Loaded;
+    } else if (const std::wstring version = WrongVersion(title); !version.empty()) {
+        g.state = State::WrongVersion;
+        g.detail = Narrow(version);
+    } else if (HANDLE p = OpenProcess(kRights, FALSE, pid)) {
+        BOOL wow64 = FALSE;
+        if (IsWow64Process(p, &wow64) && wow64) g.state = State::Java32;
+        CloseHandle(p);
+    } else if (GetLastError() == ERROR_ACCESS_DENIED) {
+        g.state = State::NeedsAdmin;
+    }
+    out.push_back(g);
+    return TRUE;
+}
+
+enum class Load { Ok, Refused, Slow };
+
+// Has the game call LoadLibraryW on the DLL.
+Load LoadInto(HANDLE proc, const std::wstring& dll) {
+    const size_t bytes = (dll.size() + 1) * sizeof(wchar_t);
+    void* remote = VirtualAllocEx(proc, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!remote) return Load::Refused;
+    Load result = Load::Refused;
+    if (WriteProcessMemory(proc, remote, dll.c_str(), bytes, nullptr)) {
+        const auto loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW")));
+        if (HANDLE thread = CreateRemoteThread(proc, nullptr, 0, loadLibrary, remote, 0, nullptr)) {
+            // A game that's still starting, or a virus scanner looking at the DLL, can hold this up.
+            if (WaitForSingleObject(thread, 75'000) != WAIT_OBJECT_0) {
+                result = Load::Slow;
+            } else {
+                DWORD module = 0;  // low 32 bits of the HMODULE; 0 means LoadLibraryW failed
+                GetExitCodeThread(thread, &module);
+                if (module) result = Load::Ok;
+            }
+            CloseHandle(thread);
+        }
+    }
+    if (result != Load::Slow) VirtualFreeEx(proc, remote, 0, MEM_RELEASE);  // the game still has to read it if it's slow
+    return result;
+}
+}  // namespace
+
+bool Loaded(unsigned long pid) {
+    if (HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, InstanceName(pid).c_str())) {
+        CloseHandle(m);
+        return true;
+    }
+    return GetLastError() == ERROR_ACCESS_DENIED;  // it's there, in a game run as administrator
+}
+
+std::vector<Game> FindGames() {
+    std::vector<Game> games;
+    EnumWindows(CollectWindow, reinterpret_cast<LPARAM>(&games));
+    return games;
+}
+
+bool DllMissing() {
+    std::error_code ec;
+    return !fs::exists(OurDll(), ec);
+}
+
+Outcome Inject(unsigned long pid) {
+    if (Loaded(pid)) return {true, "Gooseify is already loaded in this game"};
+    if (DllMissing()) return {false, "gooseify.dll isn't next to Gooseify.exe. Unzip everything again, and check your virus scanner"};
+    std::error_code ec;
+    const fs::path temp = fs::temp_directory_path(ec);
+    // A copy, under a name of its own, so Gooseify can be updated while a game still has the old one loaded.
+    const fs::path copy = temp / (L"gooseify_" + std::to_wstring(GetTickCount64()) + L"_" + std::to_wstring(pid) + L".dll");
+    if (ec || !fs::copy_file(OurDll(), copy, fs::copy_options::overwrite_existing, ec))
+        return {false, "Couldn't copy gooseify.dll to Windows' temporary folder. Check your virus scanner, and that the disk isn't full"};
+
+    HANDLE proc = OpenProcess(kRights | SYNCHRONIZE, FALSE, pid);
+    if (!proc) return {false, GetLastError() == ERROR_ACCESS_DENIED ? "The game runs as administrator, so Gooseify has to as well" : "The game has closed"};
+    BOOL wow64 = FALSE;
+    if (IsWow64Process(proc, &wow64) && wow64) {
+        CloseHandle(proc);
+        return {false, "The game runs on 32-bit Java. Gooseify needs 64-bit Java"};
+    }
+    const Load load = LoadInto(proc, copy.wstring());
+    bool running = false, closed = false;  // the DLL is in; now it has to start
+    for (int i = 0; load == Load::Ok && !running && !closed && i < 100; ++i) {
+        running = Loaded(pid);
+        if (!running) closed = WaitForSingleObject(proc, 100) == WAIT_OBJECT_0;
+    }
+    closed = closed || WaitForSingleObject(proc, 0) == WAIT_OBJECT_0;
+    CloseHandle(proc);
+    if (closed) return {false, "The game closed"};
+    if (running) return {true, "Loaded. Press Right Shift in the game, or your own menu key"};
+    if (load == Load::Slow) return {false, "The game hasn't answered. Gooseify may still load once it does, so give it a minute"};
+    if (load == Load::Ok) return {false, "Gooseify got in but didn't start. The log says why"};
+    return {false, "The game refused gooseify.dll. Check whether your virus scanner blocked it"};
+}
+
+Outcome Unload(unsigned long pid) {
+    HANDLE e = OpenEventW(EVENT_MODIFY_STATE, FALSE, UnloadName(pid).c_str());
+    if (!e) return {false, "Couldn't reach it from here. Unload it in the game: Gooseify's menu, About"};
+    const bool ok = SetEvent(e) != FALSE;
+    CloseHandle(e);
+    return {ok, ok ? "Unloading" : "Couldn't reach it from here. Unload it in the game: Gooseify's menu, About"};
+}
+
+void DeleteOldCopies() {
+    std::error_code ec;
+    for (fs::directory_iterator it(fs::temp_directory_path(ec), ec), end; !ec && it != end; it.increment(ec)) {
+        const std::wstring name = it->path().filename().wstring();
+        if (name.rfind(L"gooseify_", 0) != 0 || it->path().extension() != L".dll") continue;
+        std::error_code ignored;
+        // The copy keeps the DLL's own date, so go by when Windows made the file.
+        WIN32_FILE_ATTRIBUTE_DATA made{};
+        FILETIME now{};
+        GetSystemTimeAsFileTime(&now);
+        auto ticks = [](const FILETIME& t) { return (static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+        // (Another launcher may be about to load a new one.)
+        if (GetFileAttributesExW(it->path().c_str(), GetFileExInfoStandard, &made) && ticks(now) < ticks(made.ftCreationTime) + 5ull * 60 * 10'000'000) continue;
+        fs::remove(it->path(), ignored);  // one that's still loaded in a game can't be deleted, so it stays
+    }
+}
+
+}  // namespace launcher

@@ -19,9 +19,11 @@
 #include "ui/screens.h"
 #include "ui/theme.h"
 #include "ui/ui.h"
+#include "launcher/view.h"
 
 extern unsigned long long g_previewNow;
 extern int g_previewExtra;
+extern std::string g_previewUpdate;
 namespace goose {
 extern bool g_saveFailed;
 }
@@ -260,7 +262,7 @@ int main(int argc, char** argv) {
         {"menu-huds", [] { goose::ui::ShowMenuPage("HUDs"); }, true},
         {"menu-appearance", [] { goose::ui::ShowMenuPage("Appearance"); }, true},
         {"menu-services", [] { goose::ui::ShowMenuPage("Services"); }, true},
-        {"menu-about", [] { goose::ui::ShowMenuPage("About"); }, true},
+        {"menu-about", [] { goose::ui::ShowMenuPage("About"); g_previewUpdate = "v0.9.0-beta.2"; }, true},
         {"menu-search", [] { goose::ui::ShowMenuPage("Overlay", "key"); }, true},
         {"menu-columns", [] { Cfg().urchinKey.clear(); goose::ui::ShowMenuPage("Overlay", "colour"); }, true},
         {"menu-large", [] { Cfg().urchinKey = "sample"; goose::ui::ShowMenuPage("Appearance"); Cfg().menuScale = 1.3f; }, true},
@@ -354,6 +356,52 @@ int main(int argc, char** argv) {
         if (s.input) {
             const auto& l = Cfg().hudLayouts["game"];
             std::printf("  game HUD now: anchor %d, x %.1f, y %.1f\n", l.anchor, l.x, l.y);
+        }
+    }
+    // The launcher's window, at 100% and 150% Windows scaling.
+    using launcher::State;
+    auto game = [](unsigned long pid, const char* title, State s, const char* detail = "") {
+        launcher::Game g;
+        g.pid = pid;
+        g.title = title;
+        g.state = s;
+        g.knownVersion = true;
+        g.detail = detail;
+        return g;
+    };
+    launcher::View empty, busy, trouble;
+    busy.settings.autoInject = busy.settings.keepRunning = busy.startWithWindows = true;
+    busy.games = {game(1, "Lunar Client 1.8.9 (v2.16.1-2446/master)", State::Loaded), game(2, "Minecraft 1.8.9", State::Injecting)};
+    busy.update = "v0.9.0-beta.2";
+    busy.activity = {"12:05  Lunar Client 1.8.9: Loaded. Press Right Shift in the game, or your own menu key"};
+    trouble.dllMissing = trouble.reportCopied = true;
+    trouble.games = {game(1, "Minecraft 1.8.9", State::Ready), game(2, "Minecraft* 1.21.4 - Multiplayer", State::WrongVersion, "1.21.4"),
+                     game(3, "Minecraft 1.8.9", State::NeedsAdmin), game(4, "Minecraft 1.8.9", State::Java32),
+                     game(5, "Minecraft 1.8.9", State::Failed, "The game refused gooseify.dll. Check whether your virus scanner blocked it")};
+    Cfg() = {};
+    const std::pair<const char*, launcher::View*> windows[] = {{"launcher-empty", &empty}, {"launcher-busy", &busy}, {"launcher-trouble", &trouble}};
+    for (const float scale : {1.f, 1.5f}) {
+        launcher::InitFonts(scale);
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &font.w, &font.h);
+        font.rgba = pixels;
+        io.Fonts->SetTexID((ImTextureID)1);
+        for (const auto& [name, view] : windows) {
+            io.DisplaySize = {launcher::kWidth * scale, launcher::kHeight * scale};
+            io.AddMousePosEvent(-1, -1);
+            for (int frame = 0; frame < 6; ++frame) {
+                io.DeltaTime = 1 / 60.f;
+                ImGui::NewFrame();
+                launcher::Draw(*view);
+                ImGui::Render();
+            }
+            Image img;
+            img.w = (int)io.DisplaySize.x;
+            img.h = (int)io.DisplaySize.y;
+            img.px.assign((size_t)img.w * img.h * 3, 0);
+            Rasterise(img, ImGui::GetDrawData(), font);
+            const std::string file = out + "/" + name + (scale > 1 ? "-150" : "") + ".png";
+            WritePng(file, img);
+            std::printf("%s\n", file.c_str());
         }
     }
     ImGui::DestroyContext();

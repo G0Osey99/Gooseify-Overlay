@@ -81,7 +81,11 @@ add_library(gooseify_core SHARED
   core/util/files.cpp
   core/util/secret.cpp
   core/config.cpp
+  core/util/report.cpp
+  core/util/report_text.cpp
   core/net/http.cpp
+  core/net/updates.cpp
+  core/net/update_parse.cpp
   core/stats/hypixel.cpp
   core/stats/providers.cpp
   core/stats/session.cpp
@@ -148,11 +152,33 @@ target_link_libraries(gooseify_core PRIVATE imgui minhook nlohmann_json::nlohman
 target_compile_options(gooseify_core PRIVATE $<$<CONFIG:Release>:/Zi>)
 target_link_options(gooseify_core PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
 
-# --- Gooseify.exe (finds the game and injects the DLL) ---
-add_executable(gooseify_launcher launcher/main.cpp)
+# --- Gooseify.exe (finds games and loads the DLL into them) ---
+add_executable(gooseify_launcher WIN32
+  launcher/main.cpp
+  launcher/inject.cpp
+  launcher/settings.cpp
+  launcher/view.cpp
+  launcher/launcher.rc
+  # The menu's look, and the parts of the DLL it shares.
+  core/ui/theme.cpp
+  core/ui/controls.cpp
+  core/ui/search.cpp
+  core/net/http.cpp
+  core/net/updates.cpp
+  core/net/update_parse.cpp
+  core/util/crash.cpp
+  core/util/files.cpp
+  core/util/log.cpp
+  core/util/paths.cpp
+  core/util/report.cpp
+  core/util/report_text.cpp
+  core/util/threads.cpp
+  ${GOOSE_GENERATED}/fonts_data.cpp)
 set_target_properties(gooseify_launcher PROPERTIES OUTPUT_NAME Gooseify)
+target_include_directories(gooseify_launcher PRIVATE core ${GOOSE_GENERATED})
 target_compile_definitions(gooseify_launcher PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
-add_dependencies(gooseify_launcher gooseify_core)
+target_link_libraries(gooseify_launcher PRIVATE imgui nlohmann_json::nlohmann_json winhttp dwmapi opengl32)
+add_dependencies(gooseify_launcher gooseify_core gooseify_version)  # the DLL first: both use fonts_data.cpp
 
 # --- Unit tests: the pure parsing and maths, no game needed. Run with: ctest -C Release ---
 option(GOOSE_TESTS "Build the unit tests (gooseify_tests)" ON)
@@ -166,7 +192,9 @@ if(GOOSE_TESTS)
     core/ui/search.cpp
     core/stats/calc.cpp
     core/stats/modes.cpp
-    core/stats/tag_parse.cpp)
+    core/stats/tag_parse.cpp
+    core/net/update_parse.cpp
+    core/util/report_text.cpp)
   target_include_directories(gooseify_tests PRIVATE core)
   target_link_libraries(gooseify_tests PRIVATE nlohmann_json::nlohmann_json)
   add_test(NAME unit COMMAND gooseify_tests)
@@ -232,4 +260,10 @@ if(GOOSE_TESTS)
   target_link_libraries(gooseify_http_tests PRIVATE winhttp ws2_32)
   add_dependencies(gooseify_http_tests gooseify_version)
   add_test(NAME http COMMAND gooseify_http_tests)
+
+  # A stand-in for Minecraft that the real launcher injects into (tools/smoke.ps1).
+  add_executable(gooseify_fake_game WIN32 tests/fake_game.cpp)
+  set_target_properties(gooseify_fake_game PROPERTIES OUTPUT_NAME javaw)
+  target_compile_definitions(gooseify_fake_game PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+  target_link_libraries(gooseify_fake_game PRIVATE opengl32)
 endif()
