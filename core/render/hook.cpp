@@ -9,6 +9,8 @@
 #include <MinHook.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstring>
 #include <iterator>
 #include <string>
 
@@ -42,6 +44,8 @@ constexpr UINT_PTR kSubclassId = 0x600CE;  // ours among the window's subclasses
 HWND g_wnd = nullptr;
 std::atomic<bool> g_windowGone{false};  // the game destroyed g_wnd: LWJGL 2 makes a new window for F11
 bool g_imgui = false;
+unsigned char g_hooked[5] = {};  // the start of wglSwapBuffers once it's hooked
+bool g_keepHook = false;         // another tool hooked it after us
 std::atomic<bool> g_menuOpen{false};
 std::atomic<bool> g_begun{false};
 std::atomic<bool> g_shutdownDone{false};
@@ -105,9 +109,9 @@ void SetMenu(bool open) {
         ImGui::GetIO().ClearInputKeys();
         ImGui::GetIO().ClearInputMouse();
     }
-    game::SetMenuScreen(open);      // a real game screen frees the mouse on every launcher
-    if (open) ClipCursor(nullptr);  // until that screen opens next frame
-    if (open) autoplay::Cancel();   // opening the menu is how you cancel a pending requeue
+    game::SetMenuScreen(open);      // an empty game screen, where the game allows one
+    if (open) ClipCursor(nullptr);  // KeepCursorUsable does so every frame from here on
+    autoplay::SetMenuOpen(open);    // opening the menu is how you cancel a pending requeue
 }
 
 // Tells left and right Shift / Ctrl / Alt apart so they can be bound separately.
@@ -140,10 +144,29 @@ UINT PressedVk(UINT msg, WPARAM w, LPARAM l, bool* down) {
     return 0;
 }
 
+// Draws the last frame into the game's own framebuffer. It still holds that frame, and F2 screenshots are read
+// from it at the start of the next tick, so they include the overlay.
+void DrawForScreenshot() {
+    const int fbo = game::GameFramebuffer();
+    ImDrawData* data = g_imgui ? ImGui::GetDrawData() : nullptr;
+    if (fbo <= 0 || !data || !data->Valid || !wglGetCurrentContext()) return;
+    if (!g_bindFramebuffer) g_bindFramebuffer = LoadBindFramebuffer();
+    if (!g_bindFramebuffer) return;
+    GLint previous = 0;
+    glGetIntegerv(kGlFramebufferBinding, &previous);
+    g_bindFramebuffer(kGlFramebuffer, (GLuint)fbo);
+    DrawFrame(data);
+    g_bindFramebuffer(kGlFramebuffer, (GLuint)previous);
+}
+
 // Passes a message to the game, remembering what it holds down.
 LRESULT ToGame(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     bool down = false;
-    if (const UINT vk = PressedVk(msg, w, l, &down)) g_heldInGame[vk] = down;
+    if (const UINT vk = PressedVk(msg, w, l, &down)) {
+        // The screenshot key can be any key. The game reads its messages between two frames, right after showing one.
+        if (down && !g_heldInGame[vk]) DrawForScreenshot();
+        g_heldInGame[vk] = down;
+    }
     if (msg == WM_KILLFOCUS) std::fill(std::begin(g_heldInGame), std::end(g_heldInGame), false);  // it lets go of everything itself
     return DefSubclassProc(hwnd, msg, w, l);
 }
@@ -219,12 +242,30 @@ LRESULT CALLBACK HookedWndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR
     return ToGame(hwnd, msg, w, l);
 }
 
+// Forge's loading screen draws from a thread of its own, and only the window's own thread can take its input (or
+// may touch the game). Not for ever, in case some client always draws like that: HUDs without the menu key then.
+bool OnWindowThread(HDC dc) {
+    static ULONGLONG since = 0;
+    const HWND wnd = WindowFromDC(dc);
+    if (!wnd || GetWindowThreadProcessId(wnd, nullptr) == GetCurrentThreadId()) return true;
+    const ULONGLONG now = GetTickCount64();
+    if (!since) {
+        since = now;
+        GLOG("the game is drawing from another thread than its window's; waiting");
+    }
+    return now - since > 180'000;
+}
+
+void SubclassWindow() {
+    g_subclassed = SetWindowSubclass(g_wnd, HookedWndProc, kSubclassId, 0) != FALSE;
+}
+
 // Takes ImGui's input and size from this window.
 void AttachWindow(HWND wnd) {
     g_wnd = wnd;
     g_windowGone = false;
     ImGui_ImplWin32_Init(g_wnd);
-    g_subclassed = SetWindowSubclass(g_wnd, HookedWndProc, kSubclassId, 0) != FALSE;
+    SubclassWindow();
     if (!g_subclassed) GLOG("couldn't hook window input (error %lu); the menu key won't work", GetLastError());
 }
 
@@ -265,6 +306,7 @@ void InitImGui(HDC dc) {
 }
 
 void ShutdownImGui() {
+    if (ui::controls::TakeTouched()) SaveConfig();  // unloaded with a setting half changed
     if (g_subclassed) {
         if (RemoveWindowSubclass(g_wnd, HookedWndProc, kSubclassId)) g_subclassed = false;
         else GLOG("couldn't unhook window input (error %lu)", GetLastError());
@@ -285,22 +327,6 @@ BOOL Swap(HDC dc) {
 bool InFront(HDC dc) {
     const HWND front = GetForegroundWindow();
     return front && front == WindowFromDC(dc);
-}
-
-// Draws into the game's own framebuffer. Which one was bound is only read in the first frames: Minecraft shows
-// its frame from the window's own, and asking the driver holds the game up (see draw.cpp).
-void DrawInto(int fbo) {
-    static int looks = 0;
-    static GLint previous = 0;
-    if (!g_bindFramebuffer) g_bindFramebuffer = LoadBindFramebuffer();
-    if (!g_bindFramebuffer) return;
-    if (previous || looks < 10) {
-        glGetIntegerv(kGlFramebufferBinding, &previous);
-        ++looks;
-    }
-    g_bindFramebuffer(kGlFramebuffer, (GLuint)fbo);
-    DrawFrame(ImGui::GetDrawData());
-    g_bindFramebuffer(kGlFramebuffer, (GLuint)previous);
 }
 
 BOOL WINAPI HookedSwapBuffers(HDC dc) {
@@ -325,12 +351,22 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
         perf::TestFrame(InFront(dc));
         return Swap(dc);
     }
+    if (!OnWindowThread(dc)) return g_origSwap(dc);
     if (!perf::TestDone() && perf::TestFrame(InFront(dc))) return Swap(dc);
     if (!g_begun) return Swap(dc);
 
     perf::FrameStart();
+    bool rebuild = g_menuOpen;
     if (!g_imgui) InitImGui(dc);
-    else if (g_windowGone || !IsWindow(g_wnd)) MoveToNewWindow(dc);
+    else if (g_windowGone || !IsWindow(g_wnd)) MoveToNewWindow(dc), rebuild = true;
+    else if (!g_subclassed) {
+        static ULONGLONG tried = 0;
+        if (GetTickCount64() - tried > 1000) {
+            tried = GetTickCount64();
+            SubclassWindow();
+            if (g_subclassed) GLOG("window input hooked after all");
+        }
+    }
     if (g_imgui && !g_windowGone) {
         jvm::ProbeOnGameThread();  // runs once
         crash::Guard("game tick", game::Tick);
@@ -339,37 +375,49 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
             crash::Guard("lobby stats", chat::KeepStatsFresh);
         }
 
-        KeepCursorUsable();
-        // A new window or HUD size: new fonts, rasterised for it (NewFrame recreates the texture).
-        if (ui::FontsNeedRebuild((int)ImGui::GetIO().DisplaySize.y)) {
-            const perf::Step step("fonts");
-            ui::InitFonts((int)ImGui::GetIO().DisplaySize.y);
-            ImGui_ImplOpenGL2_DestroyFontsTexture();
-        }
-        ImGui_ImplOpenGL2_NewFrame();
-        ImGui_ImplWin32_NewFrame();
-        ImGui::NewFrame();
-        // Not while typing in chat or on any other screen.
-        const int key = Cfg().overlayKey;
-        const bool keyDown = key && !g_menuOpen && !game::ScreenOpen() && GetForegroundWindow() == g_wnd &&
-                             (GetAsyncKeyState(key) & 0x8000);
-        {
-            const perf::Step step("HUDs");
-            crash::Guard("ui", [&] { ui::Draw(g_menuOpen, keyDown); });
-            ImGui::Render();
+        // With the menu closed, the HUDs are put together some 60 times a second, and what that gave is drawn again
+        // in the frames between: at 300 frames a second that's most of the work.
+        using Clock = std::chrono::steady_clock;
+        static Clock::time_point built;
+        static bool menuWasOpen = false;
+        const ImDrawData* last = ImGui::GetDrawData();
+        rebuild |= menuWasOpen || !last || !last->Valid || Clock::now() - built >= std::chrono::milliseconds(15);
+        if (rebuild) {
+            built = Clock::now();
+            menuWasOpen = g_menuOpen;
+            KeepCursorUsable();
+            // A new window or HUD size: new fonts, rasterised for it (NewFrame recreates the texture).
+            if (ui::FontsNeedRebuild((int)ImGui::GetIO().DisplaySize.y)) {
+                const perf::Step step("fonts");
+                ui::InitFonts((int)ImGui::GetIO().DisplaySize.y);
+                ImGui_ImplOpenGL2_DestroyFontsTexture();
+            }
+            ImGui_ImplOpenGL2_NewFrame();
+            ImGui_ImplWin32_NewFrame();
+            ImGui::NewFrame();
+            // Not while typing in chat or on any other screen.
+            const int key = Cfg().overlayKey;
+            const bool keyDown = key && !g_menuOpen && !game::ScreenOpen() && GetForegroundWindow() == g_wnd &&
+                                 (GetAsyncKeyState(key) & 0x8000);
+            {
+                const perf::Step step("HUDs");
+                crash::Guard("ui", [&] { ui::Draw(g_menuOpen, keyDown); });
+                ImGui::Render();
+            }
         }
         const perf::Step step("drawing");
         DrawFrame(ImGui::GetDrawData());
-
-        // Draw once more into the game's own framebuffer. It still holds this frame, and F2
-        // screenshots are read from it at the start of the next tick, so they include the overlay.
-        const int fbo = game::GameFramebuffer();
-        if (fbo > 0) DrawInto(fbo);
     }
     perf::FrameEnd();
     return Swap(dc);
 }
 }  // namespace
+
+// Where wglSwapBuffers starts, which is what gets hooked.
+const void* SwapStart() {
+    const HMODULE gl = GetModuleHandleW(L"opengl32.dll");
+    return gl ? reinterpret_cast<const void*>(GetProcAddress(gl, "wglSwapBuffers")) : nullptr;
+}
 
 bool Install() {
     if (MH_Initialize() != MH_OK) return false;
@@ -380,10 +428,19 @@ bool Install() {
         MH_Uninitialize();
         return false;
     }
+    if (const void* start = SwapStart()) std::memcpy(g_hooked, start, sizeof g_hooked);
     return true;
 }
 
 void Uninstall() {
+    // A recorder that hooked it after us (OBS) goes through our hook: taking ours out would break its own, and it
+    // may put our jump back later. Ours stays then, and only passes frames on.
+    const void* start = SwapStart();
+    if (start && std::memcmp(g_hooked, start, sizeof g_hooked) != 0) {
+        g_keepHook = true;
+        GLOG("another program hooked the game's drawing after us; ours stays in, doing nothing");
+        return;
+    }
     MH_DisableHook(MH_ALL_HOOKS);
     // Let frames that are already inside our hook finish. A frame can take long (a driver waiting for the
     // screen), so they're counted; the short sleeps are for the few instructions around the count.
@@ -398,7 +455,7 @@ void Begin() { g_begun = true; }
 
 bool ShutdownDone() { return g_shutdownDone; }
 
-bool SafeToFree() { return !g_subclassed && !g_inHook; }
+bool SafeToFree() { return !g_subclassed && !g_inHook && !g_keepHook; }
 bool MenuOpen() { return g_menuOpen; }
 
 }  // namespace goose::render

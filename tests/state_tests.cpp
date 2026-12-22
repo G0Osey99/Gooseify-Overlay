@@ -575,6 +575,21 @@ void ConfigTests() {
     });
     CHECK(SaveConfig());
     CHECK(!SaveFailed());
+    // A mistake made in it by hand while the game runs: a copy is kept before it's written over.
+    auto keptCopies = [] {
+        int n = 0;
+        for (const auto& f : fs::directory_iterator(Folder())) n += f.path().filename().string().rfind("config.damaged-", 0) == 0;
+        return n;
+    };
+    {
+        const std::string good = [&] { std::ifstream in(file); return std::string(std::istreambuf_iterator<char>(in), {}); }();
+        std::error_code ec;
+        for (const auto& f : fs::directory_iterator(Folder()))
+            if (f.path().filename().string().rfind("config.damaged-", 0) == 0) fs::remove(f.path(), ec);
+        std::ofstream(file) << "{\"theme\": \"Mine\", \"urchinKey\": \"dpapi:" << std::string(2000, 'A') << "\", ";  // a long key, too
+        CHECK(SaveConfig() && keptCopies() == 1);
+        std::ofstream(file) << good;
+    }
     CHECK(saved()["theme"] == "Three" && saved()["compactRows"] == true && saved()["hudScale"] == 1.5);
 
     // Each mode's columns and colour steps are kept; a config from before M8 gets the defaults.
@@ -625,7 +640,12 @@ void AutoplayTests() {
 
     autoplay::GameStarted();
     autoplay::GameEnded();
-    autoplay::Cancel();
+    autoplay::SetMenuOpen(true);
+    CHECK(!Sent(play, 400));
+    // The menu was open already as the game ended.
+    autoplay::GameStarted();
+    autoplay::GameEnded();
+    autoplay::SetMenuOpen(false);
     CHECK(!Sent(play, 400));
 
     Cfg().requeueOnElimination = true;
@@ -705,12 +725,22 @@ void LobbyTests() {
     }
     stats::Request("Slow2");
     Sleep(50);
-    stats::SetLobby({{"Gone", ""}});
+    // Everyone who can look players up is busy.
+    stats::SetLobby({{"SlowF", ""}, {"SlowA", ""}, {"SlowB", ""}, {"SlowC", ""}, {"SlowD", ""}, {"SlowE", ""}, {"Gone", ""}});
+    Sleep(100);
     stats::LeaveLobby();
     CHECK(Until("Slow2", Ok));
     Sleep(300);
     CHECK(Asked("mojang/Gone") == 0);
     CHECK(Until("Gone", Ok));  // and can be asked for again
+
+    // A whole lobby is looked up at once: one after another, these would take 3.6 s.
+    std::vector<stats::LobbyPlayer> slow;
+    for (int i = 0; i < 6; ++i) slow.push_back({"SlowL" + std::to_string(i), ""});
+    const auto from = GetTickCount64();
+    stats::SetLobby(slow);
+    for (const auto& p : slow) CHECK(Until(p.name, Ok));
+    CHECK(GetTickCount64() - from < 1500);
 }
 
 // A service's status changes a moment after the player it answered about does.
@@ -820,7 +850,19 @@ void TagQueueTests() {
     CHECK(Ok(Of("Mine")) && Asked("hypixel/Hubber") == 0);
     SetNet([] { g_requestsLeft = 290; });
     CHECK(Until("Hubber", Ok, 5000));
+    Sleep(2100);
+
+    // Replies that don't count the requests still on their way don't make room for more of them.
+    SetNet([] { g_requestsLeft = 3; });
+    CHECK(Until("Budget", Ok));
+    const std::vector<std::string> crowd = {"SlowP", "SlowQ", "SlowR", "SlowS", "SlowT", "SlowU", "SlowV", "SlowW"};
+    for (const auto& n : crowd) stats::Request(n, stats::Priority::Lobby);
+    Sleep(1500);
+    int sent = 0;
+    for (const auto& n : crowd) sent += Asked("hypixel/" + n);
+    CHECK(sent >= 1 && sent <= 3);
     SetNet([] { g_requestsLeft = -1; });
+    for (const auto& n : crowd) CHECK(Until(n, Ok, 8000));
 }
 
 void BackupTests() {
@@ -1108,6 +1150,16 @@ void StatsTests() {
     stats::SetApiKey("good");
     CHECK(Until("Newcomer", Ok));
     CHECK(Until("Another", Ok));
+
+    // A key with no requests left doesn't hold up a new one.
+    SetNet([] { g_noRequestsLeft = true; });
+    CHECK(Until("Spent", Ok));
+    stats::Request("Fresh", stats::Priority::Lobby);
+    Sleep(300);
+    CHECK(Asked("hypixel/Fresh") == 0);
+    SetNet([] { g_noRequestsLeft = false, g_goodKey = "good2"; });
+    stats::SetApiKey("good2");
+    CHECK(Until("Fresh", Ok));
 
     // Unloading doesn't wait for the rate limit to reset.
     {

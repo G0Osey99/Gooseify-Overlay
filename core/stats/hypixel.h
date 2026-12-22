@@ -99,6 +99,7 @@ struct LobbyPlayer {
 };
 void SetLobby(const std::vector<LobbyPlayer>& players);  // remembers the UUIDs and requests everyone
 void LeaveLobby();  // drops lookups that were still waiting for that lobby
+bool LobbyBusy();   // your lobby is still being looked up
 bool Wanted(const std::string& name);  // asked for with Priority::Lobby within the last few seconds
 // These tag services (a bit each) haven't been asked about this player after all; "": about anyone.
 // They're asked the next time the player is requested.

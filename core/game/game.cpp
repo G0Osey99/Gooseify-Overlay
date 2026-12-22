@@ -262,11 +262,16 @@ void HandleScreenRequest(JNIEnv* env) {
     if (Failed(env)) return;
 
     if (req == 1 && !current && Has(newGuiScreen)) {
-        // In game with the mouse grabbed: open a blank screen so the game lets go of the cursor.
+        // In game with the mouse grabbed: open a blank screen so the game lets go of the cursor. GuiScreen is
+        // abstract in 1.8.9, so this only works where a client made it otherwise; the window procedure keeps
+        // the mouse and keys from the game either way.
         jobject screen = env->NewObject(g_cls[GuiScreen], g_meth[newGuiScreen]);
         if (!Failed(env) && screen) {
             env->CallVoidMethod(g_mc, g_meth[displayGuiScreen], screen);
             if (!Failed(env)) g_menuScreen = env->NewGlobalRef(screen);
+        } else {
+            static bool logged = false;
+            if (!std::exchange(logged, true)) GLOG("no blank game screen for the menu; input is kept from the game instead");
         }
     } else if (req == 2 && g_menuScreen) {
         if (current && env->IsSameObject(current, g_menuScreen)) {
@@ -313,6 +318,9 @@ void WatchChatBox(JNIEnv* env) {
 }
 
 void ReadFramebuffer(JNIEnv* env) {
+    static ULONGLONG last = 0;  // it only changes with the window's size, and is only for screenshots
+    if (GetTickCount64() - last < 250) return;
+    last = GetTickCount64();
     g_framebuffer = -1;
     if (!Has(getFramebuffer) || !Has(framebufferObject)) return;
     jobject fb = env->CallObjectMethod(g_mc, g_meth[getFramebuffer]);
@@ -412,7 +420,9 @@ void PrintChat(const std::string& msg) {
     g_printQueue.push_back(msg);
 }
 
-void SendChat(const std::string& msg) {
+void SendChat(const std::string& text) {
+    const std::string msg = chat::Sendable(text);
+    if (msg.empty()) return;
     std::lock_guard lock(g_queueMu);
     if (g_sendQueue.size() < 8) g_sendQueue.push_back(msg);
 }

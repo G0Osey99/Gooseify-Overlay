@@ -13,7 +13,7 @@ void PrintChat(const std::string& msg);  // any thread; shows "[Gooseify] msg" i
 // Any thread: sends msg to the server as if you typed it (a chat line or a /command). Queued and
 // sent at most once a second, so Gooseify never trips Hypixel's spam filter.
 void SendChat(const std::string& msg);
-void SetMenuScreen(bool open);  // any thread; opens an empty game screen so the mouse is free
+void SetMenuScreen(bool open);  // any thread; tries to open an empty game screen so the mouse is free
 // Enter was pressed. True if the chat box holds Gooseify's /gs: then the game mustn't see the key.
 // Tick closes the chat and answers, and nothing is sent to the server. Any thread.
 bool TakeEnter();

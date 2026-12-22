@@ -5,9 +5,10 @@
 #include <chrono>
 #include <condition_variable>
 #include <ctime>
-#include <fstream>
+#include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <thread>
 #include <utility>
 
@@ -19,6 +20,7 @@
 #include "util/crash.h"
 
 #include <windows.h>
+#include "util/files.h"
 #include "util/paths.h"
 
 namespace goose::session {
@@ -51,41 +53,89 @@ std::filesystem::path SessionFile() { return paths::DataDir() / L"session.json";
 
 // What session.json should hold, until the session thread has written it: the game waits for g_mu every frame,
 // and writing a file can take a while. Guarded by g_mu.
-std::string g_unsaved;
+std::map<std::string, nlohmann::json> g_unsaved;  // by player
+
+long long LastSeen(const nlohmann::json& s) {
+    const auto at = s.find("lastSeen");
+    return at != s.end() && at->is_number() ? at->get<long long>() : 0;
+}
+
+// The sessions in session.json, by player. Before v0.9.0-beta.4 it held one.
+// Nothing if it can't be read right now: then it mustn't be written over.
+std::optional<std::map<std::string, nlohmann::json>> Saved() {
+    std::map<std::string, nlohmann::json> out;
+    std::string text;
+    const auto read = files::ReadAll(SessionFile(), text, 500);
+    if (read == files::Read::Busy) return std::nullopt;
+    if (read == files::Read::Missing) return out;
+    auto j = nlohmann::json::parse(text, nullptr, false);
+    if (!j.is_object()) return out;
+    if (const auto name = j.find("player"); name != j.end() && name->is_string()) out[name->get<std::string>()] = j;
+    if (const auto players = j.find("players"); players != j.end() && players->is_object())
+        for (const auto& [name, s] : players->items())
+            if (s.is_object()) out[name] = s;
+    return out;
+}
 
 void WriteUnsaved() {
-    std::string text;
+    std::map<std::string, nlohmann::json> mine;
     {
         std::lock_guard lock(g_mu);
-        text.swap(g_unsaved);
+        mine.swap(g_unsaved);
     }
-    if (!text.empty() && !paths::WriteAtomic(SessionFile(), text)) GLOG("couldn't save session.json");
+    if (mine.empty()) return;
+    const files::Lock files;  // another game may have a session of its own
+    auto saved = Saved();
+    if (!saved) {  // tried again in a second, unless there's something newer by then
+        std::lock_guard lock(g_mu);
+        g_unsaved.merge(mine);
+        return;
+    }
+    nlohmann::json players = nlohmann::json::object();
+    for (auto& [name, s] : *saved)
+        if (Now() - LastSeen(s) <= kResumeWithinSec) players[name] = std::move(s);
+    for (auto& [name, s] : mine) players[name] = std::move(s);
+    if (!paths::WriteAtomic(SessionFile(), nlohmann::json{{"players", players}}.dump(2, ' ', false, nlohmann::json::error_handler_t::replace)))
+        GLOG("couldn't save session.json");
 }
 
 void Save() {  // g_mu held
-    nlohmann::json j = {{"player", g_self}, {"startedAt", g_startedAt}, {"lastSeen", Now()}, {"base", ToJson(g_base)}};
+    nlohmann::json j = {{"startedAt", g_startedAt}, {"lastSeen", Now()}, {"base", ToJson(g_base)}};
     for (int i = 0; i < stats::kGameModes; ++i)
         j["time"][stats::Id((stats::GameMode)i)] = {{"games", g_time[i].games}, {"seconds", g_time[i].seconds}};
-    g_unsaved = j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+    g_unsaved[g_self] = std::move(j);
     g_cv.notify_all();
 }
 
 // A session saved by an earlier injection, if it's for this player and recent enough.
-bool TryResume(const stats::PlayerStats& now) {  // g_mu held
-    std::ifstream in(SessionFile());
-    if (!in) return false;
-    auto j = nlohmann::json::parse(in, nullptr, false);
-    if (!j.is_object() || j.value("player", "") != g_self || Now() - j.value("lastSeen", 0LL) > kResumeWithinSec ||
-        !j.contains("base"))
+bool TryResume(const stats::PlayerStats& now, const std::map<std::string, nlohmann::json>& saved) {  // g_mu held
+    const auto mine = saved.find(g_self);
+    if (mine == saved.end() || Now() - LastSeen(mine->second) > kResumeWithinSec || !mine->second.contains("base")) return false;
+    const nlohmann::json& j = mine->second;
+    try {
+        const auto base = FromJson(j["base"], now);
+        const long long startedAt = j.value("startedAt", Now());
+        auto time = g_time;
+        for (int i = 0; i < stats::kGameModes; ++i) {
+            const auto t = j.value("time", nlohmann::json::object()).value(stats::Id((stats::GameMode)i), nlohmann::json::object());
+            time[i].games += (std::max)(0, t.value("games", 0));  // one may have finished before this was read
+            time[i].seconds += (std::max)(0LL, t.value("seconds", 0LL));
+        }
+        g_base = base;
+        g_startedAt = startedAt;
+        g_time = time;
+        return true;
+    } catch (const nlohmann::json::exception& e) {
+        GLOG("session.json makes no sense (%s): starting a new session", e.what());
         return false;
-    g_base = FromJson(j["base"], now);
-    g_startedAt = j.value("startedAt", Now());
-    for (int i = 0; i < stats::kGameModes; ++i) {
-        const auto t = j.value("time", nlohmann::json::object()).value(stats::Id((stats::GameMode)i), nlohmann::json::object());
-        g_time[i].games += (std::max)(0, t.value("games", 0));  // one may have finished before this was read
-        g_time[i].seconds += (std::max)(0LL, t.value("seconds", 0LL));
     }
-    return true;
+}
+
+// Hypixel now and then answers without a player's stats. Taken for real, everything you've ever done would count
+// as done since.
+bool Empty(const stats::PlayerStats& s) {
+    const auto none = [](const stats::Record& r) { return !r.wins && !r.losses && !r.kills && !r.deaths; };
+    return !s.finals && !s.finalDeaths && !s.wins && !s.losses && !s.beds && !s.bedsLost && none(s.sky.all) && none(s.duels.Of(0));
 }
 
 void Loop() {
@@ -108,6 +158,7 @@ void Loop() {
         const long long askedAt = Now();
         stats::PlayerStats s = stats::LookupNow(self, &questsJson);
         if (s.state == stats::State::Ok && Self() == self) quests::Update(questsJson);  // outside g_mu: may fetch the quest list
+        const auto saved = Saved().value_or(std::map<std::string, nlohmann::json>());  // outside g_mu too: may wait
         std::lock_guard lock(g_mu);
         if (g_self != self) continue;  // you switched accounts while this was on its way
         if (s.state != stats::State::Ok) {
@@ -117,8 +168,12 @@ void Loop() {
             if (s.state == stats::State::NoKey) g_lastFetch = 0;  // retry as soon as a key is saved
             continue;
         }
+        if (Empty(s)) {
+            if (!g_haveBase) g_status = "Hypixel has no stats for you yet";
+            continue;
+        }
         if (!g_haveBase) {
-            const bool resumed = TryResume(s);
+            const bool resumed = TryResume(s, saved);
             if (!resumed) {
                 g_base = s;
                 g_startedAt = Now();

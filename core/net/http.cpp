@@ -170,6 +170,11 @@ Response Send(const wchar_t* method, const std::string& url, const std::string& 
         res.error = "connect failed";
         return res;
     }
+    // WinHTTP takes the headers along to wherever it's sent on to, and one of them may be a key.
+    if (std::any_of(headers.begin(), headers.end(), [](const auto& h) { return h.first != L"Accept" && h.first != L"Content-Type"; })) {
+        DWORD stay = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        WinHttpSetOption(req.h, WINHTTP_OPTION_REDIRECT_POLICY, &stay, sizeof stay);
+    }
     WinHttpSetTimeouts(req.h, 5000, 5000, 10000, 10000);
 
     // Replies come compressed and WinHTTP unpacks them (Windows 8.1 on; plain replies before that).

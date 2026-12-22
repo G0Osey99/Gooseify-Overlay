@@ -48,6 +48,10 @@ float EaseOut(float t) {  // cubic-bezier(0.22, 1, 0.36, 1), near enough
 // menu is open, so it can be moved in the HUD editor. Each slides in and fades out over its last 0.4 s.
 void DrawNotifications(bool menuOpen) {
     if (!Cfg().notifications) return;
+    const unsigned long long now = GetTickCount64();
+    const unsigned long long life = (unsigned long long)(Cfg().notifySeconds * 1000);
+    const auto items = hud::Editing() ? sample::Notifications(now) : notify::Active(now, life);
+    if (items.empty() && !menuOpen) return;
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     const float k = display.y / 1080.f;
     ImVec2 box = hud::LastSize(hud::Notify);
@@ -61,10 +65,6 @@ void DrawNotifications(bool menuOpen) {
         box = hud::LastSize(hud::Notify);
     }
     const ImVec2 pos = menuOpen ? hud::LastPos(hud::Notify) : hud::PlacedPos(hud::Notify, box);
-
-    const unsigned long long now = GetTickCount64();
-    const unsigned long long life = (unsigned long long)(Cfg().notifySeconds * 1000);
-    const auto items = hud::Editing() ? sample::Notifications(now) : notify::Active(now, life);
     if (items.empty()) return;
     const int anchor = hud::Layout(hud::Notify).anchor;
     const bool right = anchor & 1, bottom = anchor & 2;

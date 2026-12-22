@@ -22,6 +22,11 @@ void EndPage();
 // A titled card of rows. Ends the previous section. Title may be null.
 void Section(const char* title);
 
+// A setting is being changed and isn't saved yet: a slider that's held, a text being typed. It's saved once
+// nothing is held any more, or when the menu closes (ui.cpp).
+void Touched();
+bool TakeTouched();
+
 // Whether a row with this label and description matches the search. Draws any pending headings
 // when it does; use it before drawing a row by hand (with RowStart/RowEnd). words: more to search for
 // that isn't shown in the row.

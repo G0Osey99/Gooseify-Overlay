@@ -29,7 +29,7 @@ void LiveGame::OnLine(const std::string& line, const std::function<bool(const st
     if (dead.empty() || !isPlayer(dead)) return;
     const bool final = line.ends_with("FINAL KILL!");
     if (!final) {
-        if (line.back() != '.') return;
+        if (line.back() != '.' || line.find("your party") != std::string::npos || line.find("the party") != std::string::npos) return;
         const size_t from = line.find(' ', end);
         if (from == std::string::npos) return;
         std::string verb = line.substr(from + 1, line.find_first_of(" .", from + 1) - from - 1);

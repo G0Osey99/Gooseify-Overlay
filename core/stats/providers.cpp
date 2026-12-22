@@ -358,6 +358,9 @@ void Loop(Provider& p) {
         {
             std::unique_lock lock(p.mu);
             p.cv.wait(lock, [&] { return !p.queue.empty() || !g_running; });
+            // A service that takes everyone in one request: wait a moment for the rest of your lobby, or they'd
+            // have to wait out the pause after a request with only the first of them.
+            for (int i = 0; i < 12 && g_running && p.most > 1 && stats::LobbyBusy(); ++i) p.cv.wait_for(lock, std::chrono::milliseconds(50));
             if (!g_running) break;
             batch = Next(p, dropped);
             applied = p.applied;
@@ -370,9 +373,13 @@ void Loop(Provider& p) {
             for (const Job& j : batch) CloseJob(p, j, Result::Skip);
             continue;
         }
+        const ULONGLONG started = GetTickCount64();
         Outcome o{Result::Fail};
         if (!crash::Guard(p.name, [&] { o = p.fetch(batch, keys); })) o = {Result::Fail, "unexpected reply"};
         const Result r = o.result;
+        // Turned off meanwhile: what it said just now goes, like the rest.
+        if (!p.active(CurrentKeys()))
+            for (const Job& j : batch) stats::Update(j.name, [&](PlayerStats& s) { p.clear(s); });
         if (r == Result::BadKey) {
             std::lock_guard lock(p.mu);
             if (p.applied != applied) {  // that was the old key: ask with the new one
@@ -413,7 +420,11 @@ void Loop(Provider& p) {
         for (const Job& j : dropped) CloseJob(p, j, Result::BadKey);
         if (r == Result::Fail) GLOG("%s %s%s: %s", p.name, batch[0].name.c_str(), batch.size() > 1 ? " and others" : "", o.err.c_str());
         if (r == Result::BadKey) GLOG("%s: %s; paused for 10 minutes or until keys are saved", p.name, o.err.c_str());
-        if (r != Result::Skip) Nap(p, o.waitMs ? o.waitMs : r == Result::Retry ? 10000 : p.intervalMs * (int)(std::min)(batch.size(), (size_t)20));
+        if (r == Result::Skip) continue;
+        // The interval is from one request to the next, so the time this one took counts.
+        const int pause = p.intervalMs * (int)(std::min)(batch.size(), (size_t)20);
+        const int took = (int)(std::min)(GetTickCount64() - started, (ULONGLONG)pause);
+        Nap(p, o.waitMs ? o.waitMs : r == Result::Retry ? 10000 : (std::max)(pause - took, 50));
     }
 }
 }  // namespace

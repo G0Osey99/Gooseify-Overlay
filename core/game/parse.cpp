@@ -177,6 +177,25 @@ char TeamLetter(const std::string& formatted) {
     return 0;
 }
 
+std::string Sendable(const std::string& utf8) {
+    std::string out;
+    for (size_t i = 0; i < utf8.size();) {
+        const unsigned char c = utf8[i];
+        const size_t n = c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2;
+        const std::string one = utf8.substr(i, n);
+        i += n;
+        const bool bad = c < 0x20 || c == 0x7F || (c >= 0x80 && c < 0xC2) || n == 4 || one.size() < n || one == "\xC2\xA7";
+        if (bad) continue;
+        if (out.size() + n > 100) break;
+        out += one;
+    }
+    const size_t first = out.find_first_not_of(' ');
+    if (first == std::string::npos) return {};
+    // "/ac " with nothing after it says nothing either.
+    const std::string trimmed = out.substr(first, out.find_last_not_of(' ') - first + 1);
+    return trimmed == "/ac" || trimmed == "/shout" ? std::string() : trimmed;
+}
+
 bool TrapWentOff(const std::string& lower) {
     return lower.find("trap") != std::string::npos &&
            (lower.find("triggered") != std::string::npos || lower.find("set off") != std::string::npos) &&

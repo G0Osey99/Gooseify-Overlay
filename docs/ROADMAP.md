@@ -9,7 +9,7 @@ What's next, in order:
 1. **M9.5 — Audit fixes** — *done, to be checked in game.* Bugs the audit found by reading the code and running parts of it against made-up input. A few fixes depend on Hypixel's exact wording.
 2. **M9.6 — Hypixel's rules** — *done.* What changed, and what stays as it is.
 3. **M9.7 — More for each game** — *done, to be checked in game.* The missing features worth the most, apart from Seraph and three that Hypixel's rules speak against.
-4. **M10 — Public release** — *done as a beta* (v0.9.0-beta.1 to beta.3). Version 1.0.0 follows once the in-game checks pass.
+4. **M10 — Public release** — *done as a beta* (v0.9.0-beta.1 to beta.4). Version 1.0.0 follows once the in-game checks pass.
 5. **In-game checks** — last. The list below passed on beta.1 (2026-12-21); what's new since then is still to be checked.
 
 Finished: M5, M6, M7, M7.5, M8 and M9. They're kept below for reference. Sizes: S is about one file, M is several.
@@ -179,6 +179,12 @@ Last on purpose: these need someone at the computer, on Hypixel. Do them in this
 **Since beta.1, still to check**
 - Slow frames: Debug → *Last minute* after a few games on beta.2.
 - Frames that stay less smooth after unloading: turn on Debug → *Frame test*, unload, then inject again while standing still. Compare the `frame test` lines in the log (before, with, after unloading). Then once more without injecting: only alt-tab out of the game and back, since that can change how Windows shows a fullscreen game.
+- F2 screenshots still show the overlay, on each launcher and with F2 rebound: it's now drawn into the picture only when a key is pressed.
+- How fast a full lobby fills: the log says `game: players known … ms after the start was seen`, then a `stats` line per player.
+- Hypixel's /nick: chat shows your nick, so your own kills, finals and beds aren't counted on the Game HUD while you use it. Note the exact line Hypixel answers /nick with.
+- "BED DESTRUCTION > …" arrives as one chat line, so beds count.
+- Forge with its loading screen on and auto-inject: the menu key works once the game is up. The log says "drawing from another thread" while it waits.
+- Unloading while OBS game capture is running: the capture goes on. The log may say Gooseify's hook stays in.
 - Stars: the star shapes and gradients next to Hypixel's own, in Bed Wars and SkyWars, in the overlay and both tab lists.
 - M9.7, in a Bed Wars game: the next event and game time against the sidebar; each team's bed and players left; your kills, finals and beds; the countdown after a death (5 s) in the overlay and tab list; crossed-out names once someone is eliminated.
 - M9.7, the wording it relies on: party lines (join, leave, transfer, `/party list`), "All beds have been destroyed!", "Your Magic Milk wore off!", and `[D]` and `[P]` on the scoreboard.

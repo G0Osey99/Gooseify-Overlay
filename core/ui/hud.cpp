@@ -2,6 +2,7 @@
 #include "ui/hud.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -191,9 +192,10 @@ LayoutProfile BuiltIn(const std::string& name) {
 const char* const kBuiltIns[] = {"Default", "Minimal", "Streaming"};
 
 bool Unmoved(Id id) {
+    static const std::array<LayoutProfile, std::size(kBuiltIns)> builtIns = {BuiltIn(kBuiltIns[0]), BuiltIn(kBuiltIns[1]), BuiltIn(kBuiltIns[2])};
     const HudLayout& l = Layout(id);
-    return std::any_of(std::begin(kBuiltIns), std::end(kBuiltIns), [&](const char* name) {
-        const HudLayout b = BuiltIn(name).layouts[kSpecs[id].key];
+    return std::any_of(builtIns.begin(), builtIns.end(), [&](const LayoutProfile& p) {
+        const HudLayout& b = p.layouts.at(kSpecs[id].key);
         return b.anchor == l.anchor && std::fabs(b.x - l.x) < 0.5f && std::fabs(b.y - l.y) < 0.5f;
     });
 }
@@ -489,7 +491,11 @@ void EditorChrome() {
     for (int i = 0; i < Count; ++i) {
         if (i) ImGui::SameLine(0, 16 * scale);  // further from the last label than from its own
         bool& on = Visible((Id)i);
+        const bool useless = i == Quests && !Cfg().sessionHud;  // they come with Session Stats' requests
+        ImGui::BeginDisabled(useless);
         if (ImGui::Checkbox(kSpecs[i].name, &on)) SaveConfig();
+        ImGui::EndDisabled();
+        if (useless) ImGui::SetItemTooltip("Needs Session stats");
     }
     ImGui::PopFont();
     ImGui::End();
@@ -584,6 +590,7 @@ void SaveProfile(const std::string& name) {
     }
     auto& list = Cfg().layoutProfiles;
     if (std::any_of(list.begin(), list.end(), [&](const LayoutProfile& o) { return o.name == name; })) Remember("Replaced " + name);
+    else if (g_before && g_before->what.rfind("Applied ", 0) != 0) g_before.reset();  // undoing that would take this one away
     std::erase_if(list, [&](const LayoutProfile& o) { return o.name == name; });
     list.push_back(std::move(p));
     SaveConfig();

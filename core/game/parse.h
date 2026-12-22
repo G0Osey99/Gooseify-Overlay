@@ -84,6 +84,10 @@ private:
     std::unordered_set<std::string> players_;
 };
 
+// What may be sent to the server as chat: without colour codes and control characters, which it disconnects
+// you for, or characters Java's strings take differently (emoji); at most the 100 bytes it takes. "" if nothing is left.
+std::string Sendable(const std::string& utf8);
+
 // Trap announcements, given the line or title in lower case. Buying a trap mentions it too; only
 // "set off" / "triggered" mean it went off.
 bool TrapWentOff(const std::string& lower);

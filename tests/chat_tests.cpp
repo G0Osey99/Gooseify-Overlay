@@ -124,6 +124,27 @@ void Go(const std::string& server, Place p, const std::string& id, GameMode m = 
 const std::string kStart = "                Protect your bed and destroy the enemy beds.";
 const std::string kKiller = "            1st Killer - [VIP] Bob - 7";
 
+void HubTests() {
+    // A Housing owner's message isn't a game starting.
+    Go("mini0H", Place::Hub, "m0H");
+    Say(kStart);
+    Say("Bob was killed by Goose. FINAL KILL!");
+    CHECK(g_did.empty());
+    // One odd sidebar in the middle of a game doesn't wipe it; two in a row mean you left.
+    Go("mini0G", Place::Game, "m0G");
+    chat::SetPlace(Place::Game, "m0G");
+    chat::SetPlayersFromTab({{"Bob", ""}, {"Goose", ""}});
+    Say("Bob was killed by Goose. FINAL KILL!");
+    CHECK(chat::Tally().finals == 1);
+    chat::SetPlace(Place::Hub, "m0G");
+    CHECK(chat::CurrentPlace() == Place::Game);
+    chat::SetPlace(Place::Game, "m0G");
+    chat::SetPlace(Place::Hub, "");
+    CHECK(chat::Tally().finals == 1 && chat::LifeOf("Bob").out);
+    chat::SetPlace(Place::Hub, "");
+    CHECK(chat::CurrentPlace() == Place::Hub && chat::Tally().finals == 0);
+}
+
 void CountTests() {
     Go("mini1A", Place::Game, "m1A");
     auto counts = [](const char* line) {
@@ -423,6 +444,7 @@ void LogOnlyTests() {
 
 int main() {
     LogOnlyTests();
+    HubTests();
     CountTests();
     TrapAlertTests();
     FollowTests();

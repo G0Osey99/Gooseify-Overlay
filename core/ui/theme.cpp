@@ -168,7 +168,8 @@ bool ImportTheme(const std::string& text, std::string& error) {
         error = "None of the theme's colours could be read";
         return false;
     }
-    const std::string base = j.value("base", "dark");
+    const auto named = j.find("base");
+    const std::string base = named != j.end() && named->is_string() ? named->get<std::string>() : "dark";
     const bool knownBase = std::any_of(Presets().begin(), Presets().end(), [&](const Preset& p) { return base == p.id; });
     Cfg().theme = knownBase ? base : "dark";
     Cfg().accent = 0;  // the imported colours include its accent

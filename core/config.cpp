@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include "util/files.h"
+#include "util/crash.h"
 #include "util/log.h"
 #include "util/paths.h"
 #include "util/secret.h"
@@ -94,10 +95,11 @@ void Migrate(nlohmann::json& j) {
 }
 std::filesystem::path ConfigPath() { return paths::DataDir() / L"config.json"; }
 
+// (Written so that the regex goes one level deeper per backslash, not per character: Windows' gives up at 600.)
 // Encrypts API keys that are readable in a config's text, whatever else is wrong with it: quotes, colons
 // and commas may be missing.
 std::string HidePlainKeys(const std::string& text) {
-    static const std::regex key(R"re((["']?(?:hypixelApiKey|urchinKey|xadiaKey|watcherKey|bordicKey)["']?\s*[:=]?\s*)("(?:[^"\\\r\n]|\\.)*"?|'[^'\r\n]*'?|[^\s,:=}"'][^,}\r\n]*))re");
+    static const std::regex key(R"re((["']?(?:hypixelApiKey|urchinKey|xadiaKey|watcherKey|bordicKey)["']?\s*[:=]?\s*)("[^"\\\r\n]*(?:\\.[^"\\\r\n]*)*"?|'[^'\r\n]*'?|[^\s,:=}"'][^,}\r\n]*))re");
     std::string out;
     auto from = text.cbegin();
     for (std::sregex_iterator it(text.begin(), text.end(), key), end; it != end; ++it) {
@@ -119,7 +121,8 @@ std::string HidePlainKeys(const std::string& text) {
 // Keeps the file as it was, apart from readable keys, before a save writes over it.
 bool KeepDamagedCopy(const std::string& text) {
     const auto copy = paths::DataDir() / ("config.damaged-" + std::to_string((long long)std::time(nullptr)) + ".json");
-    const bool kept = paths::WriteAtomic(copy, HidePlainKeys(text));
+    bool kept = false;
+    crash::Guard("damaged config", [&] { kept = paths::WriteAtomic(copy, HidePlainKeys(text)); });
     GLOG(kept ? "kept the damaged config.json as %s" : "couldn't keep the damaged config.json as %s", copy.filename().string().c_str());
     return kept;
 }
@@ -128,7 +131,7 @@ bool KeepDamagedCopy(const std::string& text) {
 void HidePlainKeysInCopies() {
     std::error_code ec;
     for (const auto& f : std::filesystem::directory_iterator(paths::DataDir(), ec)) {
-        if (f.path().filename().string().rfind("config.damaged-", 0) != 0) continue;
+        if (f.path().filename().wstring().rfind(L"config.damaged-", 0) != 0) continue;
         std::string text;
         if (files::ReadAll(f.path(), text) != files::Read::Ok) continue;
         if (const auto hidden = HidePlainKeys(text); hidden != text) paths::WriteAtomic(f.path(), hidden);
@@ -141,7 +144,8 @@ Config& Cfg() { return g_cfg; }
 static nlohmann::json ToJson();
 
 void LoadConfig() {
-    HidePlainKeysInCopies();
+    g_base = ToJson();  // whatever goes wrong below, a save changes only what you change
+    crash::Guard("config copies", HidePlainKeysInCopies);
     g_damaged = g_plainKeys = false;
     std::string text;
     const auto read = files::ReadAll(ConfigPath(), text, 3000);
@@ -409,6 +413,8 @@ bool Save() {
             for (const auto& [key, value] : ours.items())
                 if (!saved.contains(key) || !g_base.contains(key) || g_base[key] != value) saved[key] = value;
             out = std::move(saved);
+        } else if (read == files::Read::Ok && !KeepDamagedCopy(text)) {
+            return false;  // a mistake made in it by hand, since it was read: what's in it is kept first
         }
     }
     if (!paths::WriteAtomic(ConfigPath(), out.dump(2, ' ', false, nlohmann::json::error_handler_t::replace))) {

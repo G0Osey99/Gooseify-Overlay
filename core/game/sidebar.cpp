@@ -172,7 +172,8 @@ const chat::Sidebar& LastSidebar() { return g_sidebar; }
 void UpdatePlace(JNIEnv* env) {
     if (!PlaceSupported()) return;
     const ULONGLONG now = GetTickCount64();
-    if (!TakeTurn(now, g_lastPlaceCheck, 1000)) return;
+    static bool eager = false;  // a game may start any moment, or has and its players aren't known yet
+    if (!TakeTurn(now, g_lastPlaceCheck, eager ? 250 : 1000)) return;
     g_lastPlaceCheck = now;
 
     std::string title;
@@ -202,29 +203,48 @@ void UpdatePlace(JNIEnv* env) {
     // (random 10-character names); wait for the real ones before using it.
     // Once none of the names the game started with is left (yours isn't scrambled, so one may stay),
     // the list is the real one; 3 s in, it's used regardless.
-    static ULONGLONG gameSince = 0;
+    // The scrambled names are kept from the pregame lobby, only to tell when they're gone: usually the real ones
+    // are there by the time the game is seen to have started.
+    static ULONGLONG gameSince = 0, namesAt = 0;
     static std::vector<std::string> startNames;  // sorted, as TabPlayers returns them
+    static std::string startServer;
+    static bool handedOver = false;
+    eager = place == chat::Place::Pregame;
     if (place != chat::Place::Game) {
-        gameSince = 0;
-        startNames.clear();
+        if (place != chat::Place::Unknown) gameSince = 0, handedOver = false;
+        if (place == chat::Place::Hub) startNames.clear();
+        if (place == chat::Place::Pregame && (now - namesAt >= 1000 || startServer != sidebar.serverId)) {
+            namesAt = now;
+            startServer = sidebar.serverId;
+            startNames.clear();
+            for (const auto& p : TabPlayers(env, false)) startNames.push_back(p.name);
+            g_teams.clear();  // of scrambled names
+        }
     } else {
         // Bed Wars, and its duels: the only games with shop NPCs, and a letter on every player.
         const bool shops = sidebar.mode == stats::GameMode::Bedwars || std::string(stats::DuelId(sidebar.duel)) == "bedwars";
         if (!shops) g_roster.Clear();
         const auto players = TabPlayers(env, shops);
-        if (!gameSince) {
+        if (!gameSince || (!sidebar.serverId.empty() && startServer != sidebar.serverId)) {
             gameSince = now;
-            for (const auto& p : players) startNames.push_back(p.name);
+            handedOver = false;
+            if (startServer != sidebar.serverId) startNames.clear();  // from another game
+            startServer = sidebar.serverId;
+            if (startNames.empty()) for (const auto& p : players) startNames.push_back(p.name);
         }
-        // Your own name is never scrambled; every other starting name must be gone, and the new list
+        // Your own name is never scrambled, and your party's may not be; every other starting name must be gone, and the new list
         // about as long as the old one (not caught halfway through the swap).
         const std::string self = session::Self();
         size_t same = 0;
         for (const auto& p : players)
-            if (p.name != self) same += std::binary_search(startNames.begin(), startNames.end(), p.name);
+            if (p.name != self && !chat::InParty(p.name)) same += std::binary_search(startNames.begin(), startNames.end(), p.name);
         const bool swapped = startNames.size() >= 2 && same == 0 && players.size() + 1 >= startNames.size();
         // Without teams yet, the shop NPCs couldn't be told from players.
-        if (now - gameSince >= 3000 || (swapped && (g_roster.Known() || !shops))) chat::SetPlayersFromTab(players);
+        if (now - gameSince >= 3000 || (swapped && (g_roster.Known() || !shops))) {
+            if (!std::exchange(handedOver, true)) GLOG("game: players known %d ms after the start was seen", (int)(now - gameSince));
+            chat::SetPlayersFromTab(players);
+        }
+        eager = !handedOver;
     }
 }
 
