@@ -47,6 +47,7 @@ struct RetryState {
 std::unordered_map<std::string, RetryState> g_retry;     // players whose last lookup failed
 struct TagsAsked {
     ULONGLONG at = 0;       // when the tag services were last asked
+    ULONGLONG allAt = 0;    // when all of them were
     unsigned services = 0;  // which have been
 };
 std::unordered_map<std::string, TagsAsked> g_tagsAsked;
@@ -54,7 +55,8 @@ std::unordered_map<std::string, ULONGLONG> g_wanted;  // when they were last req
 constexpr ULONGLONG kWantedMs = 5000;
 constexpr ULONGLONG kChatWaitMs = 20'000;  // someone who spoke that long ago has scrolled by
 std::unordered_map<std::string, std::string> g_lobbyUuids;  // the current game's players, from the tab list
-constexpr ULONGLONG kTagsAgainMs = 60'000;
+constexpr ULONGLONG kTagsAgainMs = 60'000;     // ones that couldn't answer
+constexpr ULONGLONG kTagsGoodMs = 30 * 60'000;  // then all of them: someone may have been reported since
 constexpr int kQuietTries = 2;  // failures of a service that's down before a player shows an error
 std::atomic<bool> g_running{false};
 std::thread g_worker;
@@ -68,8 +70,12 @@ bool g_dirty = false;  // the cache changed since it was last saved (guarded by 
 std::string Lower(std::string s);  // below
 ULONGLONG g_lastDiskSave = 0;
 
-// How long stats are good for: in memory, and on disk so re-injecting doesn't look the whole lobby up again.
-constexpr long long kDiskCacheSec = 30 * 60;
+// How long a lookup is good for: in memory, and on disk so re-injecting doesn't look the whole lobby up again.
+// Hypixel's API policy asks for hours. Nicks change hands, so those are checked sooner.
+constexpr long long kStatsGoodSec = 2 * 3600, kNickGoodSec = 30 * 60;
+bool Fresh(const PlayerStats& s, long long now) {
+    return now - s.fetchedAt <= (s.state == State::Nicked ? kNickGoodSec : kStatsGoodSec);
+}
 constexpr ULONGLONG kDiskSaveEveryMs = 30'000;
 std::filesystem::path CacheFile() { return paths::DataDir() / L"stats_cache.json"; }
 
@@ -198,11 +204,11 @@ void LoadDiskCache() {
     for (const auto& p : j["players"]) {
         if (!p.is_object() || !p.contains("skywars") || !p.contains("duels")) continue;  // saved before M8
         PlayerStats s = FromJson(p);
-        if (s.name.empty() || now - s.fetchedAt > kDiskCacheSec) continue;  // too old: look it up again
+        if (s.name.empty() || !Fresh(s, now)) continue;  // too old: look it up again
         g_cache[Lower(s.name)] = std::move(s);
         ++kept;
     }
-    GLOG("stats cache: %d players from the last %d minutes", kept, (int)(kDiskCacheSec / 60));
+    GLOG("stats cache: %d players from the last %d minutes", kept, (int)(kStatsGoodSec / 60));
 }
 
 void SaveDiskCache() {
@@ -213,7 +219,7 @@ void SaveDiskCache() {
         g_dirty = false;
         const long long now = (long long)std::time(nullptr);
         for (const auto& [key, s] : g_cache)
-            if ((s.state == State::Ok || s.state == State::Nicked) && now - s.fetchedAt <= kDiskCacheSec)
+            if ((s.state == State::Ok || s.state == State::Nicked) && Fresh(s, now))
                 players.push_back(ToJson(s));
     }
     g_lastDiskSave = GetTickCount64();
@@ -238,7 +244,7 @@ bool Store(PlayerStats s, const std::string& apiKey, Priority priority) {
     }
     const std::string key = Lower(s.name);
     g_inFlight.erase(key);
-    if (s.state == State::Ok && !s.uuid.empty()) g_tagsAsked[key] = {GetTickCount64(), ~0u};  // the worker asks them next
+    if (s.state == State::Ok && !s.uuid.empty()) g_tagsAsked[key] = {GetTickCount64(), GetTickCount64(), ~0u};  // the worker asks them next
     auto it = g_cache.find(key);
     if (s.state == State::Error) {
         RetryState& r = g_retry[key];
@@ -312,7 +318,7 @@ bool DueLocked(const std::string& key, const PlayerStats& s) {
     if (s.state == State::NoKey) return true;  // there's a key now
     const bool have = s.state == State::Ok || s.state == State::Nicked;
     if (g_inFlight.count(key)) return false;  // on its way
-    if (have && (long long)std::time(nullptr) - s.fetchedAt <= kDiskCacheSec) return false;
+    if (have && Fresh(s, (long long)std::time(nullptr))) return false;
     const auto r = g_retry.find(key);
     return r == g_retry.end() || GetTickCount64() >= r->second.at;
 }
@@ -643,10 +649,11 @@ void Request(const std::string& name, Priority priority) {
             // From the disk cache, the tag services haven't been asked yet; or one couldn't answer.
             const PlayerStats& s = it->second;
             TagsAsked& asked = g_tagsAsked[key];
-            services = ~asked.services;
-            if (GetTickCount64() - asked.at >= kTagsAgainMs) services |= (s.tagsFailed | s.extrasFailed) & ~s.tagsPending;
+            const ULONGLONG now = GetTickCount64();
+            services = now - asked.allAt >= kTagsGoodMs ? ~0u : ~asked.services;
+            if (now - asked.at >= kTagsAgainMs) services |= (s.tagsFailed | s.extrasFailed) & ~s.tagsPending;
             if (services) {
-                asked = {GetTickCount64(), ~0u};
+                asked = {now, services == ~0u ? now : asked.allAt, ~0u};
                 uuid = s.uuid;
             }
         }

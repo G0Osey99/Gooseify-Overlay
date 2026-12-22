@@ -41,7 +41,7 @@ Gooseify.exe (launcher)                     javaw.exe (Minecraft)
 9. **M7.5 — Reliability.** *(done)*
 10. **M8 — SkyWars and Duels.** *(done; to be checked in game)*
 11. **M9 — Lobby tools.** *(done; to be checked in game)* Player notes, `/gs` lookups, lobby and team summaries, party invites with stats.
-12. **M9.5 — Audit fixes** *(done; to be checked in game)*, **M9.6 — Hypixel's rules**, **M9.7 — More for each game.**
+12. **M9.5 — Audit fixes** *(done; to be checked in game)*, **M9.6 — Hypixel's rules** *(done)*, **M9.7 — More for each game.**
 13. **M10 — Public release.** *(parked)* Launcher app, update check, signing, player docs.
 14. **In-game checks**, then a private beta.
 

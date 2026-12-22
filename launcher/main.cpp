@@ -122,6 +122,7 @@ static Result Inject(DWORD pid, const std::wstring& dllPath) {
 }
 
 static int Launch() {
+    std::wcout << L"Gooseify is not affiliated with or endorsed by Hypixel.\n\n";
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     fs::path dll = fs::path(self).parent_path() / L"gooseify.dll";

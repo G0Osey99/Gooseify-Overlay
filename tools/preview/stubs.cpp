@@ -167,6 +167,7 @@ View Get() { return ui::sample::Quests(); }
 namespace goose::session {
 View Get() { return ui::sample::Session(); }
 void Reset() {}
+void Enable(bool) {}
 std::string Self() { return ui::sample::Self(); }
 }  // namespace goose::session
 

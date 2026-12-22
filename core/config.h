@@ -34,13 +34,13 @@ struct Config {
     float overlayHideAfter = 20;
     int tabMode = 2;         // 0: the game's own tab list, 1: the game's with stars and FKDR, 2: Gooseify's
     float tabScale = 1.0f;   // size of Gooseify's tab list
-    bool sessionHud = true;  // Session Stats window
+    bool sessionHud = true;  // Session Stats window, and the requests behind it
     bool chatTags = true;    // [FKDR] in front of player chat lines
     bool chatTagsInHubs = false;  // also look up everyone who talks in a hub
     float hudScale = 0.85f;  // size of the overlay, Session Stats, Game HUD and notifications
     float menuScale = 1.0f;  // size of Gooseify's menu, on top of the window size (not Minecraft's GUI scale)
     bool gameHud = true;     // generator timers and your potion effects, in games
-    bool questsHud = true;   // your Bed Wars quests, in lobbies (not in games)
+    bool questsHud = true;   // your Bed Wars quests, in lobbies (not in games); needs sessionHud
 
     // Automation. All off until you turn them on.
     bool autoGG = false;             // say ggText at the end of each game
