@@ -11,6 +11,7 @@
 #include "game/game.h"
 #include "game/jvm.h"
 #include "game/log_watcher.h"
+#include "net/updates.h"
 #include "notify.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
@@ -18,6 +19,7 @@
 #include "stats/providers.h"
 #include "stats/quests.h"
 #include "stats/session.h"
+#include "util/report.h"
 #include "ui/sample.h"
 
 #ifndef _WIN32
@@ -57,6 +59,15 @@ bool SaveFailed() { return g_saveFailed; }
 void RequestUnload() {}
 void OpenPage(const wchar_t*) {}
 }  // namespace goose
+
+std::string g_previewUpdate;  // set by main
+namespace goose::updates {
+std::string Found() { return g_previewUpdate; }
+void Start() {}
+}  // namespace goose::updates
+namespace goose::report {
+std::string Collect() { return {}; }
+}  // namespace goose::report
 
 namespace goose::autoplay {
 std::string Mode() { return "bedwars_eight_two"; }

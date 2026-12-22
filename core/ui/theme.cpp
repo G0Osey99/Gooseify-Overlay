@@ -311,7 +311,7 @@ bool FontsNeedRebuild(int screenHeight) {
     return f.height == 0 || now - g_pendingSince > 0.3f;
 }
 
-void InitFonts(int screenHeight) {
+void InitFonts(int screenHeight, bool menuOnly) {
     ImGuiIO& io = ImGui::GetIO();
     io.Fonts->Clear();
     Fonts& f = Font();
@@ -330,6 +330,14 @@ void InitFonts(int screenHeight) {
     f.menuTitle = AddFont(kInterSemiBold, kInterSemiBoldSize, px(20 * ui, 16));
     f.menuBrand = AddFont(kInterSemiBold, kInterSemiBoldSize, px(24 * ui, 18));
     f.menuSmall = AddFont(kInterMedium, kInterMediumSize, px(12 * ui, 12));
+    if (menuOnly) {
+        f.hud = f.tab = f.menu;
+        f.hudStrong = f.tabStrong = f.menuStrong;
+        f.hudSmall = f.tabSmall = f.menuSmall;
+        io.FontDefault = f.menu;
+        ReloadTheme();
+        return;
+    }
     f.hud = AddFont(kInterMedium, kInterMediumSize, hud);
     f.hudStrong = AddFont(kInterSemiBold, kInterSemiBoldSize, hud);
     f.hudSmall = AddFont(kInterMedium, kInterMediumSize, px(hud * 0.85f, 12));

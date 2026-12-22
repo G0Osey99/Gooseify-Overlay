@@ -230,6 +230,7 @@ void LoadConfig() {
         g_cfg.developer = Value(j, "developer", false);
         g_cfg.menuScale = std::clamp(Value(j, "menuScale", 1.0f), 0.75f, 1.5f);
         g_cfg.reduceMotion = Value(j, "reduceMotion", false);
+        g_cfg.updateCheck = Value(j, "updateCheck", true);
         auto readLayouts = [](const nlohmann::json& o) {
             std::map<std::string, HudLayout> out;
             if (!o.is_object()) return out;
@@ -353,6 +354,7 @@ static nlohmann::json ToJson() {
     j["developer"] = g_cfg.developer;
     j["menuScale"] = g_cfg.menuScale;
     j["reduceMotion"] = g_cfg.reduceMotion;
+    j["updateCheck"] = g_cfg.updateCheck;
     j["hudLayouts"] = writeLayouts(g_cfg.hudLayouts);
     nlohmann::json profiles = nlohmann::json::array();
     for (const auto& p : g_cfg.layoutProfiles)

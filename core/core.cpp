@@ -3,12 +3,14 @@
 #include "version.h"
 
 #include <atomic>
+#include <filesystem>
 #include <string>
 
 #include "config.h"
 #include "game/jvm.h"
 #include "game/log_watcher.h"
 #include "net/http.h"
+#include "net/updates.h"
 #include "render/hook.h"
 #include "stats/hypixel.h"
 #include "stats/providers.h"
@@ -17,6 +19,7 @@
 #include "stats/session.h"
 #include "util/crash.h"
 #include "util/log.h"
+#include "util/paths.h"
 
 namespace goose {
 
@@ -56,13 +59,25 @@ HANDLE ClaimInstance() {
     return m;
 }
 
+// The launcher's Unload button sets this event.
+HANDLE UnloadEvent() {
+    wchar_t name[64];
+    swprintf_s(name, L"Local\\Gooseify.Unload.%lu", GetCurrentProcessId());
+    return CreateEventW(nullptr, TRUE, FALSE, name);
+}
+
 void Run(HMODULE self) {
     HANDLE instance = ClaimInstance();
     if (!instance) FreeLibraryAndExitThread(self, 0);  // already loaded in this game
+    HANDLE unload = UnloadEvent();
+    if (unload) ResetEvent(unload);
     crash::InstallTerminateHandler();
     GLOG("---- Gooseify %s loaded ----", GOOSE_VERSION);
     crash::WatchNative(self);  // after the first log line, which may start a new file
+    std::error_code ec;
+    GLOG("game folder: %s", paths::Narrow(std::filesystem::current_path(ec).wstring()).c_str());  // where Java leaves its crash reports
     LoadConfig();
+    if (Cfg().updateCheck) updates::Start();
     stats::SetApiKey(Cfg().hypixelApiKey);
     stats::providers::ApplyConfig();
     encounters::Start();
@@ -76,7 +91,10 @@ void Run(HMODULE self) {
     logwatch::Start();
 
     if (render::Install()) {
-        while (!g_unload) Sleep(100);
+        while (!g_unload) {
+            if (!unload) Sleep(100);
+            else if (WaitForSingleObject(unload, 100) == WAIT_OBJECT_0) g_unload = true;
+        }
         // ImGui and the WndProc subclass are torn down on the game thread during the next frame.
         while (!render::ShutdownDone()) Sleep(50);
         GLOG("unload: removing render hook");
@@ -95,7 +113,9 @@ void Run(HMODULE self) {
     crash::Guard("unload: stats", stats::Stop);
     crash::Guard("unload: encounters", encounters::Stop);
     crash::Guard("unload: notes", notes::Flush);
+    updates::Stop();
     http::Close();
+    if (unload) CloseHandle(unload);
     CloseHandle(instance);  // a fresh copy may load now
     if (!render::SafeToFree()) {
         // Something still points at our window hook; freeing our code would crash the game.

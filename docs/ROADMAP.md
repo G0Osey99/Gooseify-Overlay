@@ -9,8 +9,8 @@ What's next, in order:
 1. **M9.5 — Audit fixes** — *done, to be checked in game.* Bugs the audit found by reading the code and running parts of it against made-up input. A few fixes depend on Hypixel's exact wording.
 2. **M9.6 — Hypixel's rules** — *done.* What changed, and what stays as it is.
 3. **M9.7 — More for each game** — the missing features worth the most.
-4. **M10 — Public release** — parked: how players get a Hypixel key isn't settled.
-5. **In-game checks** — last. Nothing is released before they pass.
+4. **M10 — Public release** — *done as a beta* (v0.9.0-beta.1), ahead of M9.7. Version 1.0.0 follows once the in-game checks pass.
+5. **In-game checks** — last. Until they pass, releases are betas and say they're untested in game.
 
 Finished: M5, M6, M7, M7.5, M8 and M9. They're kept below for reference. Sizes: S is about one file, M is several.
 
@@ -133,7 +133,17 @@ By value to a player. Nothing here reads hidden information or plays for you.
 
 ## M10 — Public release
 
-**Parked (2026-12-21)** until M9.6's questions are answered. With today's policy the plan below doesn't work as written: players may not put their key into a public mod, and session tracking isn't allowed with or without a backend. The choices are a small caching backend with an approved application (it settles the keys, not Session Stats), staying private, or a release without Hypixel's stats.
+**Decided (2026-12-21)**: a beta now, marked as a pre-release and as untested in game. Players bring their own Hypixel key; the key card, the README and the release notes say that Hypixel advises against giving keys to public mods.
+
+**Done**
+- [x] **Launcher app**: a window with every open game and what can be done with it, Auto-inject with a wait time, Unload, an icon by the clock, Start with Windows, restart as administrator, `--inject` for scripts.
+- [x] **Update check** against GitHub, in the launcher and the menu, with a switch in both.
+- [x] **Copy crash report**, in both: only known kinds of log lines and the top of Java's report, without keys, chat, players or the Windows user name.
+- [x] **Releases**: pushing a tag builds, tests and publishes it. CI injects the real DLL into a stand-in for the game.
+
+**Left for later**: signed builds, a guide for players, issue templates.
+
+The plan as it was:
 
 With no backend, everything runs on the player's PC, and each player brings their own keys.
 
@@ -150,8 +160,10 @@ With no backend, everything runs on the player's PC, and each player brings thei
 Last on purpose: these need someone at the computer, on Hypixel. Do them in this order, since the first ones decide whether the rest mean anything. Then a private beta with a handful of players.
 
 **1. It starts** (each of Lunar, Forge, vanilla, OptiFine)
+- The launcher: Inject, Unload, Inject again. Auto-inject with the game opened afterwards, on each client, while it's still loading (raise *Wait first* if one crashes). Close to the clock and back, Start with Windows, a game run as administrator, 150% scaling.
+- *Copy crash report* in the menu and the launcher: read it before posting one.
 - Inject, open the menu, unload, inject again. Debug → Mappings has no MISS.
-- Double-click `Gooseify.exe` with no game, a newer Minecraft and a game already loaded: the window stays open with the reason. Inject while the game is still starting, on Forge during its loading screen too.
+- `Gooseify.exe` with no game, a newer Minecraft and a game already loaded says which it is. Inject while the game is still starting, on Forge during its loading screen too.
 - Save a wrong key and a good one in *Get started*. *Open page* opens the browser without a hitch.
 - F11 in the menu, in a lobby and in a game. Alt-tab and back.
 - Hold W, open the menu, let go, close it, press W. Type capitals with Right Shift in chat.
@@ -333,5 +345,5 @@ See SPEC.md: nothing that automates gameplay, reveals hidden information or find
 
 ## Open questions
 
-1. **Hypixel keys for public users**: parked, see M9.6 and M10.
+1. ~~Hypixel keys for public users~~: their own, with a warning (see M10).
 2. **Injection or a Forge mod** for a public version: injecting is what anticheats look for, and Hypixel's allowed-modifications page doesn't mention it.

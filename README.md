@@ -6,7 +6,19 @@ An in-game Hypixel overlay for Minecraft 1.8.9. `Gooseify.exe` injects `gooseify
 
 > **Heads-up:** injecting a DLL into the game is the same technique cheat clients use. Lunar's and Badlion's anticheats, or Hypixel's Watchdog, may flag it. Test on an alt account first.
 
-## What you need
+## Install
+
+1. Download the newest zip from [Releases](https://github.com/G0Osey99/Gooseify/releases) and unzip all of it into a folder of its own.
+2. Open Minecraft 1.8.9 (Lunar, Forge, OptiFine or vanilla, on 64-bit Java).
+3. Run `Gooseify.exe`. Windows warns that it doesn't know the publisher, because the files aren't signed: *More info*, then *Run anyway*. Virus scanners may object as well.
+4. Click **Inject** next to your game, or turn on **Auto-inject** and it happens by itself.
+5. Press **Right Shift** in the game and paste your Hypixel API key into the *Get started* card.
+
+> **About your API key:** Hypixel advises players not to put their key into public mods. Gooseify needs one for stats. It's stored encrypted on your PC and only sent to Hypixel. Without one you get no stats or tags; the rest still works.
+
+Gooseify is in beta: what's published so far hasn't been checked in a real game.
+
+## What you need to build it
 
 Already on this PC: Git, a JDK (only its `jni.h` is used) and Node.
 
@@ -42,7 +54,11 @@ ctest --test-dir build -C Release --output-on-failure --parallel 4
 
 `python3 tools/check_mappings.py` checks every Minecraft name in `core/game/mappings.h` against MCP's public list for 1.8.9 (it downloads the list).
 
-The version comes from `git describe` and is refreshed on every build. It shows in the log's first line and on the menu's About page. Tag a commit (`git tag v0.6.0`) to get a readable version instead of a commit hash.
+`tools/smoke.ps1` runs the real launcher and DLL against a stand-in for the game: inject, unload, inject again, auto-inject. It only runs on a PC where Gooseify was never used, such as CI's.
+
+To publish a version, write its notes in `docs/releases/<tag>.md` and push the tag (`v0.9.0-beta.1`). GitHub Actions builds, tests and publishes it; a tag with `-beta` becomes a pre-release.
+
+The version comes from `git describe` and is refreshed on every build. It shows in the log's first line and on the menu's About page. Between releases it names the last one and how many commits came after it.
 
 GitHub Actions (`.github/workflows/build.yml`) builds Release on every push and pull request, runs the tests and the name check, and uploads a zip with the exe, the DLL, its symbols, the README and the licences of everything inside.
 
@@ -59,11 +75,21 @@ The look is explained in [docs/DESIGN.md](docs/DESIGN.md). Gooseify carries the 
 ## Run
 
 1. Start Minecraft 1.8.9 and join Hypixel.
-2. Run `build\Release\Gooseify.exe`. It finds the game window and injects the DLL, and says so if the game isn't 1.8.9. It can be run while the game is still starting: Gooseify keeps looking until the game is there.
+2. Run `build\Release\Gooseify.exe` and click **Inject**. It can be done while the game is still starting: Gooseify keeps looking until the game is there.
 3. Press **Right Shift** to open the menu, paste your Hypixel API key (from developer.hypixel.net) into the *Get started* card and click **Save**. The card says whether the key works. A development key stops working after a while; a personal key, which you apply for on the same site, doesn't. If you change the menu key (About page), the message in chat names the new one.
 4. In a Bed Wars, SkyWars or Duels lobby, type `/who`. The overlay fills in as players load.
 
-**Unload Gooseify** on the menu's About page removes it from the game, so you can rebuild and inject again without restarting Minecraft.
+**Unload**, in the launcher or on the menu's About page, removes it from the game, so you can rebuild and inject again without restarting Minecraft.
+
+### The launcher
+
+- It lists every open Minecraft and says why one can't be used (another version, 32-bit Java, a game run as administrator).
+- **Auto-inject** loads Gooseify into every 1.8.9 that opens while the launcher runs, after a wait you can set. Each game gets it once, so one you unload stays unloaded. Games whose title doesn't say 1.8.9 are left for you to start.
+- **Keep running when closed** leaves it by the clock; **Start with Windows** opens it there. Both are off until you turn them on.
+- `Gooseify.exe --inject` injects into the one open game without a window. Its exit code is 0 if Gooseify is loaded.
+- Its settings are in `launcher.json`, next to the others.
+
+**Updates:** the launcher and the menu ask GitHub once per start whether there's a newer version, and say so. Nothing about you is sent, nothing is downloaded, and it can be turned off in both. Betas are only offered to betas.
 
 The log, config, Session Stats, encounters, notes, stats cache and ImGui layout live in `%LOCALAPPDATA%\Gooseify\`. Files are written to a temporary file first and then swapped in, so a crash mid-save can't corrupt them. If settings or notes can't be saved, the menu says so and offers to try again. `config.json` carries a version number, and settings from older Gooseify versions are carried over when they're renamed.
 
@@ -119,6 +145,7 @@ Players' stats are kept in `stats_cache.json` for 2 hours, so meeting them again
 
 ## If the game crashes
 
+- **Copy crash report**, in the launcher or on the menu's About page, puts what's needed for a [GitHub issue](https://github.com/G0Osey99/Gooseify/issues) on your clipboard: the version, your launcher, the errors from the last two runs and the top of Java's own report. API keys, your Windows name, chat and players are left out, and nothing is uploaded.
 - Gooseify catches errors in its own threads and per-frame work, logs them as `error in …: … (recovered)` in `%LOCALAPPDATA%\Gooseify\gooseify.log`, and carries on.
 - If something still gets to a fatal error, the log gets a `FATAL:` line with a stack of `module+0xoffset` frames. Before rebuilding, turn the `gooseify_….dll+0x…` frames into function names:
 

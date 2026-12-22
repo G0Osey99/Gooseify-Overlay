@@ -42,7 +42,7 @@ Gooseify.exe (launcher)                     javaw.exe (Minecraft)
 10. **M8 — SkyWars and Duels.** *(done; to be checked in game)*
 11. **M9 — Lobby tools.** *(done; to be checked in game)* Player notes, `/gs` lookups, lobby and team summaries, party invites with stats.
 12. **M9.5 — Audit fixes** *(done; to be checked in game)*, **M9.6 — Hypixel's rules** *(done)*, **M9.7 — More for each game.**
-13. **M10 — Public release.** *(parked)* Launcher app, update check, signing, player docs.
+13. **M10 — Public release.** *(done as a beta)* Launcher app, update check, crash reports, releases from tags. Signing and player docs are left for later.
 14. **In-game checks**, then a private beta.
 
 Details for M5 onward: [ROADMAP.md](ROADMAP.md). Clips and backend features (cosmetics, friends, voice) are cut: Gooseify runs without a server.

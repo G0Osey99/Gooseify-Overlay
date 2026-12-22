@@ -27,4 +27,13 @@ inline std::wstring WrongVersion(const std::wstring& title) {
     return {};
 }
 
+// Whether the title says it's 1.8.9. Auto-inject only touches those.
+inline bool RightVersion(const std::wstring& title) {
+    for (size_t at = title.find(L"1.8.9"); at != std::wstring::npos; at = title.find(L"1.8.9", at + 1)) {
+        auto part = [&](size_t i) { return i < title.size() && (std::iswalnum(title[i]) || title[i] == L'.'); };
+        if (!(at && part(at - 1)) && !part(at + 5)) return true;
+    }
+    return false;
+}
+
 }  // namespace launcher

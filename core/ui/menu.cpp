@@ -26,6 +26,7 @@
 #include "game/log_watcher.h"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "net/updates.h"
 #include "notify.h"
 #include <windows.h>
 #include "stats/encounters.h"
@@ -34,6 +35,7 @@
 #include "stats/providers.h"
 #include "stats/quests.h"
 #include "stats/session.h"
+#include "util/report.h"
 #include "util/text.h"
 
 namespace goose::ui {
@@ -188,6 +190,15 @@ void DrawHypixelKey() {
         g_keySavedFrame = ImGui::GetFrameCount();
     }
     if (c::Button("Where keys come from", "Sign in there with your Minecraft account", ICON_EXTERNAL_LINK "  Open page")) OpenPage(L"https://developer.hypixel.net/dashboard");
+    if (c::Visible("Hypixel advises against giving keys to public mods")) {
+        const char* icon = ICON_SHIELD_ALERT;
+        c::RowStart("Hypixel advises against giving keys to public mods",
+                    "Yours is stored encrypted on this PC and only ever sent to Hypixel. Without one you get no stats or tags; the rest still works",
+                    ImGui::CalcTextSize(icon).x);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(T().caution, "%s", icon);
+        c::RowEnd();
+    }
     if (Cfg().hypixelApiKey.empty()) return;
     TestLookup();
     DrawHealth(HypixelHealth(), "");
@@ -599,7 +610,25 @@ void DrawAboutPage() {
         ImGui::TextColored(T().textSoft, "%s", GOOSE_VERSION);
         c::RowEnd();
     }
+    if (const std::string newer = updates::Found(); Cfg().updateCheck && !newer.empty() &&
+        c::Button((newer + " is out").c_str(), "Close the game, then unzip it over the old one", ICON_EXTERNAL_LINK "  Get it")) OpenPage(updates::kReleasesPage);
+    if (c::Switch("Check for updates", "Asks GitHub once per game. Nothing about you is sent", &Cfg().updateCheck)) {
+        SaveConfig();
+        if (Cfg().updateCheck) updates::Start();
+    }
     if (c::KeyBind("Menu key", "Opens and closes this menu", &Cfg().menuKey)) SaveConfig();
+
+    c::Section("Something wrong?");
+    static int copiedFrame = -10;  // says so until the page is left
+    const bool copied = ImGui::GetFrameCount() - copiedFrame <= 1;
+    if (c::Button("Crash report", copied ? "Copied. Paste it into an issue on GitHub"
+                                         : "Your version and the last errors, without your keys, ready to paste. Nothing is uploaded",
+                  ICON_COPY "  Copy")) {
+        ImGui::SetClipboardText(report::Collect().c_str());
+        copiedFrame = ImGui::GetFrameCount();
+    } else if (copied) {
+        copiedFrame = ImGui::GetFrameCount();
+    }
 
     c::Section("Game");
     if (c::Input("latest.log", "Where chat is read from when the game's own chat can't be. Leave empty to find it",
@@ -829,8 +858,15 @@ void DrawMenu() {
             }
             ImGui::PopStyleVar();
 
-            // Bottom: how to close.
+            // Bottom: a newer version, and how to close.
             const float lineH = ImGui::GetFontSize() + c::Px(4);
+            if (Cfg().updateCheck && !updates::Found().empty()) {
+                ImGui::SetCursorPosY(ImGui::GetWindowHeight() - lineH - c::Px(16 + 12 + 32));
+                if (NavItem(ICON_DOWNLOAD, "Update available", false)) {
+                    page = Page::About;
+                    search[0] = 0;
+                }
+            }
             ImGui::SetCursorPosY(ImGui::GetWindowHeight() - lineH - c::Px(16));
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + c::Px(10));
             const float keyY = ImGui::GetCursorPosY();

@@ -25,6 +25,7 @@ add_executable(gooseify_preview
   main.cpp
   stubs.cpp
   ${ui_sources}
+  ${ROOT}/launcher/view.cpp
   ${ROOT}/core/game/parse.cpp
   ${ROOT}/core/stats/modes.cpp
   ${CMAKE_BINARY_DIR}/generated/fonts_data.cpp
@@ -32,7 +33,7 @@ add_executable(gooseify_preview
   ${imgui_SOURCE_DIR}/imgui_draw.cpp
   ${imgui_SOURCE_DIR}/imgui_tables.cpp
   ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
-target_include_directories(gooseify_preview PRIVATE shim ${ROOT}/core ${imgui_SOURCE_DIR} ${CMAKE_BINARY_DIR}/generated)
+target_include_directories(gooseify_preview PRIVATE shim ${ROOT}/core ${ROOT} ${imgui_SOURCE_DIR} ${CMAKE_BINARY_DIR}/generated)
 if(NOT WIN32)
   target_include_directories(gooseify_preview BEFORE PRIVATE shim/posix)  # a stand-in <windows.h>
 else()
