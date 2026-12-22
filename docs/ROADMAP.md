@@ -9,7 +9,7 @@ What's next, in order:
 1. **M9.5 — Audit fixes** — *done, to be checked in game.* Bugs the audit found by reading the code and running parts of it against made-up input. A few fixes depend on Hypixel's exact wording.
 2. **M9.6 — Hypixel's rules** — *done.* What changed, and what stays as it is.
 3. **M9.7 — More for each game** — the missing features worth the most.
-4. **M10 — Public release** — *done as a beta* (v0.9.0-beta.1), ahead of M9.7. Version 1.0.0 follows once the in-game checks pass.
+4. **M10 — Public release** — *done as a beta* (v0.9.0-beta.1, then beta.2), ahead of M9.7. Version 1.0.0 follows once the in-game checks pass.
 5. **In-game checks** — last. Until they pass, releases are betas and say they're untested in game.
 
 Finished: M5, M6, M7, M7.5, M8 and M9. They're kept below for reference. Sizes: S is about one file, M is several.
