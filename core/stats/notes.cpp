@@ -28,9 +28,9 @@ std::filesystem::path File() { return paths::DataDir() / L"notes.json"; }
 const char* Id(Mark m) { return m == Mark::Avoid ? "avoid" : m == Mark::Good ? "good" : ""; }
 
 struct Change {
-    enum { Put, Remove, Learn } what = Put;  // Learn: which account, or that it's a nick
-    std::string name, uuid;                  // whose note
-    Note note;                               // Put and Learn: what it becomes
+    enum { Put, Remove, Learn, Restore } what = Put;  // Learn: which account, or that it's a nick. Restore: Put, unless there's a newer one
+    std::string name, uuid;                           // whose note
+    Note note;                                        // what it becomes
 };
 // Changes not saved yet, because the file couldn't be read or written. notes.json isn't touched until
 // they can be added to what's in it.
@@ -63,12 +63,13 @@ void Apply(const Change& c) {  // g_mu held
         it->nick = c.note.nick;
         return;
     }
+    if (c.what == Change::Restore && found && it->at >= c.note.at) return;
     Note note = c.note;
     if (found) {
         if (note.uuid.empty()) note.uuid = it->uuid, note.nick |= it->nick;
         g_notes.erase(it);
     }
-    if (c.what == Change::Put) g_notes.push_back(std::move(note));
+    if (c.what != Change::Remove) g_notes.push_back(std::move(note));
 }
 
 // notes.json's notes, or nothing if it isn't a list.
@@ -89,6 +90,16 @@ std::optional<std::vector<Note>> Parse(const std::string& text) {
     return out;
 }
 
+std::string ToText(const std::vector<Note>& notes) {
+    nlohmann::json arr = nlohmann::json::array();
+    for (const Note& n : notes) {
+        arr.push_back({{"name", n.name}, {"uuid", n.uuid}, {"mark", Id(n.mark)}, {"text", n.text}, {"at", n.at}});
+        if (n.nick) arr.back()["nick"] = true;
+    }
+    // Text that isn't valid UTF-8 is repaired rather than thrown about.
+    return arr.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
 // Adds the unsaved changes to what's in notes.json now, which another game may have changed. Notes
 // change rarely and there are few of them, so this is done straight away. g_mu held.
 void Save() {
@@ -105,13 +116,7 @@ void Save() {
             files::SetAside(File());
         }
     }
-    nlohmann::json arr = nlohmann::json::array();
-    for (const Note& n : g_notes) {
-        arr.push_back({{"name", n.name}, {"uuid", n.uuid}, {"mark", Id(n.mark)}, {"text", n.text}, {"at", n.at}});
-        if (n.nick) arr.back()["nick"] = true;
-    }
-    // Text that isn't valid UTF-8 is repaired rather than thrown about.
-    if (paths::WriteAtomic(File(), arr.dump(2, ' ', false, nlohmann::json::error_handler_t::replace))) g_unsaved.clear();
+    if (paths::WriteAtomic(File(), ToText(g_notes))) g_unsaved.clear();
     else GLOG("couldn't save notes.json; trying again later");
 }
 
@@ -171,6 +176,27 @@ void Set(Note note) {
 void Remove(const Note& note) {
     std::lock_guard lock(g_mu);
     if (Match(note.name, note.uuid, note.nick) != g_notes.end()) Do({Change::Remove, note.name, note.uuid, note});
+}
+
+std::string Export() {
+    std::lock_guard lock(g_mu);
+    return ToText(g_notes);
+}
+
+int Import(const std::string& json) {
+    const auto notes = Parse(json);
+    if (!notes) return -1;
+    std::lock_guard lock(g_mu);
+    int taken = 0;
+    for (const Note& n : *notes) {
+        if (const auto it = Match(n.name, n.uuid, n.nick); it != g_notes.end() && it->at >= n.at) continue;
+        const Change c{Change::Restore, n.name, n.uuid, n};  // compared again with what another game has saved
+        Apply(c);
+        g_unsaved.push_back(c);
+        ++taken;
+    }
+    if (taken) Save();
+    return taken;
 }
 
 std::vector<Note> All(const std::string& filter) {

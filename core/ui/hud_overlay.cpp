@@ -51,6 +51,8 @@ void DrawOverlay(bool menuOpen) {
     const stats::Playing now = sampled ? columns::Shown() : chat::NowPlaying();
     const std::string self = sampled ? sample::Self() : session::Self();
     const std::string server = chat::CurrentGameKey();
+    std::vector<game::TeamState> teams;
+    if (Cfg().teamBeds && now.mode == stats::GameMode::Bedwars) teams = (sampled ? sample::GameHud(GetTickCount64()) : game::CurrentHud()).teams;
     std::vector<columns::Row> rows;
     for (const auto& s : stats) {
         columns::Row r{&s};
@@ -58,7 +60,11 @@ void DrawOverlay(bool menuOpen) {
         r.letter = sampled ? sample::TeamLetterOf(s.name) : game::TeamLetter(s.name);
         r.self = !self.empty() && s.name == self;
         r.seen = sampled ? (s.name == "Larkspur_" ? 4 : 0) : s.state == stats::State::Nicked ? 0 : encounters::TimesBefore(s.name, s.uuid, server);
-        r.away = sampled ? s.name == sample::Away() : chat::Away(s.name);
+        const chat::Life life = sampled ? sample::LifeOf(s.name) : chat::LifeOf(s.name);
+        r.away = life.away;
+        r.out = life.out || std::any_of(teams.begin(), teams.end(), [&](const game::TeamState& t) { return t.letter == r.letter && t.Out(); });
+        r.respawn = life.respawnIn;
+        r.party = !r.self && (sampled ? s.name == "pondhopper" : chat::InParty(s.name));
         rows.push_back(r);
     }
     static columns::SteadyOrder steady;
@@ -76,9 +82,10 @@ void DrawOverlay(bool menuOpen) {
         ImGui::TextColored(T().party, "%s", line.c_str());
     }
 
-    columns::DrawTeams(columns::Teams(rows, now), now.mode);
+    columns::DrawTeams(columns::Teams(rows, now, teams), now.mode);
 
-    const auto cols = columns::Visible(now.mode, false);
+    const bool brief = Cfg().overlayShort;
+    const auto cols = brief ? columns::Short(now.mode) : columns::Visible(now.mode, false);
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {T().hudCellPadding.x, columns::RowPaddingY()});
     if (!rows.empty() && ImGui::BeginTable(stats::Id(now.mode), 1 + (int)cols.size(), ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn("Player");
@@ -100,7 +107,7 @@ void DrawOverlay(bool menuOpen) {
                 if (ImGui::IsMouseClicked(1)) 
                     OpenNoteEditor(r.s->name, r.s->state == stats::State::Ok ? r.s->uuid : "", r.s->state == stats::State::Nicked);
             }
-            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (r.away ? 0.5f : 1.f));
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (r.away || r.out ? 0.5f : 1.f));
             columns::TeamStripe(r.team);
             if (r.letter) {  // the team's letter as well as its colour, as in the game's tab list
                 ImGui::PushFont(FontFor(Font().hudStrong));
@@ -108,10 +115,16 @@ void DrawOverlay(bool menuOpen) {
                 ImGui::PopFont();
                 ImGui::SameLine(0, ImGui::GetFontSize() * 0.4f);
             }
+            const ImVec2 nameAt = ImGui::GetCursorScreenPos();
             if (r.self) ImGui::PushFont(Font().hudStrong);
             ImGui::TextColored(r.self ? T().textBright : T().text, "%s", r.s->name.c_str());
             if (r.self) ImGui::PopFont();
             else if (menuOpen && !sampled && ImGui::IsItemHovered()) ImGui::SetTooltip("Right-click to write a note");
+            columns::NameMarks(r, nameAt);
+            if (brief && !r.s->tags.empty()) {
+                ImGui::SameLine(0, ImGui::GetFontSize() * 0.4f);
+                DrawTags(*r.s);
+            }
             columns::DrawCells(r, cols, now, menuOpen);
             ImGui::PopStyleVar();
         }

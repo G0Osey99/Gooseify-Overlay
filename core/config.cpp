@@ -171,6 +171,15 @@ void LoadConfig() {
         g_cfg.hudScale = std::clamp(Value(j, "hudScale", g_cfg.hudScale), 0.5f, 1.6f);
         g_cfg.gameHud = Value(j, "gameHud", g_cfg.gameHud);
         g_cfg.questsHud = Value(j, "questsHud", g_cfg.questsHud);
+        g_cfg.gameEvents = Value(j, "gameEvents", true);
+        g_cfg.gameCounts = Value(j, "gameCounts", true);
+        g_cfg.notifySound = Value(j, "notifySound", false);
+        g_cfg.mentionStats = Value(j, "mentionStats", false);
+        g_cfg.duelCard = Value(j, "duelCard", false);
+        g_cfg.overlayShort = Value(j, "overlayShort", false);
+        g_cfg.teamBeds = Value(j, "teamBeds", true);
+        g_cfg.bedwarsModeStats = Value(j, "bedwarsModeStats", false);
+        g_cfg.sessionCompare = std::clamp(Value(j, "sessionCompare", 0), 0, 1);
         g_cfg.autoGG = Value(j, "autoGG", g_cfg.autoGG);
         g_cfg.ggText = text::Cut(Value(j, "ggText", g_cfg.ggText), 100);
         g_cfg.autoGL = Value(j, "autoGL", g_cfg.autoGL);
@@ -208,6 +217,7 @@ void LoadConfig() {
         readList("skywarsTabColumns", g_cfg.skywarsTabColumns);
         readList("duelsColumns", g_cfg.duelsColumns);
         readList("duelsTabColumns", g_cfg.duelsTabColumns);
+        readList("sessionRows", g_cfg.sessionRows);
         g_cfg.overlaySort = std::clamp(Value(j, "overlaySort", 0), 0, 3);
         g_cfg.compactRows = Value(j, "compactRows", false);
         g_cfg.lobbySummary = Value(j, "lobbySummary", true);
@@ -222,9 +232,7 @@ void LoadConfig() {
             std::sort(std::begin(out), std::end(out));
         };
         readSteps("fkdrSteps", g_cfg.fkdrSteps);
-        readSteps("starSteps", g_cfg.starSteps);
         readSteps("kdrSteps", g_cfg.kdrSteps);
-        readSteps("skyStarSteps", g_cfg.skyStarSteps);
         readSteps("wlrSteps", g_cfg.wlrSteps);
         g_cfg.snapHuds = Value(j, "snapHuds", true);
         g_cfg.developer = Value(j, "developer", false);
@@ -302,6 +310,15 @@ static nlohmann::json ToJson() {
         {"hudScale", g_cfg.hudScale},
         {"gameHud", g_cfg.gameHud},
         {"questsHud", g_cfg.questsHud},
+        {"gameEvents", g_cfg.gameEvents},
+        {"gameCounts", g_cfg.gameCounts},
+        {"notifySound", g_cfg.notifySound},
+        {"mentionStats", g_cfg.mentionStats},
+        {"duelCard", g_cfg.duelCard},
+        {"overlayShort", g_cfg.overlayShort},
+        {"teamBeds", g_cfg.teamBeds},
+        {"bedwarsModeStats", g_cfg.bedwarsModeStats},
+        {"sessionCompare", g_cfg.sessionCompare},
         {"autoGG", g_cfg.autoGG},
         {"ggText", g_cfg.ggText},
         {"autoGL", g_cfg.autoGL},
@@ -339,6 +356,7 @@ static nlohmann::json ToJson() {
     j["skywarsTabColumns"] = g_cfg.skywarsTabColumns;
     j["duelsColumns"] = g_cfg.duelsColumns;
     j["duelsTabColumns"] = g_cfg.duelsTabColumns;
+    j["sessionRows"] = g_cfg.sessionRows;
     j["overlaySort"] = g_cfg.overlaySort;
     j["compactRows"] = g_cfg.compactRows;
     j["lobbySummary"] = g_cfg.lobbySummary;
@@ -346,9 +364,7 @@ static nlohmann::json ToJson() {
     j["inviteMinFkdr"] = g_cfg.inviteMinFkdr;
     j["inviteMinStars"] = g_cfg.inviteMinStars;
     j["fkdrSteps"] = std::vector<float>(std::begin(g_cfg.fkdrSteps), std::end(g_cfg.fkdrSteps));
-    j["starSteps"] = std::vector<float>(std::begin(g_cfg.starSteps), std::end(g_cfg.starSteps));
     j["kdrSteps"] = std::vector<float>(std::begin(g_cfg.kdrSteps), std::end(g_cfg.kdrSteps));
-    j["skyStarSteps"] = std::vector<float>(std::begin(g_cfg.skyStarSteps), std::end(g_cfg.skyStarSteps));
     j["wlrSteps"] = std::vector<float>(std::begin(g_cfg.wlrSteps), std::end(g_cfg.wlrSteps));
     j["snapHuds"] = g_cfg.snapHuds;
     j["developer"] = g_cfg.developer;

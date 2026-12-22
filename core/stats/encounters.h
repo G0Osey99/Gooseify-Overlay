@@ -29,5 +29,9 @@ int TimesBefore(const std::string& name, const std::string& uuid, const std::str
 std::vector<Entry> Recent(const std::string& filter, size_t max);
 size_t Count();
 void Clear();
+std::string Export();  // as in encounters.json
+// Adds such a history. Where both have a player, the higher count of games stays, since the games may be the
+// same ones. How many players were added or updated, or -1 if it isn't a history.
+int Import(const std::string& json);
 
 }  // namespace goose::encounters

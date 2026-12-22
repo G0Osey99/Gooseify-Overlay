@@ -5,12 +5,15 @@
 #include <cctype>
 #include <mutex>
 #include <regex>
+#include <unordered_map>
 #include <utility>
 
 #include <windows.h>
 
+#include "config.h"
 #include "game/autoplay.h"
 #include "game/parse.h"
+#include "game/party.h"
 #include "game/game.h"
 #include "game/lookup.h"
 #include "notify.h"
@@ -31,12 +34,17 @@ std::atomic<Place> g_place{Place::Unknown};
 std::atomic<stats::GameMode> g_mode{stats::GameMode::Bedwars};
 std::atomic<int> g_duel{0};
 std::atomic<bool> g_teamMode{false};
+std::atomic<int> g_bedwars{0};
+std::atomic<bool> g_milkWoreOff{false};
 // Guarded by g_mu:
 std::string g_sidebarServer;  // the sidebar's id for the server you're on; "" until it shows one
 std::string g_leftServer;     // its id for the last one: still shown for a moment after you've moved
 ULONGLONG g_movedAt = 0;
 std::string g_newServer;      // an id that doesn't fit where you should be, seen once
 GameRoster g_roster;
+LiveGame g_game;
+PartyList g_party;
+std::string g_carded;  // the duel whose opponent has been looked up
 bool g_pregameHere = false, g_gameHere = false;  // this server has been one
 std::atomic<bool> g_stalled{false};
 
@@ -74,18 +82,6 @@ void FlushJoinGroup() {
          j.lobbyMax);
 }
 
-bool NameChar(char ch) { return std::isalnum((unsigned char)ch) || ch == '_'; }
-
-// True if `name` appears in `msg` as a whole username (not part of a longer one).
-bool HasName(const std::string& msg, const std::string& name, size_t from = 0) {
-    if (name.empty()) return false;
-    for (size_t at = msg.find(name, from); at != std::string::npos; at = msg.find(name, at + 1)) {
-        const bool startOk = at == 0 || !NameChar(msg[at - 1]);
-        const bool endOk = at + name.size() >= msg.size() || !NameChar(msg[at + name.size()]);
-        if (startOk && endOk) return true;
-    }
-    return false;
-}
 
 std::string FirstWord(const std::string& msg) { return msg.substr(0, msg.find(' ')); }
 
@@ -96,7 +92,9 @@ std::string Lower(std::string s) {
 
 // You're somewhere else: the lobby list and its parties are stale. server: where to, if chat said.
 void MovedTo(const std::string& server, const char* how) {
+    session::StopClock();
     session::LeftServer();
+    g_bedwars = 0;
     autoplay::LeftServer();
     session::Refresh();  // a game you were in may have just been saved
     stats::LeaveLobby();
@@ -104,6 +102,7 @@ void MovedTo(const std::string& server, const char* how) {
     g_players.clear();
     g_parties.clear();
     g_roster.Clear();
+    g_game.Clear();
     g_server = server;
     if (!g_sidebarServer.empty()) g_leftServer = g_sidebarServer;
     g_movedAt = GetTickCount64();
@@ -136,6 +135,17 @@ void NotifyFromChat(const std::string& msg) {
         notify::Push(notify::Kind::Bed, "Your bed is gone", msg.substr(18), 0xFF5555);
         return;
     }
+    if (g_place == Place::Game && msg == "All beds have been destroyed!") {
+        notify::Push(notify::Kind::Bed, "All beds destroyed", "Nobody respawns from here on", 0xFF5555);
+        return;
+    }
+    static const std::regex bed(R"(^BED DESTRUCTION > ([A-Z][a-z]+) Bed (.+)$)");
+    if (std::smatch m; std::regex_match(msg, m, bed)) {
+        std::string how = m[2].str();
+        how[0] = (char)std::toupper((unsigned char)how[0]);
+        notify::Push(notify::Kind::OtherBed, m[1].str() + " bed destroyed", how, 0xFFAA00);
+        return;
+    }
     const std::string lower = Lower(msg);
     if (lower.find("trap") == std::string::npos) return;
     // Kept in the log so the match can be checked against Hypixel's exact wording.
@@ -160,6 +170,27 @@ void CountForSession(const std::string& msg) {
         else if (HasName(msg, self, 18)) session::Count(session::Event::Bed);
     }
 }
+
+// Deaths, final kills and beds, for who is out or respawning and for this game's own counts.
+void FollowGame(const std::string& msg) {
+    if (g_mode != stats::GameMode::Bedwars || g_place != Place::Game || !ServerLine(msg)) return;
+    if (msg == "Your Magic Milk wore off!") g_milkWoreOff = true;
+    const std::string self = session::Self();
+    std::lock_guard lock(g_mu);
+    g_game.OnLine(msg, [](const std::string& n) { return std::find(g_players.begin(), g_players.end(), n) != g_players.end(); }, self, GetTickCount64());
+}
+
+// Someone said your name: their stats, once per person every few minutes.
+void WatchForYourName(const std::string& msg) {
+    if (!Cfg().mentionStats || g_place == Place::Pregame) return;  // names are scrambled there
+    const std::string self = session::Self(), from = ChatSender(msg);
+    if (self.empty() || from.empty() || from == self || PrivateChat(msg)) return;
+    if (!HasName(Lower(msg), Lower(self), msg.find(": ") + 2)) return;
+    static std::unordered_map<std::string, ULONGLONG> told;
+    const ULONGLONG now = GetTickCount64();
+    std::erase_if(told, [&](const auto& t) { return now - t.second > 5 * 60'000; });
+    if (told.emplace(from, now).second) lookup::Mention(from);
+}
 }  // namespace
 
 void OnMessage(const std::string& text, int tick) {
@@ -173,19 +204,31 @@ void OnMessage(const std::string& text, int tick) {
     if (msg.find_first_not_of(' ') != std::string::npos &&
         msg.compare(msg.find_first_not_of(' '), std::string::npos, "Protect your bed and destroy the enemy beds.") == 0) {
         // A Bed Wars duel says this too, but counts towards Duels.
-        if (g_mode == stats::GameMode::Bedwars) session::GameStarted();
+        if (g_mode == stats::GameMode::Bedwars) {
+            session::GameStarted();
+            std::lock_guard lock(g_mu);
+            g_game.Clear();
+        }
+        session::StartClock(g_mode);
         autoplay::GameStarted();
         return;
     }
     if (autoplay::OnLocraw(msg)) return;
     CountForSession(msg);
+    FollowGame(msg);
     NotifyFromChat(msg);
+    {
+        const std::string self = session::Self();
+        std::lock_guard lock(g_mu);
+        g_party.OnLine(msg, self);
+    }
     // latest.log splits the message up, so invites are only seen in the game's own chat.
     if (tick >= 0) {
         if (const auto invite = ReadPartyInvite(msg)) {
             lookup::Invite(invite->from, invite->leader);
             return;
         }
+        WatchForYourName(msg);
     }
 
     // A party is moved into the pregame lobby together, so its members' join lines share a tick.
@@ -224,10 +267,12 @@ void OnMessage(const std::string& text, int tick) {
         g_players.erase(std::remove(g_players.begin(), g_players.end(), m[1].str()), g_players.end());
     } else if (msg == "You have been eliminated!") {
         session::Refresh();  // your result for this game is final
+        session::StopClock();
         autoplay::Eliminated();
     } else if ((msg.find("1st Killer - ") != std::string::npos && ServerLine(msg)) ||
                (g_mode == stats::GameMode::Duels && g_place == Place::Game && DuelEnded(msg))) {
         session::Refresh();
+        session::StopClock();
         autoplay::GameEnded();  // the end-of-game summary
     } else if (msg.rfind("Sending you to ", 0) == 0) {
         g_group = {};  // joins from the old server's tick don't carry over
@@ -296,7 +341,7 @@ static bool MovedUnannounced(Place p, const std::string& id) {
     return std::exchange(g_newServer, id) == id;
 }
 
-void SetPlace(Place p, const std::string& serverId, stats::GameMode mode, int duel, bool teamMode) {
+void SetPlace(Place p, const std::string& serverId, stats::GameMode mode, int duel, bool teamMode, int bedwars, bool counts) {
     if (MovedUnannounced(p, serverId)) {
         MovedTo("", p == Place::Unknown ? "no sidebar" : "sidebar");
         std::lock_guard lock(g_mu);
@@ -311,7 +356,8 @@ void SetPlace(Place p, const std::string& serverId, stats::GameMode mode, int du
         const bool sameMode = g_mode.exchange(mode) == mode, sameDuel = g_duel.exchange(duel) == duel;
         if (!sameMode || !sameDuel) GLOG("mode: %s%s%s", stats::Name(mode), duel ? ", " : "", duel ? stats::DuelName(duel) : "");
     }
-    if (p == Place::Pregame) g_teamMode = teamMode;
+    if (p == Place::Pregame) g_teamMode = teamMode, g_bedwars = bedwars;  // the game's own sidebar doesn't say
+    if (!counts && (p == Place::Pregame || p == Place::Game)) session::DoesNotCount();
     const Place old = g_place.exchange(p);
     bool started = false;
     {
@@ -329,11 +375,35 @@ void SetPlace(Place p, const std::string& serverId, stats::GameMode mode, int du
             g_players.clear();
             g_parties.clear();
             g_roster.Clear();
+            g_game.Clear();
             stats::LeaveLobby();
         }
     }
     // Bed Wars says when it starts, to the second; the others are only seen to have.
-    if (started && mode != stats::GameMode::Bedwars) autoplay::GameStarted();
+    if (started && mode != stats::GameMode::Bedwars) {
+        session::StartClock(mode);
+        autoplay::GameStarted();
+    }
+}
+
+void SetBedwarsMode(int mode) { g_bedwars = mode; }
+int CurrentBedwars() { return Cfg().bedwarsModeStats && g_mode == stats::GameMode::Bedwars ? g_bedwars.load() : 0; }
+
+Life LifeOf(const std::string& name) {
+    std::lock_guard lock(g_mu);
+    return {g_roster.Away(name), g_game.Out(name), g_game.RespawnIn(name, GetTickCount64())};
+}
+
+bool TakeMilkWoreOff() { return g_milkWoreOff.exchange(false); }
+
+LiveGame::Tally Tally() {
+    std::lock_guard lock(g_mu);
+    return g_game.Yours();
+}
+
+bool InParty(const std::string& name) {
+    std::lock_guard lock(g_mu);
+    return g_party.Has(name);
 }
 
 Place CurrentPlace() { return g_place; }
@@ -365,6 +435,18 @@ const char* Name(Place p) {
     }
 }
 
+// A duel against one player: their stats in chat, once.
+static void ShowOpponent(const std::vector<stats::LobbyPlayer>& players) {
+    if (!Cfg().duelCard || g_mode != stats::GameMode::Duels || players.size() != 2) return;
+    const std::string self = session::Self();
+    if ((players[0].name == self) == (players[1].name == self)) return;
+    {
+        std::lock_guard lock(g_mu);
+        if (const std::string key = GameKey(); key.empty() || std::exchange(g_carded, key) == key) return;
+    }
+    lookup::Card(players[players[0].name == self].name);
+}
+
 void SetPlayersFromTab(const std::vector<stats::LobbyPlayer>& players) {
     static std::vector<stats::LobbyPlayer> last;  // game thread only
     std::vector<stats::LobbyPlayer> everyone;
@@ -379,6 +461,7 @@ void SetPlayersFromTab(const std::vector<stats::LobbyPlayer>& players) {
         g_players = names;
     }
     stats::SetLobby(everyone);
+    ShowOpponent(everyone);
 }
 
 // Adds the lobby to encounters once each player is known not to be a nick, or can't be looked up at all.

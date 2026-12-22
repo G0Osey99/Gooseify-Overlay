@@ -54,12 +54,24 @@ struct Effect {
     int level = 1;
     unsigned long long endsAt = 0;  // GetTickCount64 when it runs out
 };
+struct TeamState {  // a Bed Wars team, from the sidebar
+    char letter = 0;
+    bool bed = false;
+    int left = 0;  // players, once the bed is gone
+    bool Out() const { return !bed && left <= 0; }
+};
 struct GameHud {
     bool inGame = false;
     Generator diamond, emerald;
     std::vector<Effect> effects;  // your own active potion effects, soonest to end first
     // What the generator reader saw last time, for the Debug tab.
     int entities = 0, stands = 0, named = 0;
+    // Bed Wars:
+    std::string event;               // the next one, "Emerald II"; "" if it isn't known
+    int eventIn = -1, gameTime = -1;  // seconds; -1: not known
+    std::vector<TeamState> teams;
+    bool counted = false;            // chat can be read, so the next three mean something
+    int kills = 0, finals = 0, beds = 0;  // yours, this game
 };
 const GameHud& CurrentHud();
 

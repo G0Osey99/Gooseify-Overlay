@@ -43,7 +43,7 @@ void SteadyOrder::Sort(std::vector<Row>& rows, int order, const stats::Playing& 
     for (const Row& r : rows) names_.push_back(r.s->name);
 }
 
-std::vector<Team> Teams(const std::vector<Row>& rows, const stats::Playing& now) {
+std::vector<Team> Teams(const std::vector<Row>& rows, const stats::Playing& now, const std::vector<game::TeamState>& state) {
     if (now.mode == stats::GameMode::SkyWars) return {};
     std::vector<Team> teams;
     bool loading = false;
@@ -61,17 +61,23 @@ std::vector<Team> Teams(const std::vector<Row>& rows, const stats::Playing& now)
         t->experience += experience;
         t->strength += ratio * ratio * experience;
     }
-    if (std::none_of(teams.begin(), teams.end(), [](const Team& t) { return t.players > 1; })) return {};
+    const bool alone = std::none_of(teams.begin(), teams.end(), [](const Team& t) { return t.players > 1; });
+    if (teams.empty() || (alone && state.empty())) return {};
     for (Team& t : teams) {
+        for (const auto& s : state)
+            if (s.letter && s.letter == t.letter) t.live = true, t.bed = s.bed, t.left = s.left;
         if (!t.known) continue;
         t.ratio /= t.known;
         t.experience /= t.known;
         t.strength /= t.known;
     }
     std::stable_sort(teams.begin(), teams.end(), [](const Team& a, const Team& b) {
+        if (a.Out() != b.Out()) return b.Out();
         return a.strength != b.strength ? a.strength > b.strength : a.ratio > b.ratio;
     });
-    teams[0].strongest = !loading && teams.size() > 1 && teams[0].strength > teams[1].strength;
+    teams[0].strongest = !loading && teams.size() > 1 && !teams[1].Out() && teams[0].strength > teams[1].strength;
+    if (alone)
+        for (Team& t : teams) t.known = 0;
     return teams;
 }
 

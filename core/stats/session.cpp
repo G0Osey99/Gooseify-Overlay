@@ -9,6 +9,7 @@
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <thread>
+#include <utility>
 
 #include "stats/quests.h"
 #include "stats/session_base.h"
@@ -39,7 +40,11 @@ stats::PlayerStats g_base, g_current;
 long long g_startedAt = 0, g_lastFetch = 0, g_lastOk = 0, g_refreshAt = 0;  // unix seconds
 std::string g_status = "waiting for your username";
 
-LiveCounts g_counts;  // guarded by g_mu
+LiveCounts g_counts;  // guarded by g_mu, like what follows
+bool g_uncounted = false;  // this server's game
+std::array<GameTime, stats::kGameModes> g_time;
+int g_timing = -1;  // the mode of the game being timed
+ULONGLONG g_timingSince = 0;
 
 long long Now() { return (long long)std::time(nullptr); }
 std::filesystem::path SessionFile() { return paths::DataDir() / L"session.json"; }
@@ -59,6 +64,8 @@ void WriteUnsaved() {
 
 void Save() {  // g_mu held
     nlohmann::json j = {{"player", g_self}, {"startedAt", g_startedAt}, {"lastSeen", Now()}, {"base", ToJson(g_base)}};
+    for (int i = 0; i < stats::kGameModes; ++i)
+        j["time"][stats::Id((stats::GameMode)i)] = {{"games", g_time[i].games}, {"seconds", g_time[i].seconds}};
     g_unsaved = j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
     g_cv.notify_all();
 }
@@ -73,6 +80,11 @@ bool TryResume(const stats::PlayerStats& now) {  // g_mu held
         return false;
     g_base = FromJson(j["base"], now);
     g_startedAt = j.value("startedAt", Now());
+    for (int i = 0; i < stats::kGameModes; ++i) {
+        const auto t = j.value("time", nlohmann::json::object()).value(stats::Id((stats::GameMode)i), nlohmann::json::object());
+        g_time[i].games += (std::max)(0, t.value("games", 0));  // one may have finished before this was read
+        g_time[i].seconds += (std::max)(0LL, t.value("seconds", 0LL));
+    }
     return true;
 }
 
@@ -151,6 +163,8 @@ void Stop() {
 static void StartOver() {
     g_haveBase = false;
     g_counts.Reset();
+    g_time = {};
+    g_timing = -1;
     g_lastFetch = 0;
     g_status = "loading your stats";
     g_cv.notify_all();
@@ -186,17 +200,42 @@ void Reset() {
     g_base.beds = eff.beds;
     g_base.bedsLost = eff.bedsLost;
     g_startedAt = Now();
+    g_time = {};
     Save();
 }
 
 void GameStarted() {
     std::lock_guard lock(g_mu);
-    g_counts.GameStarted(Now());
+    if (!g_uncounted) g_counts.GameStarted(Now());
 }
 
 void LeftServer() {
     std::lock_guard lock(g_mu);
     g_counts.LeftServer(Now());
+    g_uncounted = false;
+}
+
+void DoesNotCount() {
+    std::lock_guard lock(g_mu);
+    if (std::exchange(g_uncounted, true)) return;
+    g_counts.DoesNotCount();
+    g_timing = -1;
+}
+
+void StartClock(stats::GameMode mode) {
+    std::lock_guard lock(g_mu);
+    if (g_uncounted) return;
+    g_timing = (int)mode;
+    g_timingSince = GetTickCount64();
+}
+
+void StopClock() {
+    std::lock_guard lock(g_mu);
+    const int mode = std::exchange(g_timing, -1);
+    if (mode < 0) return;
+    ++g_time[mode].games;
+    g_time[mode].seconds += (long long)(GetTickCount64() - g_timingSince) / 1000;
+    if (g_haveBase) Save();
 }
 
 void Count(Event e) {
@@ -218,6 +257,7 @@ View Get() {
     std::lock_guard lock(g_mu);
     View v;
     v.status = g_status;
+    v.uncounted = g_uncounted;
     v.ready = g_haveBase;
     if (!g_haveBase) return v;
     v.seconds = Now() - g_startedAt;
@@ -234,6 +274,7 @@ View Get() {
     d.beds = eff.beds - g_base.beds;
     d.bedsLost = eff.bedsLost - g_base.bedsLost;
     v.live = g_counts.InGame();
+    v.time = g_time;
     d.stars = g_current.stars - g_base.stars;
     d.winstreak = g_current.winstreak;
     d.sky = {g_current.sky.stars - g_base.sky.stars, Since(g_current.sky.all, g_base.sky.all)};

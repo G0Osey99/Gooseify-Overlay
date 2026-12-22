@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <initializer_list>
+#include <iterator>
 
 #include <nlohmann/json.hpp>
 
@@ -82,7 +83,67 @@ GameMode ModeFromId(const std::string& id) {
     return id == "skywars" ? GameMode::SkyWars : id == "duels" ? GameMode::Duels : GameMode::Bedwars;
 }
 
+namespace {
+struct BedwarsMode {
+    const char* name;
+    const char* key;  // before each of its figures
+} constexpr kBedwars[kBedwarsModes] = {{"Overall", ""},           {"Solo", "eight_one"},     {"Doubles", "eight_two"},
+                                       {"3v3v3v3", "four_three"}, {"4v4v4v4", "four_four"}, {"4v4", "two_four"}};
+struct BedwarsField {
+    int BedwarsRecord::*field;
+    const char* id;
+    const char* key;
+} constexpr kBedwarsFields[] = {{&BedwarsRecord::finals, "finals", "_final_kills_bedwars"}, {&BedwarsRecord::finalDeaths, "finalDeaths", "_final_deaths_bedwars"},
+                                {&BedwarsRecord::wins, "wins", "_wins_bedwars"},            {&BedwarsRecord::losses, "losses", "_losses_bedwars"},
+                                {&BedwarsRecord::beds, "beds", "_beds_broken_bedwars"},     {&BedwarsRecord::bedsLost, "bedsLost", "_beds_lost_bedwars"},
+                                {&BedwarsRecord::winstreak, "ws", "_winstreak"}};
+}  // namespace
+
+const char* BedwarsModeName(int mode) { return kBedwars[mode > 0 && mode < kBedwarsModes ? mode : 0].name; }
+
+int BedwarsModeFrom(const std::string& text) {
+    std::string s;
+    for (unsigned char c : text) s += (char)std::tolower(c);
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    if (s.rfind("bedwars_", 0) == 0) s.erase(0, 8);
+    if (s == "threes") return 3;
+    if (s == "fours") return 4;
+    for (int i = 1; i < kBedwarsModes; ++i) {
+        std::string name = kBedwars[i].name;
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        if (s == name || s == kBedwars[i].key) return i;  // the whole of it: "Rush Doubles" is a Dream
+    }
+    return 0;
+}
+
+BedwarsStats ReadBedwarsModes(const json& stats) {
+    const json bw = Section(stats, "Bedwars");
+    BedwarsStats out;
+    for (int i = 1; i < kBedwarsModes; ++i)
+        for (const auto& f : kBedwarsFields) out[i].*f.field = Num(bw, std::string(kBedwars[i].key) + f.key, BedwarsRecord{}.*f.field);
+    return out;
+}
+
+json ToJson(const BedwarsStats& s) {
+    json out = json::object();
+    for (int i = 1; i < kBedwarsModes; ++i) {
+        if (s[i] == BedwarsRecord{}) continue;
+        for (const auto& f : kBedwarsFields) out[kBedwars[i].key][f.id] = s[i].*f.field;
+    }
+    return out;
+}
+
+BedwarsStats BedwarsFromJson(const json& j) {
+    BedwarsStats out;
+    for (int i = 1; i < kBedwarsModes; ++i) {
+        const json one = Section(j, kBedwars[i].key);
+        for (const auto& f : kBedwarsFields) out[i].*f.field = Num(one, f.id, BedwarsRecord{}.*f.field);
+    }
+    return out;
+}
+
 std::string Title(const Playing& p) {
+    if (p.mode == GameMode::Bedwars && p.bedwars) return std::string(Name(p.mode)) + " " + BedwarsModeName(p.bedwars);
     return p.mode == GameMode::Duels && p.duel ? std::string(DuelName(p.duel)) + " Duels" : Name(p.mode);
 }
 const char* RatioName(GameMode m) { return m == GameMode::SkyWars ? "KDR" : m == GameMode::Duels ? "WLR" : "FKDR"; }
@@ -138,6 +199,53 @@ double SkyWarsLevel(long long xp) {
     return level + (double)rest / 5000.0;
 }
 
+namespace {
+// Colour codes per prestige (every 100 levels): the bracket, four digits, the star, the bracket. Up to 5000 it's been
+// compared with several open-source stats tools; the few players above that have two to go by.
+constexpr const char* kPrestiges[] = {
+    "7777777", "fffffff", "6666666", "bbbbbbb", "2222222", "3333333", "4444444", "ddddddd", "9999999", "5555555",
+    "c6eabd5", "7ffff77", "7eeee67", "7bbbb37", "7aaaa27", "7333397", "7cccc47", "7dddd57", "7999917", "7555587",
+    "87ff778", "ffee666", "66ffb33", "55dd6ee", "bbff778", "ffaa222", "44ccdd5", "eeff888", "aa2266e", "bb33991",
+    "ee66cc4", "993366e", "c4774cc", "999dcc4", "2add552", "cc442aa", "aaab991", "44ccb33", "11955d1", "ccaa399",
+    "55cc66e", "ee6cdd5", "193bf77", "0588550", "22ae65d", "ffbb333", "3bee6d5", "f4cc919", "55c6eb3", "2affaa2",
+    "4459910", "4cc6ef4", "193bfe1", "5defed5", "3a282a3", "2aefbd5", "4cefec4", "4623958", "5c6fb39", "7087ff7",
+    "cffffcf", "6efffb3", "efe66fe", "aeeeeaa", "bbcccaa", "33aafa3", "9ddddb9", "5ddddf5", "066eeff", "aaaa228",
+    "3bbbbf3", "4c6ec6e", "2af2af8", "233bba2", "88888d8", "6622fff", "fff77c8", "dcccc6d", "87fffe8", "6f262f6",
+    "2aaac42", "87fb391", "fffffaf", "8844cc8", "fdddaaf", "36666e3", "dffffed", "8666668", "444ccff", "9bbb339",
+    "ddddd58", "0c66cc4", "2dddda2", "f8888ff", "e648888", "008877f", "eee00e0", "dddeebe", "0888880", "87fffef",
+    "9bfffc4",
+};
+
+// The section sign and a colour code, unless the text is that colour already.
+void Color(std::string& out, char& current, char code) {
+    if (code != current) out += std::string("\xC2\xA7") + code;
+    current = code;
+}
+}  // namespace
+
+std::string BedwarsLevelText(int level) {
+    level = (std::max)(level, 0);
+    const std::string colors = kPrestiges[(std::min)(level / 100, (int)std::size(kPrestiges) - 1)];
+    const std::string digits = std::to_string(level);
+    const char* star = level < 1100 ? "\xE2\x9C\xAB" : level < 2100 ? "\xE2\x9C\xAA" : level < 3100 ? "\xE2\x9A\x9D" : "\xE2\x9C\xA5";
+    std::string out;
+    char current = 0;
+    Color(out, current, colors[0]);
+    out += '[';
+    for (size_t i = 0; i < digits.size(); ++i) {
+        Color(out, current, colors[(std::min)(i + 1, (size_t)4)]);
+        out += digits[i];
+    }
+    Color(out, current, colors[5]);
+    out += star;
+    Color(out, current, colors[6]);
+    return out + ']';
+}
+
+std::string SkyWarsLevelText(const SkyWarsStats& s) {
+    return s.shown.empty() ? "\xC2\xA7" "7[" + std::to_string((int)s.stars) + "\xE2\x9C\xAF]" : s.shown;
+}
+
 SkyWarsStats ReadSkyWars(const json& stats) {
     const json sw = Section(stats, "SkyWars");
     SkyWarsStats s;
@@ -152,7 +260,12 @@ SkyWarsStats ReadSkyWars(const json& stats) {
             else if (std::isdigit((unsigned char)text[i])) digits += text[i];
             else if (!digits.empty()) break;
         }
-        if (!digits.empty() && digits.size() < 7 && std::stoi(digits) != (int)s.stars) s.stars = std::stoi(digits);
+        if (!digits.empty() && digits.size() < 7) {
+            if (std::stoi(digits) != (int)s.stars) s.stars = std::stoi(digits);
+            const auto bracketed = sw.find("levelFormattedWithBrackets");
+            s.shown = bracketed != sw.end() && bracketed->is_string() ? bracketed->get<std::string>() : text;
+            while (!s.shown.empty() && s.shown.back() == ' ') s.shown.pop_back();
+        }
     }
     s.all = {Num(sw, "wins"), Num(sw, "losses"), Num(sw, "kills"), Num(sw, "deaths")};
     return s;

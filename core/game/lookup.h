@@ -11,6 +11,7 @@ void Command(const std::string& name);
 // Someone invited you to a party (leader: whose it is, if not their own): prints their Bed Wars stats and
 // tags, and notifies you unless they're under the minimum set in the menu. Answering is left to you.
 void Invite(const std::string& from, const std::string& leader);
+void Mention(const std::string& from);  // someone said your name in chat: prints a line with their stats
 void Tick();  // prints what has arrived
 
 }  // namespace goose::lookup

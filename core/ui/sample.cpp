@@ -18,7 +18,7 @@ const Row kRows[] = {
     {"tidewater", "\xC2\xA7" "9B", 402, 9880, 2400, 2110, 1300, 6, 92},
     {"Mossbank", "\xC2\xA7" "aG", 58, 210, 330, 70, 150, -1, 140},
     {"quietfern", "\xC2\xA7" "aG", 33, 120, 260, 41, 98, 0, 0},
-    {"EmberVale", "\xC2\xA7" "eY", 731, 22100, 2950, 4810, 1720, 12, 47},
+    {"EmberVale", "\xC2\xA7" "eY", 1035, 22100, 2950, 4810, 1720, 12, 47},
     {"Thistlewood", "\xC2\xA7" "eY", 145, 1220, 1110, 400, 470, 1, 75},
 };
 constexpr int kCount = sizeof kRows / sizeof kRows[0];
@@ -31,7 +31,11 @@ std::vector<std::string> LobbyNames() {
 }
 
 std::string Self() { return kRows[0].name; }
-std::string Away() { return "EmberVale"; }
+chat::Life LifeOf(const std::string& name) {
+    if (name == "EmberVale") return {true, false, 3};
+    if (name == "Mossbank" || name == "quietfern") return {true, true, 0};
+    return {};
+}
 
 char TeamLetterOf(const std::string& name) {
     for (const auto& r : kRows)
@@ -63,8 +67,11 @@ std::vector<stats::PlayerStats> Lobby() {
         s.pingAvg = r.ping;
         // SkyWars and Duels, on their own scales: levels in the tens, more even fights.
         s.sky.stars = r.stars / 14 + 3;
+        s.sky.shown = std::string("\xC2\xA7") + "7f6b23"[i % 6] + "[" + std::to_string((int)s.sky.stars) + "\xE2\x9C\xAF]";
         s.sky.all = {r.wins / 2, r.losses * 5, r.finals * 2 / 3, r.finalDeaths * 5 / 4};
         for (int t = 0; t < stats::kDuelTypes; ++t) s.duels.types[t] = {r.wins / (t ? 2 : 1), r.losses * 2 / (t ? 3 : 1), r.finals / 2, r.losses, r.ws, r.ws < 0 ? -1 : r.ws + 9};
+        for (int m = 1; m < stats::kBedwarsModes; ++m)
+            s.modes[m] = {r.finals / (m + 1), r.finalDeaths / (m + 2), r.wins / (m + 1), r.losses / (m + 2), r.wins / m, r.losses / m, r.ws};
         s.fetchedAt = 1;
         out.push_back(s);
     }
@@ -96,6 +103,7 @@ session::View Session() {
     v.delta.bedsLost = 7;
     v.delta.sky.all = {4, 13, 31, 14};
     for (auto& r : v.delta.duels.types) r = {9, 5, 12, 8};
+    v.time = {{{17, 17 * 772}, {17, 17 * 251}, {14, 14 * 118}}};
     return v;
 }
 
@@ -106,6 +114,14 @@ game::GameHud GameHud(unsigned long long now) {
     h.emerald = {2, 41, "I", true};
     h.effects.push_back({1, "Speed", 2, now + 23000});
     h.effects.push_back({8, "Jump Boost", 4, now + 4000});
+    h.event = "Emerald II";
+    h.eventIn = 82;
+    h.gameTime = 638;
+    h.teams = {{'R', true, 0}, {'B', true, 0}, {'G', false, 0}, {'Y', false, 2}};
+    h.counted = true;
+    h.kills = 9;
+    h.finals = 3;
+    h.beds = 1;
     return h;
 }
 

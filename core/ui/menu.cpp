@@ -29,6 +29,7 @@
 #include "net/updates.h"
 #include "notify.h"
 #include <windows.h>
+#include "stats/backup.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
 #include "stats/notes.h"
@@ -244,12 +245,24 @@ void DrawOverlayPage() {
     changed |= c::Segmented("Order", "Teams together with their colour, or the biggest threat first", &Cfg().overlaySort,
                             {"Team", stats::RatioName(shown), shown == GameMode::Duels ? "Wins" : "Stars", "Tagged"});
     changed |= c::Switch("Lobby summary", "The lobby's averages, and how many players are tagged or nicked. You aren't counted", &Cfg().lobbySummary);
+    changed |= c::Switch("Teams' beds", "In Bed Wars, whose bed still stands and how many are left without one, on the Teams line", &Cfg().teamBeds);
+    changed |= c::Switch("Short overlay", "Only names with their tags, stars and the main ratio", &Cfg().overlayShort);
     changed |= c::Switch("Compact rows", "Tighter rows here and in the tab list", &Cfg().compactRows);
+    int figures = Cfg().bedwarsModeStats;
+    if (c::Segmented("Bed Wars stats", "Everything, or only the size you're playing: solo, doubles, 3s, 4s. Stars and monthly FKDR are always overall", &figures,
+                     {"Overall", "This mode"})) {
+        Cfg().bedwarsModeStats = figures == 1;
+        changed = true;
+    }
+
+    c::Section("Chat");
     changed |= c::Switch("Stats in chat", "A coloured [FKDR] before each player's chat line, and your own note on them. KDR in SkyWars, WLR in Duels", &Cfg().chatTags);
     ImGui::BeginDisabled(!Cfg().chatTags);
     changed |= c::Switch("Hub chat too", "Looks up everyone who talks in a hub. That uses up your Hypixel requests, so your next lobby can load slower. Off: only players already looked up", &Cfg().chatTagsInHubs);
     ImGui::EndDisabled();
 
+    changed |= c::Switch("When someone says your name", "Their stats in chat, at most once per person every 5 minutes. Not in pregame lobbies, where names are scrambled", &Cfg().mentionStats);
+    changed |= c::Switch("Duel opponent", "Their stats and tags in chat when a 1v1 starts", &Cfg().duelCard);
     if (c::Visible("Look someone up", "Type /gs and a name in chat. Only you see the answer")) {
         c::RowStart("Look someone up", "Type /gs and a name in chat. Only you see the answer", 0);
         c::RowEnd();
@@ -299,11 +312,9 @@ void DrawOverlayPage() {
     const bool all = c::Searching();  // a search finds every mode's
     if (all || shown == GameMode::Bedwars) {
         steps("FKDR steps", "Where FKDR changes colour, from grey to red", Cfg().fkdrSteps, T().fkdr, 0.05f, 100, "%.1f");
-        steps("Star steps", "The same for stars", Cfg().starSteps, T().stars, 5, 5000, "%.0f");
     }
     if (all || shown == GameMode::SkyWars) {
         steps("KDR steps", "Where KDR changes colour, from grey to red", Cfg().kdrSteps, T().fkdr, 0.05f, 100, "%.1f");
-        steps("SkyWars star steps", "The same for stars", Cfg().skyStarSteps, T().stars, 1, 5000, "%.0f");
     }
     if (all || shown == GameMode::Duels) {
         steps("WLR steps", "Where WLR changes colour, from grey to red", Cfg().wlrSteps, T().fkdr, 0.05f, 100, "%.1f");
@@ -350,7 +361,36 @@ void DrawHudsPage() {
     c::Section("Shown");
     changed |= c::Switch("Session stats", "This session against your overall stats. While it's on, Gooseify asks Hypixel for your stats every 90 seconds", &Cfg().sessionHud);
     changed |= c::Switch("Game HUD", "Generator timers and your potion effects, in games", &Cfg().gameHud);
+    if (Cfg().gameHud) {
+        changed |= c::Switch("Next event and game time", "On the Game HUD, in Bed Wars", &Cfg().gameEvents);
+        changed |= c::Switch("Your kills, finals and beds", "This game's, from chat. On the Game HUD, in Bed Wars", &Cfg().gameCounts);
+    }
     changed |= c::Switch("Quests", Cfg().sessionHud ? "Your Bed Wars quests, in lobbies" : "Your Bed Wars quests, in lobbies. Only works with Session stats on", &Cfg().questsHud);
+
+    if (Cfg().sessionHud || c::Searching()) {
+        c::Section("Session stats");
+        if (c::Segmented("Compare with", "This month needs an Urchin key, and only has FKDR", &Cfg().sessionCompare, {"Overall", "This month"})) changed = true;
+        static constexpr std::pair<const char*, const char*> kRows[] = {{"fkdr", "FKDR"}, {"wlr", "WLR"}, {"bblr", "BBLR"}, {"finals", "Finals"},
+                                                                        {"wins", "Wins"}, {"beds", "Beds"}, {"time", "Average game time"}};
+        if (c::Block("Figures", "In Bed Wars. Game time is also there for SkyWars and Duels")) {
+            float x = 0;
+            const float avail = ImGui::GetContentRegionAvail().x;
+            for (const auto& [id, name] : kRows) {
+                auto& rows = Cfg().sessionRows;
+                bool on = std::find(rows.begin(), rows.end(), id) != rows.end();
+                const float w = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(name).x + c::Px(16);
+                if (x > 0 && x + w < avail) ImGui::SameLine(0, c::Px(16));
+                else x = 0;
+                x += w;
+                if (ImGui::Checkbox(name, &on)) {
+                    if (on) rows.push_back(id);
+                    else std::erase(rows, id);
+                    changed = true;
+                }
+            }
+            c::BlockEnd();
+        }
+    }
 
     c::Section("Layout profiles");
     DrawProfiles();
@@ -363,6 +403,7 @@ void DrawAlertsPage() {
     bool changed = false;
     c::Section(nullptr);
     changed |= c::Switch("Show notifications", nullptr, &Cfg().notifications);
+    changed |= c::Switch("Sound", "Windows' notification sound with each", &Cfg().notifySound);
     changed |= c::Slider("Seconds on screen", nullptr, &Cfg().notifySeconds, 2.f, 15.f, "%.0f s");
     ImGui::BeginDisabled(!Cfg().notifications);
     if (c::Button("Try it", "Shows a sample notification", "Show a test"))
@@ -372,10 +413,12 @@ void DrawAlertsPage() {
     static const char* kAbout[] = {
         "A party joining your lobby",
         "A player with a warning tag from a service, or one you marked Avoid. Once per server",
-        "Your bed destroyed",
-        "Your trap set off, or Mining Fatigue from an enemy trap",
+        "Your bed destroyed, and every bed going at 30 minutes",
+        "Your trap set off, or Mining Fatigue or Blindness from an enemy trap",
         "Speed, Strength, Jump Boost or Invisibility 5 seconds from running out",
         "Someone inviting you to their party, with their stats",
+        "Another team's bed destroyed, and by whom",
+        "5 arrows left or none, while you carry a bow. Magic Milk 5 seconds from wearing off",
     };
     c::Section("Notify me about");
     for (int i = 0; i < (int)notify::Kind::Count; ++i)
@@ -492,6 +535,28 @@ void DrawServicesPage() {
     c::EndPage();
 }
 
+// Notes and encounters in one file, to keep or take to another PC.
+void DrawBackup() {
+    static std::string message;
+    static std::vector<std::string> files;
+    static int lastFrame = -10;
+    if (ImGui::GetFrameCount() > lastFrame + 1) {  // the page was opened
+        message.clear();
+        files = backup::List();
+    }
+    lastFrame = ImGui::GetFrameCount();
+    c::Section("Backup");
+    if (c::Button("Save a backup", message.empty() ? "Your notes and encounters in one file, on this computer. No keys or settings" : message.c_str(), ICON_DOWNLOAD "  Save")) {
+        const std::string file = backup::Export();
+        message = file.empty() ? "Couldn't save it. The disk may be full" : "Saved as " + file;
+        files = backup::List();
+    }
+    if (c::Button("Backups folder", "To copy one to another PC, or put one here", ICON_EXTERNAL_LINK "  Open folder")) backup::OpenFolder();
+    for (const auto& f : files)
+        if (c::Button(f.c_str(), "Adds what's in it to what you have: the newer note stays, and no game counts twice", ICON_ROTATE_CCW "  Restore")) message = backup::Import(f);
+    c::Section("Clear");
+}
+
 void DrawHistoryPage() {
     c::BeginPage(ICON_HISTORY, "History", "Players you've been in games with. Kept on this computer only");
     c::Section(nullptr);
@@ -537,6 +602,7 @@ void DrawHistoryPage() {
             ImGui::EndTable();
         }
     }
+    DrawBackup();
     // Armed for a few seconds, and only while the page stays open.
     static double armed = -10;
     static int lastFrame = -10;

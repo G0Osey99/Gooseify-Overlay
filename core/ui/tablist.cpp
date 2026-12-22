@@ -121,12 +121,26 @@ void DrawTabList() {
     const game::TabList& tab = game::CurrentTab();
     if (!tab.visible) return;
 
+    // The game takes dead players off its list. Those about to respawn are put back, after their teammates.
+    const stats::Playing now = chat::NowPlaying();
+    std::vector<game::TabPlayer> listed = tab.players;
+    if (chat::CurrentPlace() == chat::Place::Game && now.mode == stats::GameMode::Bedwars)
+        for (const auto& name : chat::Players()) {
+            const char letter = game::TeamLetter(name), color = game::TeamColor(name);
+            if (!letter || !color || !chat::LifeOf(name).respawnIn) continue;
+            if (std::any_of(listed.begin(), listed.end(), [&](const game::TabPlayer& p) { return p.name == name; })) continue;
+            const std::string code = std::string("\xC2\xA7") + color;
+            game::TabPlayer p;
+            p.name = name;
+            p.formatted = code + "\xC2\xA7l" + letter + " " + code + name;
+            const auto mate = std::find_if(listed.rbegin(), listed.rend(), [&](const game::TabPlayer& o) { return chat::TeamLetter(o.formatted) == letter; });
+            listed.insert(mate == listed.rend() ? listed.end() : mate.base(), std::move(p));
+        }
     std::vector<std::string> names;
-    names.reserve(tab.players.size());
-    for (const auto& p : tab.players) names.push_back(p.name);
+    names.reserve(listed.size());
+    for (const auto& p : listed) names.push_back(p.name);
     const auto stats = stats::Snapshot(names);
     const std::string self = session::Self();
-    const stats::Playing now = chat::NowPlaying();
     auto cols = columns::Visible(now.mode, true);
     const bool showTags = std::any_of(cols.begin(), cols.end(), [](const columns::Column* c) { return std::string(c->id) == "tags"; });
 
@@ -160,7 +174,7 @@ void DrawTabList() {
         const float rowH = ImGui::GetTextLineHeight() + ImGui::GetStyle().CellPadding.y * 2;
         const int footerLines = tab.footer.empty() ? 0 : 1 + (int)std::count(tab.footer.begin(), tab.footer.end(), '\n');
         const float below = (footerLines + (showTags ? 2 : 0)) * ImGui::GetTextLineHeightWithSpacing() + t.hudPadding.y + 8;
-        const int players = (int)tab.players.size();
+        const int players = (int)listed.size();
         const int fit = (std::max)(1, (int)((io.DisplaySize.y - ImGui::GetCursorScreenPos().y - below) / rowH) - 1);  // less the header
         const int tables = std::clamp((players + fit - 1) / fit, 1, 4);
         const int perTable = (std::min)(fit, (players + tables - 1) / tables);
@@ -187,10 +201,13 @@ void DrawTabList() {
                 HeadersRow(right);  // real headers, so their width counts when sizing columns
                 const float head = ImGui::GetTextLineHeight();
                 for (int i = n * perTable; i < (std::min)(players, (n + 1) * perTable); ++i) {
-                    const auto& p = tab.players[i];
-                    const columns::Row r{&stats[i], &p, chat::TeamColorCode(p.formatted), chat::TeamLetter(p.formatted),
-                                         !self.empty() && p.name == self};
+                    const auto& p = listed[i];
+                    columns::Row r{&stats[i], &p, chat::TeamColorCode(p.formatted), chat::TeamLetter(p.formatted),
+                                   !self.empty() && p.name == self};
+                    r.respawn = chat::LifeOf(p.name).respawnIn;
+                    r.party = !r.self && chat::InParty(p.name);
                     ImGui::TableNextRow();
+                    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (r.respawn ? 0.5f : 1.f));
 
                     ImGui::TableNextColumn();  // face, then the hat layer on top (64x64 skin layout)
                     if (n == 0) columns::TeamStripe(r.team);  // it sits in the window's left padding
@@ -205,9 +222,12 @@ void DrawTabList() {
 
                     ImGui::TableNextColumn();
                     if (r.self) ImGui::PushFont(Font().tabStrong);
+                    const ImVec2 nameAt = ImGui::GetCursorScreenPos();
                     McText(p.formatted);
                     if (r.self) ImGui::PopFont();
+                    columns::NameMarks(r, nameAt);
                     columns::DrawCells(r, cols, now, false);
+                    ImGui::PopStyleVar();
                 }
                 ImGui::EndTable();
                 tableWidth = ImGui::GetItemRectMax().x - left;

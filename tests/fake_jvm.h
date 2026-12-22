@@ -84,6 +84,14 @@ inline jint JNICALL CallInt(JNIEnv*, jobject self, jmethodID m, va_list) {
     if (Look(Of(self)->throws, Id(m))) pending = true;
     return (jint)Look(Of(self)->numbers, Id(m));
 }
+inline jint JNICALL CallStaticInt(JNIEnv*, jclass, jmethodID m, va_list args) {  // getIdFromItem(item): the only one used
+    Touch(m, "CallStaticIntMethod");
+    return (jint)Look(Of(va_arg(args, jobject))->numbers, getIdFromItem);
+}
+inline jboolean JNICALL CallBool(JNIEnv*, jobject self, jmethodID m, va_list) {
+    Touch(self, "CallBooleanMethod");
+    return Look(Of(self)->numbers, Id(m)) != 0;
+}
 inline jobject JNICALL GetObject(JNIEnv*, jobject self, jfieldID f) {
     Touch(self, "GetObjectField");
     return Ref(Look(Of(self)->fields, Id(f)));
@@ -131,6 +139,8 @@ inline JNIEnv* Env() {
     table.CallObjectMethodV = CallObject;
     table.CallStaticObjectMethodV = CallStatic;
     table.CallIntMethodV = CallInt;
+    table.CallStaticIntMethodV = CallStaticInt;
+    table.CallBooleanMethodV = CallBool;
     table.GetObjectField = GetObject;
     table.GetIntField = GetInt;
     table.GetDoubleField = GetDouble;

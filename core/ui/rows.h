@@ -18,6 +18,9 @@ struct Row {
     bool self = false;
     int seen = 0;      // earlier games together
     bool away = false; // dead, watching or gone: still in the game, not in its tab list
+    bool out = false;  // eliminated
+    int respawn = 0;   // back in this many seconds; 0: not waiting
+    bool party = false;  // in your party
 };
 
 // Sorts by order (Config::overlaySort): 0 team, 1 the mode's ratio, 2 stars (wins in Duels), 3 tagged
@@ -43,11 +46,16 @@ struct Team {
     bool self = false;           // yours
     double experience = 0;       // average stars (wins in Duels)
     double strength = 0;         // average of ratio squared times experience: long experience at a poor ratio counts for little
-    bool strongest = false;      // the lobby's best team, once nobody's stats are still loading
+    bool strongest = false;      // the best team still in, once nobody's stats are still loading
+    bool live = false;           // the sidebar says how it's doing:
+    bool bed = false;
+    int left = 0;                // players, once the bed is gone
+    bool Out() const { return live && !bed && left <= 0; }
 };
-// The biggest threat (strength) first. Empty unless some team has more than one player: with teams of one it
-// would only repeat the table. Empty in SkyWars too, where every enemy has the same colour.
-std::vector<Team> Teams(const std::vector<Row>& rows, const stats::Playing& now = {});
+// The biggest threat (strength) first, eliminated teams last. state: what the sidebar says of each team in Bed
+// Wars. Without it, empty unless some team has more than one player: with teams of one it would only repeat the
+// table, so there the averages are left out (known is 0). Empty in SkyWars too, where every enemy has the same colour.
+std::vector<Team> Teams(const std::vector<Row>& rows, const stats::Playing& now = {}, const std::vector<game::TeamState>& state = {});
 
 // The lobby at a glance, without you in it.
 struct Summary {

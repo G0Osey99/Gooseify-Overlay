@@ -36,6 +36,10 @@ size_t Count();
 bool Unsaved();  // some change couldn't be saved yet; it's tried again every few seconds
 void Flush();  // writes changes that couldn't be saved when they were made
 
+std::string Export();  // as in notes.json
+// Adds the notes in such a list: a player's newer note stays. How many were taken over, or -1 if it isn't a list.
+int Import(const std::string& json);
+
 stats::Tag AsTag(const Note& note);
 // Puts the note's tag, if there is one, in front of the player's other tags.
 void AddTag(stats::PlayerStats& s);

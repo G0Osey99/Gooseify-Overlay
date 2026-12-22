@@ -44,7 +44,6 @@ std::vector<std::pair<std::string, ImVec4*>> Tokens(Theme& t) {
     };
     for (int i = 0; i < 5; ++i) {
         v.push_back({"fkdr" + std::to_string(i), &t.fkdr[i]});
-        v.push_back({"stars" + std::to_string(i), &t.stars[i]});
     }
     return v;
 }

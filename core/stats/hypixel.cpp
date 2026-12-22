@@ -141,8 +141,8 @@ nlohmann::json ToJson(const PlayerStats& s) {
     return {{"name", s.name}, {"uuid", s.uuid}, {"nicked", s.state == State::Nicked}, {"stars", s.stars},
             {"finals", s.finals}, {"finalDeaths", s.finalDeaths}, {"wins", s.wins}, {"losses", s.losses},
             {"beds", s.beds}, {"bedsLost", s.bedsLost}, {"winstreak", s.winstreak},
-            {"skywars", {{"stars", s.sky.stars}, {"all", ToJson(s.sky.all)}}}, {"duels", ToJson(s.duels)},
-            {"winstreakFromBordic", s.winstreakFromBordic}, {"winstreakApprox", s.winstreakApprox},
+            {"skywars", {{"stars", s.sky.stars}, {"shown", s.sky.shown}, {"all", ToJson(s.sky.all)}}}, {"duels", ToJson(s.duels)},
+            {"bedwarsModes", ToJson(s.modes)}, {"winstreakFromBordic", s.winstreakFromBordic}, {"winstreakApprox", s.winstreakApprox},
             {"monthlyFinals", s.monthlyFinals}, {"monthlyFinalDeaths", s.monthlyFinalDeaths},
             {"pingAvg", s.pingAvg}, {"pingMin", s.pingMin}, {"pingMax", s.pingMax}, {"pingDay", s.pingDay},
             {"tags", tags}, {"fetchedAt", s.fetchedAt}};
@@ -165,9 +165,11 @@ PlayerStats FromJson(const nlohmann::json& j) {
     s.winstreakApprox = j.value("winstreakApprox", false);
     if (j.contains("skywars") && j["skywars"].is_object()) {
         s.sky.stars = j["skywars"].value("stars", 0.0);
+        s.sky.shown = j["skywars"].value("shown", "");
         s.sky.all = RecordFromJson(j["skywars"].value("all", nlohmann::json()));
     }
     if (j.contains("duels")) s.duels = DuelsFromJson(j["duels"]);
+    if (j.contains("bedwarsModes")) s.modes = BedwarsFromJson(j["bedwarsModes"]);
     s.monthlyFinals = j.value("monthlyFinals", -1);
     s.monthlyFinalDeaths = j.value("monthlyFinalDeaths", -1);
     s.pingAvg = j.value("pingAvg", -1);
@@ -202,7 +204,7 @@ void LoadDiskCache() {
     int kept = 0;
     std::lock_guard lock(g_mu);
     for (const auto& p : j["players"]) {
-        if (!p.is_object() || !p.contains("skywars") || !p.contains("duels")) continue;  // saved before M8
+        if (!p.is_object() || !p.contains("skywars") || !p.contains("duels") || !p.contains("bedwarsModes")) continue;  // saved by an older version
         PlayerStats s = FromJson(p);
         if (s.name.empty() || !Fresh(s, now)) continue;  // too old: look it up again
         g_cache[Lower(s.name)] = std::move(s);
@@ -447,6 +449,7 @@ PlayerStats Lookup(const std::string& name, const std::string& tabUuid, const st
     const auto stats = player.contains("stats") ? player["stats"] : nlohmann::json::object();
     s.sky = ReadSkyWars(stats);
     s.duels = ReadDuels(stats);
+    s.modes = ReadBedwarsModes(stats);
     const auto bw = stats.contains("Bedwars") ? stats["Bedwars"] : nlohmann::json::object();
     auto num = [&](const char* key) { return bw.contains(key) && bw[key].is_number() ? bw[key].get<long long>() : 0LL; };
     s.stars = BedwarsStar(num("Experience"));

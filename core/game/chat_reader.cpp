@@ -84,6 +84,33 @@ std::string ChatTag(const stats::PlayerStats& s) {
     return dark + "[" + card::RatioColor(now.mode, s.Ratio(now)) + ratio + dark + "] " + end;
 }
 
+// The tag, then the line. With a hover text on the tag alone, they're side by side in an empty component:
+// what's added to a component takes on its style, so the line would get the hover text too.
+jobject Tagged(JNIEnv* env, const stats::PlayerStats& s, jobject original) {
+    auto text = [&](const std::string& t) {
+        return env->NewObject(g_cls[ChatComponentText], g_meth[newChatComponentText], env->NewStringUTF(t.c_str()));
+    };
+    jobject tag = text(ChatTag(s));
+    if (Failed(env) || !tag) return nullptr;
+    jobject whole = tag;
+    if (g_fld[showText] && Has(newHoverEvent) && Has(getChatStyle) && Has(setChatHoverEvent)) {
+        jobject action = env->GetStaticObjectField(g_cls[HoverAction], g_fld[showText]);
+        jobject about = Failed(env) || !action ? nullptr : text(card::Hover(s, chat::NowPlaying()));
+        jobject hover = Failed(env) || !about ? nullptr : env->NewObject(g_cls[HoverEvent], g_meth[newHoverEvent], action, about);
+        jobject style = Failed(env) || !hover ? nullptr : env->CallObjectMethod(tag, g_meth[getChatStyle]);
+        jobject root = Failed(env) || !style ? nullptr : text("");
+        if (!Failed(env) && root) {
+            env->CallObjectMethod(style, g_meth[setChatHoverEvent], hover);
+            if (!Failed(env)) {
+                env->CallObjectMethod(root, g_meth[appendSibling], tag);
+                if (!Failed(env)) whole = root;
+            }
+        }
+    }
+    env->CallObjectMethod(whole, g_meth[appendSibling], original);  // returns itself
+    return Failed(env) ? nullptr : whole;
+}
+
 void DropTag(JNIEnv* env, PendingTag& p) {
     env->DeleteGlobalRef(p.line);
     p.line = nullptr;
@@ -125,21 +152,18 @@ void ApplyTags(JNIEnv* env) {
             if (now > p.expires + 60'000) DropTag(env, p);  // scrolled up for over a minute: give up
             continue;
         }
+        if (env->PushLocalFrame(24) != JNI_OK) {
+            Failed(env);
+            break;
+        }
         jobject original = env->GetObjectField(p.line, g_fld[lineString]);
         if (!Failed(env) && original) {
-            jstring jtag = env->NewStringUTF(ChatTag(s).c_str());
-            jobject tagged = env->NewObject(g_cls[ChatComponentText], g_meth[newChatComponentText], jtag);
-            if (!Failed(env) && tagged) {
-                env->CallObjectMethod(tagged, g_meth[appendSibling], original);  // returns itself
-                if (!Failed(env)) {
-                    env->SetObjectField(p.line, g_fld[lineString], tagged);
-                    if (!Failed(env)) ++applied;
-                }
-                env->DeleteLocalRef(tagged);
+            if (jobject tagged = Tagged(env, s, original)) {
+                env->SetObjectField(p.line, g_fld[lineString], tagged);
+                if (!Failed(env)) ++applied;
             }
-            env->DeleteLocalRef(jtag);
         }
-        if (original) env->DeleteLocalRef(original);
+        env->PopLocalFrame(nullptr);
         DropTag(env, p);
     }
     std::erase_if(g_pendingTags, [](const PendingTag& p) { return !p.line; });

@@ -26,8 +26,8 @@ can be checked without the game: `tools/preview` draws them with sample data int
   are lightened on our panels until they reach 4.5:1.
 - One accent, sky blue `#6cb4ff`, for what's selected or switched on. Never decoration.
 - Status colours carry meaning only: good `#4cc38a`, bad `#f0625f`, caution `#f5a524`.
-- The stats ramps (FKDR, stars) keep Hypixel's familiar order (grey, white, gold, orange or aqua,
-  red or pink) but toned to sit together.
+- The FKDR ramp keeps Hypixel's familiar order (grey, white, gold, orange, red) but toned to sit
+  together. Stars are Hypixel's own: each prestige's colours, digit by digit, with its bracket and star.
 
 ## Themes
 

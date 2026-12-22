@@ -108,6 +108,7 @@ bool OnLocraw(const std::string& plain) {
     if (gametype == "BEDWARS" && !mode.empty() && mode != "LOBBY") {
         g_mode = Lower(mode);
         g_modeServer = g_locrawServer;
+        if (ours) chat::SetBedwarsMode(stats::BedwarsModeFrom(g_mode));
         GLOG("locraw: mode %s", g_mode.c_str());
     }
     return ours;

@@ -47,8 +47,7 @@ std::string TabText(const stats::PlayerStats& s, const std::string& formattedNam
         const stats::DuelTitle title = stats::TitleFor(now.duel, s.duels.Of(now.duel).wins);
         return title.text.empty() ? after : gray + "[" + "\xC2\xA7" + title.color + title.text + gray + "] " + after;
     }
-    const double stars = s.Experience(now);
-    return gray + "[" + card::StarColor(now.mode, stars) + std::to_string((int)stars) + "\xE2\x9C\xAB" + gray + "] " + after;  // U+272B is Hypixel's star glyph
+    return s.LevelText(now.mode) + " " + after;
 }
 
 void ReleaseTab(JNIEnv* env, TabEntry& e, bool clearName) {

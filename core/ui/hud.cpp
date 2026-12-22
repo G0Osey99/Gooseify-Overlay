@@ -11,6 +11,7 @@
 #include "ui/controls.h"
 #include "ui/icons.h"
 #include "ui/place.h"
+#include "ui/screens.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
@@ -418,6 +419,7 @@ void End() {
 }
 
 bool Editing() { return g_editing; }
+const char* MenuPage(Id id) { return id == Overlay ? "Overlay" : id == Notify ? "Alerts" : "HUDs"; }
 
 void SetEditing(bool on) {
     if (g_editing && !on && g_dirty) SaveConfig();
@@ -526,6 +528,11 @@ void EditorChrome() {
         l.opacity = pct / 100;
         changed = true;
     }
+    if (ImGui::Button(ICON_SETTINGS "  Settings")) {
+        SetEditing(false);  // back to the menu, on the page with this HUD's own
+        ShowMenuPage(MenuPage(id));
+    }
+    ImGui::SameLine();
     if (ImGui::Button(ICON_ROTATE_CCW "  Reset position")) {
         const HudLayout def = kSpecs[id].layout;
         l.anchor = def.anchor;

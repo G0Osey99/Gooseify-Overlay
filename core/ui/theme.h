@@ -51,8 +51,6 @@ struct Theme {
     // thresholds live with the code that picks from them.
     ImVec4 fkdr[5] = {{0.55f, 0.55f, 0.57f, 1}, {0.93f, 0.93f, 0.93f, 1}, {0.95f, 0.82f, 0.29f, 1},
                       {0.96f, 0.58f, 0.23f, 1}, {0.94f, 0.33f, 0.31f, 1}};
-    ImVec4 stars[5] = {{0.63f, 0.63f, 0.65f, 1}, {0.93f, 0.93f, 0.93f, 1}, {0.95f, 0.79f, 0.30f, 1},
-                       {0.31f, 0.82f, 0.88f, 1}, {0.91f, 0.47f, 0.98f, 1}};
     // Minecraft's 16 text colours (section-sign codes 0-f); ReloadTheme lightens the dark ones to read on a panel.
     unsigned mcPalette[16] = {0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA,
                               0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF};

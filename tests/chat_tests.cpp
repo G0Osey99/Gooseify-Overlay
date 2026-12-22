@@ -62,6 +62,8 @@ void Write(const char*, ...) {}
 }  // namespace log
 namespace lookup {
 void Invite(const std::string& from, const std::string&) { g_did.push_back("invite " + from); }
+void Mention(const std::string& from) { g_did.push_back("mention " + from); }
+void Card(const std::string& name) { g_did.push_back("card " + name); }
 }  // namespace lookup
 namespace encounters {
 void Record(const std::vector<stats::LobbyPlayer>& p, const std::string& server, const std::string&, GameMode) {
@@ -88,6 +90,9 @@ std::string Self() { return "Goose"; }
 void Refresh() {}
 void GameStarted() { g_did.push_back("started"); }
 void LeftServer() {}
+void DoesNotCount() { g_did.push_back("doesn't count"); }
+void StartClock(GameMode) { g_did.push_back("clock"); }
+void StopClock() { g_did.push_back("stop"); }
 void Count(Event e) {
     static const char* const kNames[] = {"final", "final death", "bed", "bed lost"};
     g_did.push_back(std::string("count ") + kNames[(int)e]);
@@ -133,6 +138,78 @@ void CountTests() {
     CHECK(counts("Goose2 was killed by Bob. FINAL KILL!") == "");
     CHECK(counts("[VIP] Bob: Goose was killed by Bob. FINAL KILL!") == "");
     CHECK(counts("BED DESTRUCTION > Red Bed was iced by Goose!") == "count bed");
+}
+
+void FollowTests() {
+    g_cfg = {};
+    Go("mini1D", Place::Pregame, "m1D");
+    chat::SetPlace(Place::Game, "m1D");
+    const std::vector<stats::LobbyPlayer> all = {{"Goose", "1"}, {"Bob", "2"}, {"Al", "3"}};
+    chat::SetPlayersFromTab(all);
+    Say(kStart);
+    CHECK(Did("clock"));
+    Say("Bob was killed by Goose.");
+    Say("Al was killed by Goose. FINAL KILL!");
+    Say("[VIP] Bob: Bob was killed by Goose.");
+    CHECK(chat::Tally().kills == 1 && chat::Tally().finals == 1);
+    CHECK(chat::LifeOf("Bob").respawnIn > 3 && !chat::LifeOf("Bob").out && chat::LifeOf("Al").out);
+    g_did.clear();
+    Say("BED DESTRUCTION > Red Bed was iced by Al!");
+    CHECK(Did("notify Red bed destroyed|Was iced by Al!"));
+    Say("All beds have been destroyed!");
+    CHECK(Did("notify All beds destroyed|Nobody respawns from here on"));
+    CHECK(!chat::TakeMilkWoreOff());
+    Say("Your Magic Milk wore off!");
+    CHECK(chat::TakeMilkWoreOff() && !chat::TakeMilkWoreOff());
+    Say("[MVP+] Bob joined the party.");
+    CHECK(chat::InParty("Bob"));
+
+    // The size of the game is known from the pregame lobby, and only used when asked for.
+    Go("mini1E", Place::Pregame, "m1E");
+    CHECK(chat::Tally().kills == 0 && !chat::LifeOf("Al").out);
+    chat::SetPlace(Place::Pregame, "m1E", GameMode::Bedwars, 0, true, 2);
+    chat::SetPlace(Place::Game, "m1E");
+    CHECK(chat::NowPlaying().bedwars == 0);
+    g_cfg.bedwarsModeStats = true;
+    CHECK(chat::NowPlaying().bedwars == 2);
+    CHECK(!Did("doesn't count"));
+    Go("mini1F", Place::Pregame, "m1F");
+    CHECK(chat::NowPlaying().bedwars == 0);
+    chat::SetPlace(Place::Pregame, "m1F", GameMode::Bedwars, 0, true, 0, false);
+    CHECK(Did("doesn't count"));
+}
+
+void ChatCardTests() {
+    g_cfg = {};
+    Go("lobby9", Place::Hub, "L9");
+    Say("[VIP] Bob: hey goose");
+    CHECK(!Did("mention Bob"));  // off
+    g_cfg.mentionStats = true;
+    Say("[VIP] Bob: gooseling is not a name I know");
+    Say("Goose: goose here");
+    CHECK(g_did.empty());
+    Say("[VIP] Bob: hey goose!");
+    Say("[VIP] Bob: goose?");
+    CHECK(std::count(g_did.begin(), g_did.end(), "mention Bob") == 1);
+    Go("mini9A", Place::Pregame, "m9A");
+    Say("Cat: goose");
+    CHECK(!Did("mention Cat"));  // scrambled names
+
+    const std::vector<stats::LobbyPlayer> two = {{"Goose", "1"}, {"Rival", "2"}};
+    auto duel = [&](const std::string& id) {
+        Go("mini" + id, Place::Pregame, "m" + id, GameMode::Duels, 1);
+        chat::SetPlace(Place::Game, "m" + id, GameMode::Duels, 1);
+        chat::SetPlayersFromTab(two);
+        chat::SetPlayersFromTab({two[0], two[1]});
+    };
+    duel("9B");
+    CHECK(!Did("card Rival"));  // off
+    g_cfg.duelCard = true;
+    duel("9C");
+    duel("9C");
+    CHECK(!Did("card Goose"));
+    duel("9D");
+    CHECK(std::count(g_did.begin(), g_did.end(), "card Rival") == 1);
 }
 
 void TrapAlertTests() {
@@ -348,6 +425,8 @@ int main() {
     LogOnlyTests();
     CountTests();
     TrapAlertTests();
+    FollowTests();
+    ChatCardTests();
     LobbyFollowsYou();
     PartyTests();
     GreetingTests();

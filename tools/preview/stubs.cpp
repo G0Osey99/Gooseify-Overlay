@@ -14,6 +14,7 @@
 #include "game/log_watcher.h"
 #include "net/updates.h"
 #include "notify.h"
+#include "stats/backup.h"
 #include "stats/encounters.h"
 #include "stats/hypixel.h"
 #include "stats/notes.h"
@@ -81,7 +82,9 @@ std::string ModeName(const std::string&) { return "Doubles"; }
 namespace goose::chat {
 std::string CurrentGameKey() { return "m181CJ"; }
 Place CurrentPlace() { return g_previewPlace; }
-bool Away(const std::string&) { return false; }
+Life LifeOf(const std::string& name) { return ui::sample::LifeOf(name); }
+bool InParty(const std::string& name) { return name == "pondhopper"; }
+int CurrentBedwars() { return 0; }
 stats::GameMode g_mode = stats::GameMode::Bedwars;
 int g_duel = 0;
 stats::GameMode CurrentMode() { return g_mode; }
@@ -102,6 +105,13 @@ std::vector<Entry> Recent(const std::string&, size_t) {
 }
 int TimesBefore(const std::string& name, const std::string&, const std::string&) { return name == "Larkspur_" ? 4 : name == "EmberVale" ? 1 : 0; }
 }  // namespace goose::encounters
+
+namespace goose::backup {
+std::string Export() { return "Gooseify-backup-2026-12-21-190412.json"; }
+std::vector<std::string> List() { return {"Gooseify-backup-2026-12-20-213055.json"}; }
+std::string Import(const std::string&) { return {}; }
+void OpenFolder() {}
+}  // namespace goose::backup
 
 namespace goose::notes {
 std::optional<Note> Find(const std::string& name, const std::string&, bool) {
@@ -134,6 +144,8 @@ const GameHud& CurrentHud() {
 const TabList& CurrentTab() {
     static TabList t;
     t = ui::sample::Tab();
+    // Dead, so the game has taken them off its list: the tab list puts them back.
+    std::erase_if(t.players, [](const TabPlayer& p) { return ui::sample::LifeOf(p.name).respawnIn > 0; });
     for (const auto& name : Everyone())
         if (Extra(name) >= 0) {
             TabPlayer p;
@@ -168,7 +180,7 @@ void SetPathOverride(const std::string&) {}
 namespace goose::notify {
 std::vector<Item> Active(unsigned long long now, unsigned long long) { return ui::sample::Notifications(now); }
 const char* Name(Kind k) {
-    static const char* n[] = {"Parties joining", "Tagged players", "Bed destroyed", "Trap set off", "Potions running out", "Party invites"};
+    static const char* n[] = {"Parties joining", "Tagged players", "Bed destroyed", "Trap set off", "Potions running out", "Party invites", "Other teams' beds destroyed", "Low arrows and Magic Milk"};
     return n[(int)k];
 }
 void Push(Kind, const std::string&, const std::string&, unsigned) {}

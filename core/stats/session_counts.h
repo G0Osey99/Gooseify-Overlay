@@ -10,6 +10,13 @@ struct Counts {
     static constexpr int Counts::*kAll[] = {&Counts::finals, &Counts::finalDeaths, &Counts::beds, &Counts::bedsLost};
 };
 
+// How long games take. One at a time: from its start until it's over for you.
+struct GameTime {
+    int games = 0;
+    long long seconds = 0;
+    long long Average() const { return games ? seconds / games : 0; }
+};
+
 class LiveCounts {
 public:
     // Hypixel saves a game shortly after it ends. This long after, its numbers include it for certain,
@@ -34,6 +41,14 @@ public:
     void LeftServer(long long now) {
         if (inGame_) endedAt_ = now;
         inGame_ = false;
+    }
+    // The game being played won't be in Hypixel's numbers after all: as if it hadn't started.
+    void DoesNotCount() {
+        if (!inGame_) return;
+        live_ = {};
+        inGame_ = false;
+        endedAt_ = unsavedSince_;  // the one before still has to be saved
+        unsavedSince_ = 0;
     }
     void Count(int Counts::*field) {
         if (inGame_) ++(live_.*field);
