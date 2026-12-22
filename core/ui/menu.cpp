@@ -757,6 +757,8 @@ void DrawDebugPage() {
         for (const auto& m : maps) ImGui::TextColored(m.ok ? T().good : T().bad, "%s %s", m.ok ? "ok  " : "MISS", m.label);
         ImGui::TreePop();
     }
+    if (c::Switch("Frame test", "Next time it loads: times frames before, with and after Gooseify, for the log. Loading and unloading take about 15 s longer", &Cfg().frameTest))
+        SaveConfig();
     if (c::Button("Chat output", "Prints a line in game chat", "Test")) game::PrintChat("Chat output works.");
     c::EndPage();
 }

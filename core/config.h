@@ -97,6 +97,7 @@ struct Config {
     bool reduceMotion = false;                  // no slides or fades
     bool updateCheck = true;                    // ask GitHub once per game whether there's a newer Gooseify
     bool developer = false;                     // the menu's Debug page
+    bool frameTest = false;                     // time frames before, with and after Gooseify (util/frame_test.h)
 
     // Appearance (core/ui/theme.cpp).
     std::string theme = "dark";  // preset: "dark", "midnight", "hypixel"

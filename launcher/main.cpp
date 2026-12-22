@@ -435,7 +435,8 @@ int RunWindow(bool tray, bool restarted) {
     ULONGLONG lookedAt = 0;
     while (!g_quit) {
         const ULONGLONG now = GetTickCount64();
-        const DWORD wait = !Shown() ? 1000 : now < g_awakeUntil ? 15 : 250;  // still windows cost next to nothing
+        // Behind a game it draws once a second, and in the tray not at all.
+        const DWORD wait = !Shown() ? 1000 : now < g_awakeUntil ? 15 : GetForegroundWindow() == g_wnd ? 250 : 1000;
         MsgWaitForMultipleObjectsEx(0, nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {

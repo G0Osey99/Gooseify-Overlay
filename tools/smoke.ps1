@@ -36,18 +36,26 @@ function Launch([string]$arguments) {
 try {
     if ((Launch '--inject') -ne 1) { throw 'with no game open it should fail' }
 
-    $one = Start-Process $fake -PassThru; $started += $one
+    $left = Join-Path (Resolve-Path $Out) 'left.txt'
+    $one = Start-Process $fake -ArgumentList $left -PassThru; $started += $one
     WaitFor 'the stand-in opened its window' 15 { $one.Refresh(); $one.MainWindowHandle -ne 0 }
+    Start-Sleep 3  # it takes note of what it's like without Gooseify
     if ((Launch '--inject') -ne 0) { throw 'injecting failed' }
     if (-not (Loaded $one.Id)) { throw 'it says it is loaded, but it is not' }
     Start-Sleep 3  # some frames with Gooseify in them
-    if ($one.HasExited) { throw 'the game went down with Gooseify in it' }
+    if ($one.HasExited) { throw 'the game went down with Gooseify in it, or its OpenGL settings were changed (code 3)' }
 
     $unload = [Threading.EventWaitHandle]::OpenExisting("Local\Gooseify.Unload.$($one.Id)")
     [void]$unload.Set(); $unload.Dispose()
     WaitFor 'unloaded' 20 { -not (Loaded $one.Id) }
     Start-Sleep 1
     if ($one.HasExited) { throw 'the game went down while unloading' }
+    # What the game is like after unloading, compared with before.
+    WaitFor 'the stand-in looked for what stayed behind' 20 { Test-Path $left }
+    Start-Sleep 1
+    $behind = Get-Content $left -Raw
+    Write-Host $behind
+    if ($behind -match 'wglSwapBuffers: changed|still loaded: (gooseify|xinput)') { throw 'something of Gooseify stayed in the game' }
     if ((Launch '--inject') -ne 0) { throw 'injecting again failed' }
 
     foreach ($f in $exe, (Join-Path (Resolve-Path $Dir) 'gooseify.dll')) {
@@ -61,7 +69,7 @@ try {
     '{"autoInject": true, "autoDelay": 1}' | Set-Content (Join-Path $data 'launcher.json')
     $window = Start-Process $exe -PassThru; $started += $window
     WaitFor 'the launcher opened its window' 15 { $window.Refresh(); $window.MainWindowHandle -ne 0 }
-    $two = Start-Process $fake -PassThru; $started += $two
+    $two = Start-Process $fake -ArgumentList (Join-Path (Resolve-Path $Out) 'left2.txt') -PassThru; $started += $two
     WaitFor 'injected by itself' 30 { Loaded $two.Id }
     if ((Start-Process $exe -PassThru -Wait).ExitCode -ne 0) { throw 'a second launcher should step aside' }
     Start-Sleep 2

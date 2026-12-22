@@ -22,6 +22,7 @@
 #include "imgui.h"
 #include "imgui_impl_opengl2.h"
 #include "imgui_impl_win32.h"
+#include "render/draw.h"
 #include "render/menu_key.h"
 #include "ui/controls.h"
 #include "ui/ui.h"
@@ -273,6 +274,34 @@ void ShutdownImGui() {
     g_imgui = false;
 }
 
+BOOL Swap(HDC dc) {
+    const double from = perf::Clock();
+    const BOOL ok = g_origSwap(dc);
+    perf::Swapped(perf::Clock() - from);
+    return ok;
+}
+
+bool InFront(HDC dc) {
+    const HWND front = GetForegroundWindow();
+    return front && front == WindowFromDC(dc);
+}
+
+// Draws into the game's own framebuffer. Which one was bound is only read in the first frames: Minecraft shows
+// its frame from the window's own, and asking the driver holds the game up (see draw.cpp).
+void DrawInto(int fbo) {
+    static int looks = 0;
+    static GLint previous = 0;
+    if (!g_bindFramebuffer) g_bindFramebuffer = LoadBindFramebuffer();
+    if (!g_bindFramebuffer) return;
+    if (previous || looks < 10) {
+        glGetIntegerv(kGlFramebufferBinding, &previous);
+        ++looks;
+    }
+    g_bindFramebuffer(kGlFramebuffer, (GLuint)fbo);
+    DrawFrame(ImGui::GetDrawData());
+    g_bindFramebuffer(kGlFramebuffer, (GLuint)previous);
+}
+
 BOOL WINAPI HookedSwapBuffers(HDC dc) {
     const InHook inside;
     static bool handlerSet = false;
@@ -289,9 +318,13 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
             GLOG("unload: JVM");
             jvm::Shutdown();
         }
+        if (!g_shutdownDone) perf::TestUnloaded();
         g_shutdownDone = true;
-        return g_origSwap(dc);
+        if (perf::TestDone()) return g_origSwap(dc);
+        perf::TestFrame(InFront(dc));
+        return Swap(dc);
     }
+    if (!perf::TestDone() && perf::TestFrame(InFront(dc))) return Swap(dc);
 
     perf::FrameStart();
     if (!g_imgui) InitImGui(dc);
@@ -324,24 +357,15 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
             ImGui::Render();
         }
         const perf::Step step("drawing");
-        ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());  // saves and restores the GL state it touches
+        DrawFrame(ImGui::GetDrawData());
 
         // Draw once more into the game's own framebuffer. It still holds this frame, and F2
         // screenshots are read from it at the start of the next tick, so they include the overlay.
         const int fbo = game::GameFramebuffer();
-        if (fbo > 0) {
-            if (!g_bindFramebuffer) g_bindFramebuffer = LoadBindFramebuffer();
-            if (g_bindFramebuffer) {
-                GLint previous = 0;
-                glGetIntegerv(kGlFramebufferBinding, &previous);
-                g_bindFramebuffer(kGlFramebuffer, (GLuint)fbo);
-                ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());
-                g_bindFramebuffer(kGlFramebuffer, (GLuint)previous);
-            }
-        }
+        if (fbo > 0) DrawInto(fbo);
     }
     perf::FrameEnd();
-    return g_origSwap(dc);
+    return Swap(dc);
 }
 }  // namespace
 

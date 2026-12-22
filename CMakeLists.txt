@@ -32,6 +32,8 @@ add_library(imgui STATIC
   ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl2.cpp)
 target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
 target_link_libraries(imgui PUBLIC opengl32 dwmapi)
+# Or it loads Windows' controller library into the game and asks it for buttons every frame.
+target_compile_definitions(imgui PRIVATE IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
 
 # --- MinHook (SOURCE_SUBDIR trick: fetch only, build our own static target) ---
 FetchContent_Declare(minhook
@@ -114,6 +116,7 @@ add_library(gooseify_core SHARED
   core/game/generators.cpp
   core/game/log_watcher.cpp
   core/render/hook.cpp
+  core/render/draw.cpp
   core/ui/theme.cpp
   core/ui/widgets.cpp
   core/ui/hud.cpp
