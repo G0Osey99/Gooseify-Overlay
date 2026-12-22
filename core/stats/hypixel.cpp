@@ -91,6 +91,7 @@ std::filesystem::path CacheFile() { return paths::DataDir() / L"stats_cache.json
 std::mutex g_rateMu;
 int g_rateRemaining = -1;       // -1: not known yet
 int g_rateLimit = 300;          // requests per window
+int g_rateInFlight = 0;         // requests sent and not yet answered
 ULONGLONG g_rateResetAt = 0;    // GetTickCount64 when the window resets
 
 int HeaderInt(const http::Response& r, const char* name) {
@@ -111,6 +112,7 @@ bool WaitForRateLimit() {
         const ULONGLONG now = GetTickCount64();
         if (now >= g_rateResetAt || g_rateRemaining != 0) {  // a new key starts afresh, so it's looked at each time
             if (now < g_rateResetAt && g_rateRemaining > 0) --g_rateRemaining;  // several ask at once: this one is taken
+            ++g_rateInFlight;
             return true;
         }
         if (!std::exchange(told, true)) GLOG("hypixel: rate limit reached, waiting %llus", (g_rateResetAt - now) / 1000);
@@ -118,8 +120,11 @@ bool WaitForRateLimit() {
     return false;
 }
 
-void NoteRateLimit(const http::Response& r) {
+// `current`: it answers for the key in use. An old key's reply says nothing about the new one.
+void NoteRateLimit(const http::Response& r, bool current) {
     std::lock_guard lock(g_rateMu);
+    if (g_rateInFlight > 0) --g_rateInFlight;
+    if (!current) return;
     const ULONGLONG now = GetTickCount64();
     const int remaining = HeaderInt(r, "RateLimit-Remaining");
     const int reset = HeaderInt(r, "RateLimit-Reset");
@@ -130,8 +135,15 @@ void NoteRateLimit(const http::Response& r) {
         g_rateResetAt = now + 1000ULL * (std::min)(reset > 0 ? reset : retry > 0 ? retry : 10, 600);
         return;
     }
-    if (remaining >= 0) g_rateRemaining = remaining;
-    if (reset >= 0) g_rateResetAt = now + 1000ULL * (std::min)(reset, 600);
+    const ULONGLONG resetAt = reset >= 0 ? now + 1000ULL * (std::min)(reset, 600) : g_rateResetAt;
+    if (remaining >= 0) {
+        // The reply may not count what's still on its way, and replies can come out of order: within a window the
+        // number only goes down.
+        const bool newWindow = g_rateRemaining < 0 || now >= g_rateResetAt || resetAt > g_rateResetAt + 5000;
+        const int left = (std::max)(0, remaining - g_rateInFlight);
+        g_rateRemaining = newWindow ? left : (std::min)(g_rateRemaining, left);
+    }
+    g_rateResetAt = resetAt;
 }
 
 // ---- Disk cache ----------------------------------------------------------------------------
@@ -404,7 +416,7 @@ PlayerStats Lookup(const std::string& name, const std::string& tabUuid, const st
     auto hyp = http::Get("https://api.hypixel.net/v2/player?uuid=" + uuid, {{L"API-Key", paths::Widen(apiKey)}});
     {
         std::lock_guard lock(g_mu);
-        if (g_apiKey == apiKey) NoteRateLimit(hyp);  // the old key's says nothing about the new one
+        NoteRateLimit(hyp, g_apiKey == apiKey);
     }
     if (hyp.status == 403) {
         std::lock_guard lock(g_mu);

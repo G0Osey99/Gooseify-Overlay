@@ -511,6 +511,11 @@ void QuestProgressTests() {
     }
 }
 
+std::string Text(const fs::path& file) {
+    std::ifstream in(file);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
 void SessionTests() {
     auto api = [](int finals, int deaths, int wins) {
         std::lock_guard lock(g_mu);
@@ -593,7 +598,18 @@ void SessionTests() {
     CHECK(!session::Get().ready && session::Self() == "Alt");
     CHECK(Within(4000, [] { return session::Get().ready; }));
     CHECK(session::Get().delta.finals == 0 && session::Get().overall.name == "Alt");
+    // While the file can't be read, it isn't written over; what's new is saved after.
+    const auto file = Folder() / "session.json", kept = Folder() / "session.kept";
+    CHECK(Within(4000, [&] { return Text(file).find("\"Alt\"") != std::string::npos; }));
+    fs::rename(file, kept);
+    fs::create_directories(file);
+    session::Reset();
+    Sleep(2500);
+    CHECK(fs::is_directory(file));
+    fs::remove(file);
+    fs::rename(kept, file);
     session::Stop();
+    CHECK(Text(file).find("\"Goose\"") != std::string::npos && Text(file).find("\"Alt\"") != std::string::npos);
 
     // The first account's is still there: each has its own.
     api(110, 41, 21);

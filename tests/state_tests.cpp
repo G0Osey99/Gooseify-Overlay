@@ -850,7 +850,19 @@ void TagQueueTests() {
     CHECK(Ok(Of("Mine")) && Asked("hypixel/Hubber") == 0);
     SetNet([] { g_requestsLeft = 290; });
     CHECK(Until("Hubber", Ok, 5000));
+    Sleep(2100);
+
+    // Replies that don't count the requests still on their way don't make room for more of them.
+    SetNet([] { g_requestsLeft = 3; });
+    CHECK(Until("Budget", Ok));
+    const std::vector<std::string> crowd = {"SlowP", "SlowQ", "SlowR", "SlowS", "SlowT", "SlowU", "SlowV", "SlowW"};
+    for (const auto& n : crowd) stats::Request(n, stats::Priority::Lobby);
+    Sleep(1500);
+    int sent = 0;
+    for (const auto& n : crowd) sent += Asked("hypixel/" + n);
+    CHECK(sent >= 1 && sent <= 3);
     SetNet([] { g_requestsLeft = -1; });
+    for (const auto& n : crowd) CHECK(Until(n, Ok, 8000));
 }
 
 void BackupTests() {

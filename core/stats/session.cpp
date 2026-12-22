@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <thread>
 #include <utility>
 
@@ -60,10 +61,13 @@ long long LastSeen(const nlohmann::json& s) {
 }
 
 // The sessions in session.json, by player. Before v0.9.0-beta.4 it held one.
-std::map<std::string, nlohmann::json> Saved() {
+// Nothing if it can't be read right now: then it mustn't be written over.
+std::optional<std::map<std::string, nlohmann::json>> Saved() {
     std::map<std::string, nlohmann::json> out;
     std::string text;
-    if (files::ReadAll(SessionFile(), text) != files::Read::Ok) return out;
+    const auto read = files::ReadAll(SessionFile(), text, 500);
+    if (read == files::Read::Busy) return std::nullopt;
+    if (read == files::Read::Missing) return out;
     auto j = nlohmann::json::parse(text, nullptr, false);
     if (!j.is_object()) return out;
     if (const auto name = j.find("player"); name != j.end() && name->is_string()) out[name->get<std::string>()] = j;
@@ -81,8 +85,14 @@ void WriteUnsaved() {
     }
     if (mine.empty()) return;
     const files::Lock files;  // another game may have a session of its own
+    auto saved = Saved();
+    if (!saved) {  // tried again in a second, unless there's something newer by then
+        std::lock_guard lock(g_mu);
+        g_unsaved.merge(mine);
+        return;
+    }
     nlohmann::json players = nlohmann::json::object();
-    for (auto& [name, s] : Saved())
+    for (auto& [name, s] : *saved)
         if (Now() - LastSeen(s) <= kResumeWithinSec) players[name] = std::move(s);
     for (auto& [name, s] : mine) players[name] = std::move(s);
     if (!paths::WriteAtomic(SessionFile(), nlohmann::json{{"players", players}}.dump(2, ' ', false, nlohmann::json::error_handler_t::replace)))
@@ -98,8 +108,7 @@ void Save() {  // g_mu held
 }
 
 // A session saved by an earlier injection, if it's for this player and recent enough.
-bool TryResume(const stats::PlayerStats& now) {  // g_mu held
-    const auto saved = Saved();
+bool TryResume(const stats::PlayerStats& now, const std::map<std::string, nlohmann::json>& saved) {  // g_mu held
     const auto mine = saved.find(g_self);
     if (mine == saved.end() || Now() - LastSeen(mine->second) > kResumeWithinSec || !mine->second.contains("base")) return false;
     const nlohmann::json& j = mine->second;
@@ -149,6 +158,7 @@ void Loop() {
         const long long askedAt = Now();
         stats::PlayerStats s = stats::LookupNow(self, &questsJson);
         if (s.state == stats::State::Ok && Self() == self) quests::Update(questsJson);  // outside g_mu: may fetch the quest list
+        const auto saved = Saved().value_or(std::map<std::string, nlohmann::json>());  // outside g_mu too: may wait
         std::lock_guard lock(g_mu);
         if (g_self != self) continue;  // you switched accounts while this was on its way
         if (s.state != stats::State::Ok) {
@@ -163,7 +173,7 @@ void Loop() {
             continue;
         }
         if (!g_haveBase) {
-            const bool resumed = TryResume(s);
+            const bool resumed = TryResume(s, saved);
             if (!resumed) {
                 g_base = s;
                 g_startedAt = Now();
