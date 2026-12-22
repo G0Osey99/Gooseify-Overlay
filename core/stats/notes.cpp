@@ -36,6 +36,8 @@ struct Change {
 // they can be added to what's in it.
 std::vector<Change> g_unsaved;  // guarded by g_mu
 ULONGLONG g_triedAt = 0;
+unsigned g_saves = 0;   // times everything was saved at once
+bool g_failed = false;  // the last try didn't work
 
 std::vector<Note>::iterator Match(const std::string& name, const std::string& uuid, bool nicked = false) {  // g_mu held
     if (!uuid.empty()) {
@@ -104,6 +106,7 @@ std::string ToText(const std::vector<Note>& notes) {
 // change rarely and there are few of them, so this is done straight away. g_mu held.
 void Save() {
     g_triedAt = GetTickCount64();
+    g_failed = true;
     const files::Lock lock;
     std::string text;
     const auto read = files::ReadAll(File(), text);
@@ -116,7 +119,7 @@ void Save() {
             files::SetAside(File());
         }
     }
-    if (paths::WriteAtomic(File(), ToText(g_notes))) g_unsaved.clear();
+    if (paths::WriteAtomic(File(), ToText(g_notes))) g_unsaved.clear(), g_failed = false, ++g_saves;
     else GLOG("couldn't save notes.json; trying again later");
 }
 
@@ -140,6 +143,49 @@ void Load() {
     GLOG("notes: %zu players", g_notes.size());
 }
 
+void SaveLearned() {
+    auto due = [] { return !g_unsaved.empty() && (!g_failed || GetTickCount64() - g_triedAt > 5000); };
+    {
+        std::lock_guard lock(g_mu);
+        if (!due()) return;
+    }
+    size_t changes = 0;
+    unsigned saves = 0;
+    bool written = false;
+    {
+        const files::Lock files;
+        std::string text;
+        const auto read = files::ReadAll(File(), text);
+        {
+            // The game's thread takes these two the other way round when you save a note: never wait for it here.
+            std::unique_lock lock(g_mu, std::try_to_lock);
+            if (!lock || !due()) return;
+            g_triedAt = GetTickCount64();
+            if (read == files::Read::Busy) {
+                g_failed = true;
+                return;
+            }
+            if (read == files::Read::Ok) {
+                if (auto saved = Parse(text)) {
+                    g_notes = std::move(*saved);
+                    for (const Change& c : g_unsaved) Apply(c);
+                } else {
+                    files::SetAside(File());
+                }
+            }
+            changes = g_unsaved.size();
+            saves = g_saves;
+            text = ToText(g_notes);
+        }
+        written = paths::WriteAtomic(File(), text);
+    }
+    std::lock_guard lock(g_mu);
+    if (g_saves != saves) return;  // a note was saved since, and these with it
+    g_failed = !written;
+    if (written) g_unsaved.erase(g_unsaved.begin(), g_unsaved.begin() + (std::ptrdiff_t)changes);
+    else GLOG("couldn't save notes.json; trying again later");
+}
+
 void Flush() {
     std::lock_guard lock(g_mu);
     if (!g_unsaved.empty()) Save();
@@ -147,7 +193,6 @@ void Flush() {
 
 std::optional<Note> Find(const std::string& name, const std::string& uuid, bool nicked) {
     std::lock_guard lock(g_mu);
-    if (!g_unsaved.empty() && GetTickCount64() - g_triedAt > 5000) Save();
     const auto it = Match(name, uuid, nicked);
     if (it == g_notes.end()) return std::nullopt;
     // Now looked up, or renamed since: remember which account this is, or that it isn't one.
@@ -156,7 +201,9 @@ std::optional<Note> Find(const std::string& name, const std::string& uuid, bool 
         now.uuid = uuid;
         now.name = name;
         now.nick = nicked;
-        Do({Change::Learn, it->name, it->uuid, now});
+        const Change learned{Change::Learn, it->name, it->uuid, now};
+        Apply(learned);
+        g_unsaved.push_back(learned);  // for SaveLearned: this runs while a frame is drawn
         return now;
     }
     return *it;
@@ -213,7 +260,7 @@ std::vector<Note> All(const std::string& filter) {
 
 bool Unsaved() {
     std::lock_guard lock(g_mu);
-    return !g_unsaved.empty();
+    return g_failed && !g_unsaved.empty();
 }
 
 size_t Count() {

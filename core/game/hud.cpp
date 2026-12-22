@@ -292,6 +292,12 @@ void WarnEffects(ULONGLONG now) {
 
 void UpdateGameHud(JNIEnv* env) {
     const bool inGame = chat::CurrentPlace() == chat::Place::Game;
+    static ULONGLONG unknownSince = 0;  // no sidebar for a moment: the game is still on
+    if (chat::CurrentPlace() != chat::Place::Unknown) unknownSince = 0;
+    else if (g_hud.inGame) {
+        if (!unknownSince) unknownSince = GetTickCount64();
+        if (GetTickCount64() - unknownSince < 5000) return;
+    }
     if (!inGame) {
         if (g_hud.inGame) {
             g_hud = {};

@@ -250,6 +250,7 @@ if(GOOSE_TESTS)
   # What's read from the game, against a stand-in for its Java side; Session Stats and quests.
   add_executable(gooseify_game_tests
     tests/game_tests.cpp
+    core/util/files.cpp
     core/game/sidebar.cpp
     core/game/hud.cpp
     core/game/generators.cpp

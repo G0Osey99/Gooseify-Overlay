@@ -9,6 +9,7 @@
 #include <MinHook.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <iterator>
 #include <string>
@@ -108,9 +109,9 @@ void SetMenu(bool open) {
         ImGui::GetIO().ClearInputKeys();
         ImGui::GetIO().ClearInputMouse();
     }
-    game::SetMenuScreen(open);      // a real game screen frees the mouse on every launcher
-    if (open) ClipCursor(nullptr);  // until that screen opens next frame
-    if (open) autoplay::Cancel();   // opening the menu is how you cancel a pending requeue
+    game::SetMenuScreen(open);      // an empty game screen, where the game allows one
+    if (open) ClipCursor(nullptr);  // KeepCursorUsable does so every frame from here on
+    autoplay::SetMenuOpen(open);    // opening the menu is how you cancel a pending requeue
 }
 
 // Tells left and right Shift / Ctrl / Alt apart so they can be bound separately.
@@ -355,8 +356,9 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
     if (!g_begun) return Swap(dc);
 
     perf::FrameStart();
+    bool rebuild = g_menuOpen;
     if (!g_imgui) InitImGui(dc);
-    else if (g_windowGone || !IsWindow(g_wnd)) MoveToNewWindow(dc);
+    else if (g_windowGone || !IsWindow(g_wnd)) MoveToNewWindow(dc), rebuild = true;
     else if (!g_subclassed) {
         static ULONGLONG tried = 0;
         if (GetTickCount64() - tried > 1000) {
@@ -373,24 +375,35 @@ BOOL WINAPI HookedSwapBuffers(HDC dc) {
             crash::Guard("lobby stats", chat::KeepStatsFresh);
         }
 
-        KeepCursorUsable();
-        // A new window or HUD size: new fonts, rasterised for it (NewFrame recreates the texture).
-        if (ui::FontsNeedRebuild((int)ImGui::GetIO().DisplaySize.y)) {
-            const perf::Step step("fonts");
-            ui::InitFonts((int)ImGui::GetIO().DisplaySize.y);
-            ImGui_ImplOpenGL2_DestroyFontsTexture();
-        }
-        ImGui_ImplOpenGL2_NewFrame();
-        ImGui_ImplWin32_NewFrame();
-        ImGui::NewFrame();
-        // Not while typing in chat or on any other screen.
-        const int key = Cfg().overlayKey;
-        const bool keyDown = key && !g_menuOpen && !game::ScreenOpen() && GetForegroundWindow() == g_wnd &&
-                             (GetAsyncKeyState(key) & 0x8000);
-        {
-            const perf::Step step("HUDs");
-            crash::Guard("ui", [&] { ui::Draw(g_menuOpen, keyDown); });
-            ImGui::Render();
+        // With the menu closed, the HUDs are put together some 60 times a second, and what that gave is drawn again
+        // in the frames between: at 300 frames a second that's most of the work.
+        using Clock = std::chrono::steady_clock;
+        static Clock::time_point built;
+        static bool menuWasOpen = false;
+        const ImDrawData* last = ImGui::GetDrawData();
+        rebuild |= menuWasOpen || !last || !last->Valid || Clock::now() - built >= std::chrono::milliseconds(15);
+        if (rebuild) {
+            built = Clock::now();
+            menuWasOpen = g_menuOpen;
+            KeepCursorUsable();
+            // A new window or HUD size: new fonts, rasterised for it (NewFrame recreates the texture).
+            if (ui::FontsNeedRebuild((int)ImGui::GetIO().DisplaySize.y)) {
+                const perf::Step step("fonts");
+                ui::InitFonts((int)ImGui::GetIO().DisplaySize.y);
+                ImGui_ImplOpenGL2_DestroyFontsTexture();
+            }
+            ImGui_ImplOpenGL2_NewFrame();
+            ImGui_ImplWin32_NewFrame();
+            ImGui::NewFrame();
+            // Not while typing in chat or on any other screen.
+            const int key = Cfg().overlayKey;
+            const bool keyDown = key && !g_menuOpen && !game::ScreenOpen() && GetForegroundWindow() == g_wnd &&
+                                 (GetAsyncKeyState(key) & 0x8000);
+            {
+                const perf::Step step("HUDs");
+                crash::Guard("ui", [&] { ui::Draw(g_menuOpen, keyDown); });
+                ImGui::Render();
+            }
         }
         const perf::Step step("drawing");
         DrawFrame(ImGui::GetDrawData());

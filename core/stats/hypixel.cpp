@@ -14,6 +14,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include "core.h"
 #include "net/http.h"
@@ -59,7 +60,11 @@ constexpr ULONGLONG kTagsAgainMs = 60'000;     // ones that couldn't answer
 constexpr ULONGLONG kTagsGoodMs = 30 * 60'000;  // then all of them: someone may have been reported since
 constexpr int kQuietTries = 2;  // failures of a service that's down before a player shows an error
 std::atomic<bool> g_running{false};
-std::thread g_worker;
+// The first also looks up people who only spoke in chat and saves the cache; the others are there so a whole lobby
+// is asked about at once. That takes no more requests than one after another.
+constexpr int kWorkers = 6;
+std::thread g_workers[kWorkers];
+int g_lobbyActive = 0;  // lookups for your lobby being made now (guarded by g_mu)
 std::string g_apiKey;  // guarded by g_mu
 // Hypixel refused the key: ask nothing until it changes, or for 10 minutes in case Hypixel was wrong.
 ULONGLONG g_refusedUntil = 0;  // guarded by g_mu
@@ -101,18 +106,16 @@ bool ChatMayAsk() {
 
 // False if Gooseify is unloading, so the request shouldn't be made.
 bool WaitForRateLimit() {
-    ULONGLONG wait = 0;
-    {
+    for (bool told = false; !UnloadRequested(); std::this_thread::sleep_for(std::chrono::milliseconds(50))) {
         std::lock_guard lock(g_rateMu);
         const ULONGLONG now = GetTickCount64();
-        if (g_rateRemaining == 0 && now < g_rateResetAt) wait = (std::min)(g_rateResetAt - now, (ULONGLONG)120'000);
+        if (now >= g_rateResetAt || g_rateRemaining != 0) {  // a new key starts afresh, so it's looked at each time
+            if (now < g_rateResetAt && g_rateRemaining > 0) --g_rateRemaining;  // several ask at once: this one is taken
+            return true;
+        }
+        if (!std::exchange(told, true)) GLOG("hypixel: rate limit reached, waiting %llus", (g_rateResetAt - now) / 1000);
     }
-    if (wait) {
-        GLOG("hypixel: rate limit reached, waiting %llus", wait / 1000);
-        const ULONGLONG until = GetTickCount64() + wait;
-        while (GetTickCount64() < until && !UnloadRequested()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
-    return !UnloadRequested();
+    return false;
 }
 
 void NoteRateLimit(const http::Response& r) {
@@ -124,11 +127,11 @@ void NoteRateLimit(const http::Response& r) {
     if (r.status == 429) {
         const int retry = HeaderInt(r, "Retry-After");
         g_rateRemaining = 0;
-        g_rateResetAt = now + 1000ULL * (reset > 0 ? reset : retry > 0 ? retry : 10);
+        g_rateResetAt = now + 1000ULL * (std::min)(reset > 0 ? reset : retry > 0 ? retry : 10, 600);
         return;
     }
     if (remaining >= 0) g_rateRemaining = remaining;
-    if (reset >= 0) g_rateResetAt = now + 1000ULL * reset;
+    if (reset >= 0) g_rateResetAt = now + 1000ULL * (std::min)(reset, 600);
 }
 
 // ---- Disk cache ----------------------------------------------------------------------------
@@ -299,9 +302,10 @@ void DroppedLocked(const std::string& name) {
 }
 
 // The next lookup to make, or end(): your lobby first; within that, in the order asked for. g_mu held.
-std::deque<Job>::iterator NextLocked() {
+// first: for the first worker, the only one that looks up people from chat.
+std::deque<Job>::iterator NextLocked(bool first) {
     const auto next = std::min_element(g_queue.begin(), g_queue.end(), [](const Job& a, const Job& b) { return a.priority < b.priority; });
-    return next != g_queue.end() && next->priority == Priority::Chat && !ChatMayAsk() ? g_queue.end() : next;
+    return next != g_queue.end() && next->priority == Priority::Chat && (!first || !ChatMayAsk()) ? g_queue.end() : next;
 }
 
 // Queues a lookup unless one is already on its way. g_mu held.
@@ -398,7 +402,10 @@ PlayerStats Lookup(const std::string& name, const std::string& tabUuid, const st
         return s;
     }
     auto hyp = http::Get("https://api.hypixel.net/v2/player?uuid=" + uuid, {{L"API-Key", paths::Widen(apiKey)}});
-    NoteRateLimit(hyp);
+    {
+        std::lock_guard lock(g_mu);
+        if (g_apiKey == apiKey) NoteRateLimit(hyp);  // the old key's says nothing about the new one
+    }
     if (hyp.status == 403) {
         std::lock_guard lock(g_mu);
         if (g_apiKey == apiKey) g_refusedUntil = GetTickCount64() + kRefusedMs;
@@ -464,13 +471,13 @@ PlayerStats Lookup(const std::string& name, const std::string& tabUuid, const st
     return s;
 }
 
-void WorkerLoop() {
+void WorkerLoop(bool first) {
     while (g_running && !UnloadRequested()) {
         std::string name, apiKey, tabUuid;
         Priority priority;
         {
             std::unique_lock lock(g_mu);
-            g_cv.wait_for(lock, std::chrono::seconds(2), [] { return NextLocked() != g_queue.end() || !g_running; });
+            g_cv.wait_for(lock, std::chrono::seconds(2), [&] { return NextLocked(first) != g_queue.end() || !g_running; });
             if (!g_running) break;
             const ULONGLONG now = GetTickCount64();
             std::erase_if(g_queue, [&](const Job& j) {
@@ -478,18 +485,27 @@ void WorkerLoop() {
                 if (late) DroppedLocked(j.name);
                 return late;
             });
-            const auto next = NextLocked();
+            const auto next = NextLocked(first);
             if (next == g_queue.end()) {  // idle: a good moment to save the cache
                 lock.unlock();
-                if (GetTickCount64() - g_lastDiskSave >= kDiskSaveEveryMs) SaveDiskCache();
+                if (first) notes::SaveLearned();
+                if (first && GetTickCount64() - g_lastDiskSave >= kDiskSaveEveryMs) SaveDiskCache();
                 continue;
             }
             name = next->name;
             priority = next->priority;
             g_queue.erase(next);
+            if (priority == Priority::Lobby) ++g_lobbyActive;
             apiKey = g_apiKey;
             if (const auto u = g_lobbyUuids.find(Lower(name)); u != g_lobbyUuids.end()) tabUuid = u->second;
         }
+        struct Active {  // until its tags have been asked for too
+            Priority priority;
+            ~Active() {
+                std::lock_guard lock(g_mu);
+                if (priority == Priority::Lobby) --g_lobbyActive;
+            }
+        } active{priority};
         PlayerStats s;
         if (!crash::Guard("player lookup", [&] { s = Lookup(name, tabUuid, apiKey); })) {
             s = {};
@@ -511,7 +527,7 @@ void WorkerLoop() {
         const std::string uuid = s.uuid;
         if (!Store(std::move(s), apiKey, priority)) continue;
         if (resolved) providers::Enqueue(name, uuid, ~0u, priority == Priority::Lobby);  // tags, monthly stats, winstreak estimate
-        if (asked) std::this_thread::sleep_for(std::chrono::milliseconds(120));  // stay well under Hypixel's rate limit
+        if (asked && priority == Priority::Chat) std::this_thread::sleep_for(std::chrono::milliseconds(120));  // no hurry
     }
 }
 }  // namespace
@@ -541,11 +557,13 @@ PlayerStats LookupNow(const std::string& name, std::string* questsJson) {
 void Start() {
     if (g_running.exchange(true)) return;
     crash::Guard("stats cache", LoadDiskCache);
-    g_worker = std::thread([] {
-        crash::InstallTerminateHandler();
-        while (g_running && !crash::Guard("stats worker", WorkerLoop)) Sleep(1000);  // restart after a logged error
-    });
-    threads::Track(&g_worker);
+    for (int i = 0; i < kWorkers; ++i) {
+        g_workers[i] = std::thread([i] {
+            crash::InstallTerminateHandler();
+            while (g_running && !crash::Guard("stats worker", [i] { WorkerLoop(i == 0); })) Sleep(1000);  // restart after a logged error
+        });
+        threads::Track(&g_workers[i]);
+    }
 }
 
 void Stop() {
@@ -554,7 +572,8 @@ void Stop() {
         g_running = false;
     }
     g_cv.notify_all();
-    if (g_worker.joinable()) g_worker.join();
+    for (auto& w : g_workers)
+        if (w.joinable()) w.join();
     SaveDiskCache();
 }
 
@@ -576,6 +595,11 @@ void SetLobby(const std::vector<LobbyPlayer>& players) {
     }
     GLOG("lobby: %d players, %d with an account's UUID%s", (int)players.size(), (int)accounts, trusted ? "" : "; going by names");
     for (const auto& p : players) Request(p.name, Priority::Lobby);
+}
+
+bool LobbyBusy() {
+    std::lock_guard lock(g_mu);
+    return g_lobbyActive > 0 || std::any_of(g_queue.begin(), g_queue.end(), [](const Job& j) { return j.priority == Priority::Lobby; });
 }
 
 bool Wanted(const std::string& name) {
@@ -663,12 +687,12 @@ void Request(const std::string& name, Priority priority) {
             }
         }
     }
-    g_cv.notify_one();
+    g_cv.notify_all();  // only the first takes people from chat
     if (services) providers::Enqueue(name, uuid, services, priority == Priority::Lobby);
 }
 
 std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
-    std::lock_guard lock(g_mu);
+    std::unique_lock lock(g_mu);
     std::vector<PlayerStats> out;
     out.reserve(names.size());
     for (const auto& n : names) {
@@ -681,8 +705,9 @@ std::vector<PlayerStats> Snapshot(const std::vector<std::string>& names) {
             s.requested = false;
             out.push_back(s);
         }
-        notes::AddTag(out.back());
     }
+    lock.unlock();
+    for (auto& s : out) notes::AddTag(s);
     return out;
 }
 
@@ -727,6 +752,11 @@ void ClearCache() {
 void SetApiKey(const std::string& key) {
     {
         std::lock_guard lock(g_mu);
+        if (g_apiKey != key) {
+            std::lock_guard rate(g_rateMu);
+            g_rateRemaining = -1;
+            g_rateResetAt = 0;
+        }
         g_apiKey = key;
         g_refusedUntil = 0;
         g_answeredAt = 0;

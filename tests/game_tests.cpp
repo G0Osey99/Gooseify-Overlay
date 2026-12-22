@@ -88,6 +88,7 @@ namespace goose {
 namespace chat {
 Place CurrentPlace() { return g_place; }
 GameMode CurrentMode() { return g_mode; }
+bool InParty(const std::string&) { return false; }
 LiveGame::Tally Tally() { return {4, 2, 1}; }
 bool TakeMilkWoreOff() { return std::exchange(g_milkWoreOff, false); }
 void SetPlace(Place p, const std::string& server, GameMode mode, int, bool, int, bool counts) {
@@ -136,6 +137,7 @@ void LogException(const char* where, const std::exception* e) { std::printf("  (
 }  // namespace crash
 namespace paths {
 fs::path DataDir() { return Folder(); }
+std::string Narrow(const std::wstring& s) { return fs::path(s).string(); }
 bool WriteAtomic(const fs::path& file, const std::string& content) {
     std::ofstream(file, std::ios::binary) << content;
     return true;
@@ -328,6 +330,22 @@ void PlaceTests(Game& g) {
     g.Sidebar("BED WARS", {"12/21/26 L4C", "Level: 120", "Progress: 900/5k"});
     read();
     CHECK(g_place == Place::Hub);
+
+    // The usual start: the real names came along with the game's sidebar. They're used at once, and the start is
+    // seen within a moment.
+    g.Sidebar("BED WARS", {"12/21/26 m9Z", "Map: Lighthouse", "Players: 2/8", "Starting in 1s"});
+    g.Players({g.Player("k2scrambled", ""), g.Player("Me", "")});
+    read();
+    CHECK(g_place == Place::Pregame);
+    g_handedOver = 0;
+    g.Sidebar("BED WARS", {"12/21/26 m9Z", "Diamond II in 5:59", "R Red: 1", "B Blue: 1"});
+    g.Players({g.Player("Me", kRed), g.Player("Other", kBlue)});
+    Sleep(270);
+    NextFrame(), game::detail::UpdatePlace(env);
+    CHECK(g_place == Place::Game && g_handedOver == 1);
+    CHECK((Names() == std::vector<std::string>{"Me", "Other"}));
+    g.Sidebar("BED WARS", {"12/21/26 L4C", "Level: 120", "Progress: 900/5k"});
+    read();
 
     // In German: said once.
     g.Sidebar("BED WARS", {"21/12/26 m1A", "R Rot: 1", "B Blau: 1", "G Grn: 1"});
@@ -575,6 +593,34 @@ void SessionTests() {
     CHECK(!session::Get().ready && session::Self() == "Alt");
     CHECK(Within(4000, [] { return session::Get().ready; }));
     CHECK(session::Get().delta.finals == 0 && session::Get().overall.name == "Alt");
+    session::Stop();
+
+    // The first account's is still there: each has its own.
+    api(110, 41, 21);
+    session::SetSelf("Goose");
+    session::Start();
+    CHECK(Within(4000, [] { return session::Get().ready; }));
+    CHECK(session::Get().delta.finals == 8);
+    // An answer without any stats isn't taken for real.
+    {
+        std::lock_guard lock(g_mu);
+        g_api = {};
+        g_api.state = stats::State::Ok;
+    }
+    const int asked = g_lookups;
+    session::Refresh();
+    CHECK(Within(9000, [&] { return g_lookups > asked; }));
+    Sleep(200);
+    CHECK(session::Get().delta.finals == 8);
+    session::Stop();
+    api(110, 41, 21);
+
+    // A value of the wrong kind is no session either.
+    std::ofstream(Folder() / "session.json") << R"({"players": {"Third": {"lastSeen": 99999999999, "base": null}}})";
+    session::SetSelf("Third");
+    session::Start();
+    CHECK(Within(4000, [] { return session::Get().ready; }));
+    CHECK(session::Get().delta.finals == 0);
     session::Stop();
 
     // A damaged file is no session.

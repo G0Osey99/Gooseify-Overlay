@@ -145,7 +145,7 @@ void UpdateTab(JNIEnv* env) {
         if (Failed(env)) continue;
         const std::string text = TabText(s, JavaString(env, formatted));
         seen.insert(names[i]);
-        if (it != g_tab.end() && it->second.text == text) continue;  // unchanged
+        if (cur && it != g_tab.end() && it->second.text == text) continue;  // unchanged, and still there
 
         jstring jtext = env->NewStringUTF(text.c_str());
         jobject comp = env->NewObject(g_cls[ChatComponentText], g_meth[newChatComponentText], jtext);

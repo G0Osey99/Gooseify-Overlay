@@ -9,7 +9,7 @@ void GameStarted();    // "Protect your bed..." line; in SkyWars and Duels, preg
 void GameEnded();      // the end-of-game summary
 void Eliminated();     // "You have been eliminated!"
 void LeftServer();     // "Sending you to ..." line: whatever was pending is for the old server
-void Cancel();         // the menu was opened: drop a pending requeue
+void SetMenuOpen(bool open);  // opening it drops a pending requeue, and none is made while it's open
 
 // A chat line that may be the answer to /locraw. True if it was, and Gooseify asked for it, so
 // the caller can hide it from chat.

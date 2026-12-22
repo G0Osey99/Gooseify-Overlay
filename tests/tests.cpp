@@ -172,7 +172,7 @@ void LiveGameTests() {
     say("BED DESTRUCTION > Your Bed was iced by Al!");
     CHECK_EQ(g.Yours().beds, 1);
     const auto before = g.Yours();
-    for (const char* other : {"Al disconnected.", "Al reconnected.", "Al purchased Sharpened Swords", "Stranger was killed by Me.", "Me2 was killed by Al."}) say(other, 90'000);
+    for (const char* other : {"Al disconnected.", "Al reconnected.", "Al purchased Sharpened Swords", "Al was removed from your party because they disconnected.", "Stranger was killed by Me.", "Me2 was killed by Al."}) say(other, 90'000);
     CHECK(g.Yours() == before && !g.RespawnIn("Al", 90'000) && !g.RespawnIn("Me2", 90'000));
     g.Clear();
     CHECK(!g.Out("Bob") && g.Yours() == chat::LiveGame::Tally{});
@@ -1004,7 +1004,17 @@ void FrameTestTests() {
     CHECK(test.Now() == FrameTest::Done);
 }
 
+void SendableTests() {
+    CHECK_EQ(chat::Sendable("gg wp"), std::string("gg wp"));
+    CHECK_EQ(chat::Sendable("/ac \xC2\xA7" "agg\n"), std::string("/ac agg"));  // the server disconnects you for these
+    CHECK_EQ(chat::Sendable("/ac \xF0\x9F\xA7\xA1"), std::string());           // an emoji, and nothing else
+    CHECK_EQ(chat::Sendable("caf\xC3\xA9 \xE2\x9C\x93"), std::string("caf\xC3\xA9 \xE2\x9C\x93"));
+    CHECK_EQ(chat::Sendable("cut \xE2\x9C"), std::string("cut"));
+    CHECK_EQ(chat::Sendable(std::string(150, 'a')).size(), (size_t)100);
+}
+
 int main() {
+    SendableTests();
     FrameLogTests();
     FrameTestTests();
     TestMenuKey();

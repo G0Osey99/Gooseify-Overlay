@@ -18,6 +18,7 @@ namespace goose::autoplay {
 namespace {
 std::mutex g_mu;
 ULONGLONG g_ggAt = 0, g_glAt = 0, g_requeueAt = 0;  // GetTickCount64 to send at; 0 = nothing pending
+bool g_menuOpen = false;
 bool g_ggSent = false, g_glSent = false, g_requeueSent = false;  // this game
 std::string g_mode;          // from /locraw, lower case: "bedwars_eight_one"; empty if unknown
 std::string g_modeServer;    // the server g_mode was read on
@@ -40,6 +41,14 @@ std::string ToEveryone(const std::string& text, bool playing) {
 // Other games read as a hub with Bed Wars' mode, so there must have been a game here too.
 bool InBedWars() { return chat::CurrentMode() == stats::GameMode::Bedwars && chat::GameHere(); }
 
+// You're in the menu as the requeue would be made: not this game. g_mu held.
+bool MenuInTheWay() {
+    if (!g_menuOpen) return false;
+    g_requeueSent = true;
+    game::PrintChat("Not requeueing: the menu is open.");
+    return true;
+}
+
 // Whether g_mode is this server's, not one from an earlier game.
 bool ModeKnown() { return !g_mode.empty() && g_modeServer == chat::CurrentGameKey(); }
 
@@ -61,7 +70,7 @@ void GameEnded() {
     const ULONGLONG now = GetTickCount64();
     if (chat::CurrentPlace() == chat::Place::Hub && !chat::GameHere()) return;  // a game Gooseify doesn't cover
     if (Cfg().autoGG && !g_ggSent && !g_ggAt) g_ggAt = now + kChatDelayMs;
-    if (Cfg().autoRequeue && InBedWars() && !g_requeueSent && !g_requeueAt) {
+    if (Cfg().autoRequeue && InBedWars() && !g_requeueSent && !g_requeueAt && !MenuInTheWay()) {
         g_requeueAt = now + (ULONGLONG)(Cfg().requeueDelay * 1000);
         if (ModeKnown())
             game::PrintChat("Requeueing into " + ModeName(g_mode) + " in " + std::to_string((int)Cfg().requeueDelay) +
@@ -71,7 +80,7 @@ void GameEnded() {
 
 void Eliminated() {
     std::lock_guard lock(g_mu);
-    if (!Cfg().autoRequeue || !Cfg().requeueOnElimination || !InBedWars() || g_requeueSent || g_requeueAt) return;
+    if (!Cfg().autoRequeue || !Cfg().requeueOnElimination || !InBedWars() || g_requeueSent || g_requeueAt || MenuInTheWay()) return;
     g_requeueAt = GetTickCount64() + (ULONGLONG)(Cfg().requeueDelay * 1000);
     if (ModeKnown())
         game::PrintChat("Requeueing into " + ModeName(g_mode) + " in " + std::to_string((int)Cfg().requeueDelay) +
@@ -84,9 +93,10 @@ void LeftServer() {
     g_ggSent = g_glSent = g_requeueSent = false;
 }
 
-void Cancel() {
+void SetMenuOpen(bool open) {
     std::lock_guard lock(g_mu);
-    if (!g_requeueAt) return;
+    g_menuOpen = open;
+    if (!open || !g_requeueAt) return;
     g_requeueAt = 0;
     g_requeueSent = true;  // not again this game
     game::PrintChat("Requeue cancelled.");

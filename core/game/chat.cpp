@@ -155,7 +155,7 @@ void NotifyFromChat(const std::string& msg) {
 
 // Kill feed and bed lines are server messages. Player chat has "name: text", so skip anything with ": ".
 void CountForSession(const std::string& msg) {
-    if (msg.find(": ") != std::string::npos) return;
+    if (msg.find(": ") != std::string::npos || g_place == Place::Hub) return;
     const std::string self = session::Self();
     if (self.empty() || g_mode != stats::GameMode::Bedwars) return;
 
@@ -203,6 +203,7 @@ void OnMessage(const std::string& text, int tick) {
     // Centred with spaces. The whole line, since anyone can type it after their name.
     if (msg.find_first_not_of(' ') != std::string::npos &&
         msg.compare(msg.find_first_not_of(' '), std::string::npos, "Protect your bed and destroy the enemy beds.") == 0) {
+        if (g_place == Place::Hub) return;  // Housing lets its owners send any line
         // A Bed Wars duel says this too, but counts towards Duels.
         if (g_mode == stats::GameMode::Bedwars) {
             session::GameStarted();
@@ -342,6 +343,17 @@ static bool MovedUnannounced(Place p, const std::string& id) {
 }
 
 void SetPlace(Place p, const std::string& serverId, stats::GameMode mode, int duel, bool teamMode, int bedwars, bool counts) {
+    // A sidebar caught while it's rebuilt can read as a hub. On the same server that takes two in a row, since
+    // leaving a game forgets everything about it.
+    {
+        static bool hubOnce = false;  // game thread only
+        const Place was = g_place;
+        std::lock_guard lock(g_mu);
+        const bool doubtful = p == Place::Hub && (was == Place::Game || was == Place::Pregame) && !g_sidebarServer.empty() &&
+                              (serverId.empty() || serverId == g_sidebarServer);
+        if (doubtful && !std::exchange(hubOnce, true)) return;
+        hubOnce = false;
+    }
     if (MovedUnannounced(p, serverId)) {
         MovedTo("", p == Place::Unknown ? "no sidebar" : "sidebar");
         std::lock_guard lock(g_mu);
