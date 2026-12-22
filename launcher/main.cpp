@@ -510,5 +510,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         LocalFree(argv);
     }
-    return inject ? InjectNow() : RunWindow(tray, restarted);
+    const int code = inject ? InjectNow() : RunWindow(tray, restarted);
+    // Not `return`: that destroys our globals while an injection may still be waiting for a slow game and about
+    // to use them. This ends its thread first. The game itself isn't affected.
+    ExitProcess((UINT)code);
 }
