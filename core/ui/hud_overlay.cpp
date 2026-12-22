@@ -47,19 +47,35 @@ void DrawOverlay(bool menuOpen) {
         players = sample::LobbyNames();
         parties.clear();
     }
-    const auto stats = sampled ? sample::Lobby() : stats::Snapshot(players);
+    // Everything known about 16 players is a lot to copy, and it changes a few times a second at most.
+    static std::vector<stats::PlayerStats> stats;
+    static std::vector<int> seen;  // games with each of them before this one
+    static std::vector<std::string> copied;
+    static unsigned long long copiedAt = 0;
+    static bool wasSampled = false;
+    const unsigned long long tick = GetTickCount64();
+    const bool fresh = sampled || wasSampled || copied != players || tick - copiedAt >= 100;
+    if (fresh) {
+        stats = sampled ? sample::Lobby() : stats::Snapshot(players);
+        copied = players;
+        copiedAt = tick;
+        wasSampled = sampled;
+        seen.clear();
+        for (const auto& s : stats)
+            seen.push_back(sampled ? (s.name == "Larkspur_" ? 4 : 0) : s.state == stats::State::Nicked ? 0 : encounters::TimesBefore(s.name, s.uuid, chat::CurrentGameKey()));
+    }
     const stats::Playing now = sampled ? columns::Shown() : chat::NowPlaying();
     const std::string self = sampled ? sample::Self() : session::Self();
-    const std::string server = chat::CurrentGameKey();
     std::vector<game::TeamState> teams;
-    if (Cfg().teamBeds && now.mode == stats::GameMode::Bedwars) teams = (sampled ? sample::GameHud(GetTickCount64()) : game::CurrentHud()).teams;
+    if (Cfg().teamBeds && now.mode == stats::GameMode::Bedwars) teams = sampled ? sample::GameHud(GetTickCount64()).teams : game::CurrentHud().teams;
     std::vector<columns::Row> rows;
-    for (const auto& s : stats) {
+    for (size_t i = 0; i < stats.size(); ++i) {
+        const auto& s = stats[i];
         columns::Row r{&s};
         r.team = sampled ? sample::TeamOf(s.name) : game::TeamColor(s.name);
         r.letter = sampled ? sample::TeamLetterOf(s.name) : game::TeamLetter(s.name);
         r.self = !self.empty() && s.name == self;
-        r.seen = sampled ? (s.name == "Larkspur_" ? 4 : 0) : s.state == stats::State::Nicked ? 0 : encounters::TimesBefore(s.name, s.uuid, server);
+        r.seen = seen[i];
         const chat::Life life = sampled ? sample::LifeOf(s.name) : chat::LifeOf(s.name);
         r.away = life.away;
         r.out = life.out || std::any_of(teams.begin(), teams.end(), [&](const game::TeamState& t) { return t.letter == r.letter && t.Out(); });

@@ -77,7 +77,7 @@ void Run(HMODULE self) {
     crash::WatchNative(self);  // after the first log line, which may start a new file
     std::error_code ec;
     GLOG("game folder: %s", paths::Narrow(std::filesystem::current_path(ec).wstring()).c_str());  // where Java leaves its crash reports
-    LoadConfig();
+    crash::Guard("config", LoadConfig);
 
     auto unloadAsked = [&](DWORD waitMs) {
         if (!unload) Sleep(waitMs);
@@ -135,7 +135,7 @@ void Run(HMODULE self) {
     if (!render::SafeToFree()) {
         // Something still points at our window hook; freeing our code would crash the game.
         crash::StopWatchingNative();
-        GLOG("---- Gooseify stopped (kept in memory: window hook still in use) ----");
+        GLOG("---- Gooseify stopped (kept in memory: a hook is still in use) ----");
         ExitThread(0);
     }
     crash::StopWatchingNative();

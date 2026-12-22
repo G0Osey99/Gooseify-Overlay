@@ -451,6 +451,7 @@ int RunWindow(bool tray, bool restarted) {
                 lookedAt = GetTickCount64();
                 UpdateGames();
                 g_view.dllMissing = DllMissing();
+                if (g_view.settings.updateCheck) goose::updates::KeepChecking();
                 g_view.update = g_view.settings.updateCheck ? goose::updates::Found() : "";
             }
             if (Shown()) Render();

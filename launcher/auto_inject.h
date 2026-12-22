@@ -31,24 +31,30 @@ public:
     // The games to inject now: 1.8.9 for certain, open for waitMs, and each one only once, so unloading
     // Gooseify from a game leaves it unloaded. now: milliseconds.
     std::vector<unsigned long> Due(const std::vector<Game>& games, bool on, unsigned long long waitMs, unsigned long long now) {
-        std::set<unsigned long> open;
         std::vector<unsigned long> due;
         for (const Game& g : games) {
-            open.insert(g.pid);
+            last_[g.pid] = now;
             const auto since = seen_.try_emplace(g.pid, now).first->second;
             if (g.state == State::Loaded || g.state == State::Injecting || g.state == State::Failed) done_.insert(g.pid);
             if (!on || g.state != State::Ready || !g.knownVersion || done_.count(g.pid) || now - since < waitMs) continue;
             done_.insert(g.pid);
             due.push_back(g.pid);
         }
-        // Windows gives a closed game's number to other programs.
-        std::erase_if(seen_, [&](const auto& s) { return !open.count(s.first); });
-        std::erase_if(done_, [&](unsigned long pid) { return !open.count(pid); });
+        // Windows gives a closed game's number to other programs. But a game switching to or from fullscreen has
+        // no window for a moment, and it's still the same game.
+        std::erase_if(last_, [&](const auto& l) {
+            if (now - l.second < kGoneMs) return false;
+            seen_.erase(l.first);
+            done_.erase(l.first);
+            return true;
+        });
         return due;
     }
 
 private:
+    static constexpr unsigned long long kGoneMs = 10'000;
     std::map<unsigned long, unsigned long long> seen_;  // when each game's window was first seen
+    std::map<unsigned long, unsigned long long> last_;  // and last
     std::set<unsigned long> done_;
 };
 

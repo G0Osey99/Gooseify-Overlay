@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <mutex>
 #include <thread>
 
@@ -17,6 +18,7 @@ namespace {
 std::thread g_thread;
 std::mutex g_mu;
 std::string g_found;
+std::atomic<ULONGLONG> g_nextCheck{0};  // 0: one is running, or none ever was
 }  // namespace
 
 std::string Fetch(bool* ok) {
@@ -34,13 +36,24 @@ void Start() {
     g_thread = std::thread([] {
         crash::InstallTerminateHandler();
         crash::Guard("update check", [] {
-            const std::string tag = Fetch();
+            bool ok = false;
+            const std::string tag = Fetch(&ok);
+            g_nextCheck = GetTickCount64() + (ok ? 24 * 60 : 5) * 60'000ull;
+            if (!ok) return;  // what was found before still stands
             if (!tag.empty()) GLOG("updates: %s is out", tag.c_str());
             std::lock_guard lock(g_mu);
             g_found = tag;
         });
     });
     threads::Track(&g_thread);
+}
+
+void KeepChecking() {
+    const ULONGLONG next = g_nextCheck;
+    if (!next || GetTickCount64() < next) return;
+    Stop();  // finished, or about to
+    g_nextCheck = 0;
+    Start();
 }
 
 void Stop() {

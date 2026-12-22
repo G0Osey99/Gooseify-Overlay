@@ -4,6 +4,8 @@
 #include <tlhelp32.h>
 
 #include <filesystem>
+#include <map>
+#include <mutex>
 
 #include "title.h"
 #include "util/paths.h"
@@ -90,25 +92,45 @@ bool HasModule(DWORD pid, const std::wstring& path) {
 
 enum class Load { Ok, Refused, Slow };
 
+// A game that hasn't answered yet still will: asking it a second time would load the DLL twice, and unloading
+// would then leave it in. So the next try waits for the first one's answer.
+std::mutex g_slowMu;
+std::map<DWORD, HANDLE> g_slow;  // by game: the thread that's loading the DLL in it
+
+HANDLE TakeSlow(DWORD pid) {
+    std::lock_guard lock(g_slowMu);
+    const auto it = g_slow.find(pid);
+    if (it == g_slow.end()) return nullptr;
+    const HANDLE thread = it->second;
+    g_slow.erase(it);
+    if (GetProcessIdOfThread(thread) == pid && WaitForSingleObject(thread, 0) == WAIT_TIMEOUT) return thread;
+    CloseHandle(thread);  // it has answered since, or that game has closed
+    return nullptr;
+}
+
+// Waits for the game to load the DLL. Takes the handle.
+Load WaitForLoad(DWORD pid, HANDLE thread) {
+    // A game that's still starting, or a virus scanner looking at the DLL, can hold this up.
+    if (WaitForSingleObject(thread, 75'000) != WAIT_OBJECT_0) {
+        std::lock_guard lock(g_slowMu);
+        g_slow[pid] = thread;
+        return Load::Slow;
+    }
+    DWORD module = 0;  // low 32 bits of the HMODULE; 0 means LoadLibraryW failed
+    GetExitCodeThread(thread, &module);
+    CloseHandle(thread);
+    return module ? Load::Ok : Load::Refused;
+}
+
 // Has the game call LoadLibraryW on the DLL.
-Load LoadInto(HANDLE proc, const std::wstring& dll) {
+Load LoadInto(DWORD pid, HANDLE proc, const std::wstring& dll) {
     const size_t bytes = (dll.size() + 1) * sizeof(wchar_t);
     void* remote = VirtualAllocEx(proc, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remote) return Load::Refused;
     Load result = Load::Refused;
     if (WriteProcessMemory(proc, remote, dll.c_str(), bytes, nullptr)) {
         const auto loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW")));
-        if (HANDLE thread = CreateRemoteThread(proc, nullptr, 0, loadLibrary, remote, 0, nullptr)) {
-            // A game that's still starting, or a virus scanner looking at the DLL, can hold this up.
-            if (WaitForSingleObject(thread, 75'000) != WAIT_OBJECT_0) {
-                result = Load::Slow;
-            } else {
-                DWORD module = 0;  // low 32 bits of the HMODULE; 0 means LoadLibraryW failed
-                GetExitCodeThread(thread, &module);
-                if (module) result = Load::Ok;
-            }
-            CloseHandle(thread);
-        }
+        if (HANDLE thread = CreateRemoteThread(proc, nullptr, 0, loadLibrary, remote, 0, nullptr)) result = WaitForLoad(pid, thread);
     }
     if (result != Load::Slow) VirtualFreeEx(proc, remote, 0, MEM_RELEASE);  // the game still has to read it if it's slow
     return result;
@@ -148,7 +170,8 @@ Outcome Inject(unsigned long pid) {
         return {false, "The game runs on 32-bit Java. Gooseify needs 64-bit Java"};
     }
     // One that was just unloaded takes a moment to leave the game. While it's there, loading it again does nothing.
-    bool left = false;
+    const HANDLE loading = TakeSlow(pid);
+    bool left = loading != nullptr;
     for (int i = 0; !left && i < 30; ++i) {
         left = !HasModule(pid, dll);
         if (!left) Sleep(100);
@@ -157,7 +180,7 @@ Outcome Inject(unsigned long pid) {
         CloseHandle(proc);
         return {false, "An unloaded Gooseify is still in this game's memory. Restart the game to load it again"};
     }
-    const Load load = LoadInto(proc, dll);
+    const Load load = loading ? WaitForLoad(pid, loading) : LoadInto(pid, proc, dll);
     bool running = false, closed = false;  // the DLL is in; now it has to start
     for (int i = 0; load == Load::Ok && !running && !closed && i < 100; ++i) {
         running = Loaded(pid);

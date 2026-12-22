@@ -237,9 +237,9 @@ void DrawOverlayPage() {
     c::Section("Player overlay");
     changed |= c::Switch("Show the overlay", "Fills in when a game starts, or when you type /who", &Cfg().overlayVisible);
     changed |= c::KeyBind("Overlay key", "Shows and hides the overlay in game. Backspace for no key", &Cfg().overlayKey, true);
-    if (Cfg().overlayKey) changed |= c::Switch("Only while held", "Otherwise each press shows or hides it", &Cfg().overlayHold);
+    if (Cfg().overlayKey || c::Searching()) changed |= c::Switch("Only while held", "Otherwise each press shows or hides it", &Cfg().overlayHold);
     changed |= c::Switch("Hide during games", "It shows when the game starts, then gets out of the way", &Cfg().overlayAutoHide);
-    if (Cfg().overlayAutoHide)
+    if (Cfg().overlayAutoHide || c::Searching())
         changed |= c::Slider("Hide after", "The overlay key brings it back", &Cfg().overlayHideAfter, 5.f, 120.f, "%.0f s");
     const GameMode shown = columns::Shown().mode;
     changed |= c::Segmented("Order", "Teams together with their colour, or the biggest threat first", &Cfg().overlaySort,
@@ -275,7 +275,7 @@ void DrawOverlayPage() {
         Cfg().tabMode = 2 - mode;
         changed = true;
     }
-    if (Cfg().tabMode == 2) {
+    if (Cfg().tabMode == 2 || c::Searching()) {
         changed |= c::Slider("Size", nullptr, &Cfg().tabScale, 0.6f, 2.0f, "%.1fx");
     }
 
@@ -286,7 +286,7 @@ void DrawOverlayPage() {
         columns::Show((GameMode)edited);
     if (c::Block("Overlay columns", "Click to show or hide, drag to reorder. Windows under 720p leave some totals out"))
         changed |= columns::Chooser("overlay", shown, false);
-    if (Cfg().tabMode == 2 && c::Block("Tab list columns", "The same for Gooseify's tab list"))
+    if ((Cfg().tabMode == 2 || c::Searching()) && c::Block("Tab list columns", "The same for Gooseify's tab list"))
         changed |= columns::Chooser("tab", shown, true);
     // Where a figure changes colour. Each mode has its own, since what counts as good differs.
     auto steps = [&](const char* label, const char* desc, float (&v)[4], const ImVec4 (&ramp)[5], float speed, float most, const char* format) {
@@ -301,9 +301,8 @@ void DrawOverlayPage() {
             ImGui::SetNextItemWidth(c::Px(72));
             ImGui::PushID(i);
             ImGui::PushStyleColor(ImGuiCol_Text, ramp[i + 1]);
-            ImGui::DragFloat("##step", &v[i], speed, i ? v[i - 1] : 0, i < 3 ? v[i + 1] : most, format, ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::DragFloat("##step", &v[i], speed, i ? v[i - 1] : 0, i < 3 ? v[i + 1] : most, format, ImGuiSliderFlags_AlwaysClamp)) c::Touched();
             ImGui::PopStyleColor();
-            changed |= ImGui::IsItemDeactivatedAfterEdit();  // saved once it's let go
             ImGui::SetItemTooltip("Drag, or Ctrl+click to type");
             ImGui::PopID();
         }
@@ -326,6 +325,7 @@ void DrawOverlayPage() {
 // Saved HUD arrangements: built-in ones and your own.
 void DrawProfiles() {
     static char name[41] = "";
+    static bool taken = false;
     if (c::Visible("Apply a profile", "Built in: Default, Minimal, Streaming")) {
         c::RowStart("Apply a profile", "Built in: Default, Minimal, Streaming", c::Px(200));
         ImGui::SetNextItemWidth(c::Px(200));
@@ -337,11 +337,15 @@ void DrawProfiles() {
         c::RowEnd();
     }
     if (const std::string undo = hud::UndoText(); !undo.empty() && c::Button("Undo the last change", undo.c_str(), ICON_ROTATE_CCW "  Undo")) hud::Undo();
-    if (c::Input("Save the current layout", "Positions, sizes and which HUDs are shown", name, sizeof name, "Name", false, "Save") &&
-        name[0] && !hud::IsBuiltInProfile(name)) {
-        hud::SaveProfile(name);
-        name[0] = 0;
+    if (c::Input("Save the current layout", "Positions, sizes and which HUDs are shown", name, sizeof name, "Name", false, "Save") && name[0]) {
+        taken = hud::IsBuiltInProfile(name);
+        if (!taken) {
+            hud::SaveProfile(name);
+            name[0] = 0;
+        }
     }
+    taken = taken && hud::IsBuiltInProfile(name);  // until another name is typed
+    if (taken && !c::Searching()) c::Note("That's the name of a built-in profile. Pick another one");
     for (const auto& n : hud::ProfileNames()) {
         if (hud::IsBuiltInProfile(n)) continue;
         if (c::Button(n.c_str(), nullptr, ICON_TRASH_2 "  Delete", true)) hud::DeleteProfile(n);
@@ -361,7 +365,7 @@ void DrawHudsPage() {
     c::Section("Shown");
     changed |= c::Switch("Session stats", "This session against your overall stats. While it's on, Gooseify asks Hypixel for your stats every 90 seconds", &Cfg().sessionHud);
     changed |= c::Switch("Game HUD", "Generator timers and your potion effects, in games", &Cfg().gameHud);
-    if (Cfg().gameHud) {
+    if (Cfg().gameHud || c::Searching()) {
         changed |= c::Switch("Next event and game time", "On the Game HUD, in Bed Wars", &Cfg().gameEvents);
         changed |= c::Switch("Your kills, finals and beds", "This game's, from chat. On the Game HUD, in Bed Wars", &Cfg().gameCounts);
     }
@@ -427,7 +431,7 @@ void DrawAlertsPage() {
     c::Section("Party invites");
     changed |= c::Switch("Look up who invited you", "Their Bed Wars stats, tags and your note, in your chat. You still accept or ignore the invite yourself",
                          &Cfg().inviteStats);
-    if (Cfg().inviteStats) {
+    if (Cfg().inviteStats || c::Searching()) {
         changed |= c::Slider("Minimum FKDR", "No notification for anyone under it. 0 for no minimum", &Cfg().inviteMinFkdr, 0.f, 20.f, "%.1f");
         changed |= c::Slider("Minimum stars", "The same for stars. With both set, both count", &Cfg().inviteMinStars, 0.f, 1000.f, "%.0f");
     }
@@ -442,14 +446,14 @@ void DrawAutomationPage() {
     bool changed = false;
     c::Section("Chat");
     changed |= c::Switch("AutoGG", "Sent once at the end of each Bed Wars, SkyWars or Duels game", &Cfg().autoGG);
-    if (Cfg().autoGG && c::Input("Message##gg", "Start with / to send a command instead", gg.Get(Cfg().ggText), sizeof gg.buf)) {
+    if ((Cfg().autoGG || c::Searching()) && c::Input("Message##gg", "Start with / to send a command instead", gg.Get(Cfg().ggText), sizeof gg.buf)) {
         Cfg().ggText = gg.buf;
-        changed = true;
+        c::Touched();
     }
     changed |= c::Switch("AutoGL", "Sent once when a Bed Wars, SkyWars or Duels game starts", &Cfg().autoGL);
-    if (Cfg().autoGL && c::Input("Message##gl", "Start with / to send a command instead", gl.Get(Cfg().glText), sizeof gl.buf)) {
+    if ((Cfg().autoGL || c::Searching()) && c::Input("Message##gl", "Start with / to send a command instead", gl.Get(Cfg().glText), sizeof gl.buf)) {
         Cfg().glText = gl.buf;
-        changed = true;
+        c::Touched();
     }
 
     c::Section("Requeue");
@@ -459,7 +463,7 @@ void DrawAutomationPage() {
                                                        : "Mode: " + autoplay::ModeName(mode);
     const std::string requeueText = "Bed Wars only. " + modeText;
     changed |= c::Switch("Requeue into the same mode", requeueText.c_str(), &Cfg().autoRequeue);
-    if (Cfg().autoRequeue) {
+    if (Cfg().autoRequeue || c::Searching()) {
         changed |= c::Switch("As soon as I'm eliminated", "Otherwise when the game ends. In a party, this can pull the others out of a game they're still playing",
                              &Cfg().requeueOnElimination);
         changed |= c::Slider("Delay", "Opening this menu cancels a pending requeue", &Cfg().requeueDelay, 1.f, 15.f, "%.0f s");
@@ -579,7 +583,7 @@ void DrawHistoryPage() {
             lastCount = count;
             lastTime = ImGui::GetTime();
         }
-        if (list.empty()) ImGui::TextColored(T().textDim, "Nobody yet. Players are added when a game starts");
+        if (list.empty()) ImGui::TextColored(T().textDim, "%s", filter[0] ? "No players match" : "Nobody yet. Players are added when a game starts");
         if (!list.empty() && ImGui::BeginTable("enc", 5,
                                                ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
                                                {0, c::Px(280)})) {
@@ -930,23 +934,29 @@ void DrawMenu() {
 
             // Bottom: a newer version, and how to close.
             const float lineH = ImGui::GetFontSize() + c::Px(4);
+            bool room = true;
             if (Cfg().updateCheck && !updates::Found().empty()) {
-                ImGui::SetCursorPosY(ImGui::GetWindowHeight() - lineH - c::Px(16 + 12 + 32));
+                // Under the pages. When they leave no room for both, it takes the place of the line below.
+                const float y = (std::max)(ImGui::GetCursorPosY(), ImGui::GetWindowHeight() - lineH - c::Px(16 + 12 + 32));
+                room = y + c::Px(32) <= ImGui::GetWindowHeight() - lineH - c::Px(16);
+                ImGui::SetCursorPosY(y);
                 if (NavItem(ICON_DOWNLOAD, "Update available", false)) {
                     page = Page::About;
                     search[0] = 0;
                 }
             }
-            ImGui::SetCursorPosY(ImGui::GetWindowHeight() - lineH - c::Px(16));
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + c::Px(10));
-            const float keyY = ImGui::GetCursorPosY();
-            ImGui::SetCursorPosY(keyY + c::Px(2));  // level with the text in the keycap
-            ImGui::PushFont(Font().menuSmall);
-            ImGui::TextColored(T().textDim, "Close");
-            ImGui::PopFont();
-            ImGui::SameLine(0, c::Px(8));
-            ImGui::SetCursorPosY(keyY);
-            c::Keycap(c::KeyName(Cfg().menuKey).c_str());
+            if (room) {
+                ImGui::SetCursorPosY(ImGui::GetWindowHeight() - lineH - c::Px(16));
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + c::Px(10));
+                const float keyY = ImGui::GetCursorPosY();
+                ImGui::SetCursorPosY(keyY + c::Px(2));  // level with the text in the keycap
+                ImGui::PushFont(Font().menuSmall);
+                ImGui::TextColored(T().textDim, "Close");
+                ImGui::PopFont();
+                ImGui::SameLine(0, c::Px(8));
+                ImGui::SetCursorPosY(keyY);
+                c::Keycap(c::KeyName(Cfg().menuKey).c_str());
+            }
         }
         ImGui::EndChild();
         ImGui::PopStyleColor();

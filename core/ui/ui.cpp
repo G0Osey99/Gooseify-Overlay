@@ -8,6 +8,7 @@
 #include "imgui_internal.h"
 #include "stats/session.h"
 #include "ui/columns.h"
+#include "ui/controls.h"
 #include "ui/hud.h"
 #include "ui/overlay_gate.h"
 #include "ui/screens.h"
@@ -15,11 +16,13 @@
 namespace goose::ui {
 
 namespace {
+bool PopupOpen() { return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup); }  // a dropdown or the colour picker
+
 bool g_escape = false;  // Esc pressed and claimed by HandleEscape, for the next frame
 }
 
 bool HandleEscape() {
-    const bool claimed = ImGui::GetIO().WantTextInput || NoteEditorOpen() || hud::Editing() || MenuSearching();
+    const bool claimed = ImGui::GetIO().WantTextInput || NoteEditorOpen() || PopupOpen() || hud::Editing() || MenuSearching();
     if (claimed) g_escape = true;
     return claimed;
 }
@@ -31,6 +34,8 @@ void Draw(bool menuOpen, bool overlayKeyDown) {
             CloseNoteEditor();
         else if (ImGui::GetIO().WantTextInput)
             ImGui::ClearActiveID();  // leave the field; what was typed stays (keys still need Save)
+        else if (PopupOpen())
+            ImGui::ClosePopupToLevel(0, true);
         else if (hud::Editing())
             hud::SetEditing(false);
         else
@@ -60,6 +65,7 @@ void Draw(bool menuOpen, bool overlayKeyDown) {
     else if (menuOpen)
         DrawMenu();
     if (menuOpen && !editing) DrawNoteEditor();
+    if ((!menuOpen || !ImGui::IsAnyItemActive()) && controls::TakeTouched()) SaveConfig();
 }
 
 }  // namespace goose::ui

@@ -846,9 +846,12 @@ void AutoInjectTests() {
     CHECK(a.Due({game(1, State::Injecting)}, true, 3000, 6000).empty());
     CHECK(a.Due({game(1, State::Loaded)}, true, 3000, 7000).empty());
     CHECK(a.Due({game(1)}, true, 3000, 60'000).empty());     // unloaded by the player: left alone
-    CHECK(a.Due({}, true, 3000, 61'000).empty());            // closed
-    CHECK(a.Due({game(1)}, true, 3000, 62'000).empty());     // another game with its number starts afresh
-    CHECK(a.Due({game(1)}, true, 3000, 65'000) == Pids{1});
+    CHECK(a.Due({}, true, 3000, 61'000).empty());            // F11: no window for a moment
+    CHECK(a.Due({game(1)}, true, 3000, 62'000).empty());
+    CHECK(a.Due({game(1)}, true, 3000, 66'000).empty());     // still the one it was unloaded from
+    CHECK(a.Due({}, true, 3000, 76'000).empty());            // closed
+    CHECK(a.Due({game(1)}, true, 3000, 77'000).empty());     // another game with its number starts afresh
+    CHECK(a.Due({game(1)}, true, 3000, 80'000) == Pids{1});
 
     AutoInject b;  // off; then switched on with a game already open
     CHECK(b.Due({game(2)}, false, 3000, 0).empty());

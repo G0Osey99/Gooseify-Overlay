@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include "config.h"
 #include "imgui_internal.h"
@@ -14,6 +15,7 @@
 namespace goose::ui::controls {
 
 namespace {
+bool g_touched = false;                    // see Touched()
 std::string g_search;                      // empty: not searching
 const char* g_pageIcon = nullptr;
 const char* g_pageTitle = nullptr;
@@ -330,8 +332,12 @@ bool ValueSlider(const char* id, float* v, float min, float max, const char* for
     const bool moved = ImGui::SliderFloat("##v", v, min, max, format, ImGuiSliderFlags_AlwaysClamp);
     if (!typing) ImGui::PopStyleColor();
     ImGui::PopID();
+    if (moved) Touched();
     return moved;
 }
+
+void Touched() { g_touched = true; }
+bool TakeTouched() { return std::exchange(g_touched, false); }
 
 bool Slider(const char* label, const char* desc, float* v, float min, float max, const char* format) {
     if (!Visible(label, desc)) return false;
@@ -340,6 +346,7 @@ bool Slider(const char* label, const char* desc, float* v, float min, float max,
     ImGui::PushID(label);
     ValueSlider("##slider", v, min, max, format, w);
     const bool changed = ImGui::IsItemDeactivatedAfterEdit();
+    if (changed) g_touched = false;  // the caller saves it
     ImGui::PopID();
     RowEnd();
     return changed;
@@ -536,10 +543,12 @@ bool Swatches(const char* label, const char* desc, unsigned* rgb, std::initializ
         *rgb = (unsigned)std::lround(col.x * 255) << 16 | (unsigned)std::lround(col.y * 255) << 8 | (unsigned)std::lround(col.z * 255);
         ReloadTheme();  // shows at once; saved when the picker is let go
         picking = true;
+        Touched();
     }
     if (picking && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsAnyItemActive()) {
         picking = false;
         changed = true;
+        g_touched = false;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Any colour");
     ImGui::PopID();

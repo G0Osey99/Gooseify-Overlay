@@ -96,13 +96,17 @@ void DrawTagLegend(const std::vector<stats::PlayerStats>& players, float width) 
 
 // Leaves out columns from the end until a table fits in this width; tags stay to the last. In a hub nobody
 // is looked up, so there every column that would only say "-" goes.
-void FitColumns(std::vector<const columns::Column*>& cols, const std::vector<stats::PlayerStats>& stats, float width) {
+void FitColumns(std::vector<const columns::Column*>& cols, const std::vector<stats::PlayerStats>& stats, float width, bool several) {
     auto isTags = [](const columns::Column* c) { return std::string(c->id) == "tags"; };
-    if (std::none_of(stats.begin(), stats.end(), [](const stats::PlayerStats& s) { return s.requested || s.state != stats::State::Pending; }))
+    if (several && std::none_of(stats.begin(), stats.end(), [](const stats::PlayerStats& s) { return s.requested || s.state != stats::State::Pending; }))
         std::erase_if(cols, [&](const columns::Column* c) { return !isTags(c); });
     const float digit = ImGui::CalcTextSize("0").x, pad = ImGui::GetStyle().CellPadding.x * 2;
+    auto small = [](const columns::Column* c) {
+        const std::string id = c->id;
+        return id == "ping" || id == "ws" || id == "hp" || id == "seen";
+    };
     auto wide = [&](const columns::Column* c) {
-        return (std::max)(ImGui::CalcTextSize(c->header).x, digit * (RightAligned(*c) ? 5 : 8)) + pad;
+        return (std::max)(ImGui::CalcTextSize(c->header).x, digit * (!RightAligned(*c) ? 8 : small(c) ? 3 : 5)) + pad;
     };
     float used = ImGui::GetTextLineHeight() + pad + digit * 19 + pad;  // the face, and a team letter and a long name
     for (const auto* c : cols) used += wide(c);
@@ -179,7 +183,7 @@ void DrawTabList() {
         const int tables = std::clamp((players + fit - 1) / fit, 1, 4);
         const int perTable = (std::min)(fit, (players + tables - 1) / tables);
         const float gap = t.tabCellPadding.x * 2;
-        if (tables > 1) FitColumns(cols, stats, (io.DisplaySize.x - t.hudPadding.x * 2 - gap * (tables - 1)) / tables);
+        FitColumns(cols, stats, (io.DisplaySize.x - t.hudPadding.x * 2 - gap * (tables - 1)) / tables, tables > 1);
 
         // Centre the tables when the window is wider than them (last frame's width).
         static float tableWidth = 0;

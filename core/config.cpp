@@ -128,7 +128,7 @@ bool KeepDamagedCopy(const std::string& text) {
 void HidePlainKeysInCopies() {
     std::error_code ec;
     for (const auto& f : std::filesystem::directory_iterator(paths::DataDir(), ec)) {
-        if (f.path().filename().string().rfind("config.damaged-", 0) != 0) continue;
+        if (f.path().filename().wstring().rfind(L"config.damaged-", 0) != 0) continue;
         std::string text;
         if (files::ReadAll(f.path(), text) != files::Read::Ok) continue;
         if (const auto hidden = HidePlainKeys(text); hidden != text) paths::WriteAtomic(f.path(), hidden);

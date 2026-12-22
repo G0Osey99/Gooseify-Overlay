@@ -179,6 +179,9 @@ Last on purpose: these need someone at the computer, on Hypixel. Do them in this
 **Since beta.1, still to check**
 - Slow frames: Debug → *Last minute* after a few games on beta.2.
 - Frames that stay less smooth after unloading: turn on Debug → *Frame test*, unload, then inject again while standing still. Compare the `frame test` lines in the log (before, with, after unloading). Then once more without injecting: only alt-tab out of the game and back, since that can change how Windows shows a fullscreen game.
+- F2 screenshots still show the overlay, on each launcher and with F2 rebound: it's now drawn into the picture only when a key is pressed.
+- Forge with its loading screen on and auto-inject: the menu key works once the game is up. The log says "drawing from another thread" while it waits.
+- Unloading while OBS game capture is running: the capture goes on. The log may say Gooseify's hook stays in.
 - Stars: the star shapes and gradients next to Hypixel's own, in Bed Wars and SkyWars, in the overlay and both tab lists.
 - M9.7, in a Bed Wars game: the next event and game time against the sidebar; each team's bed and players left; your kills, finals and beds; the countdown after a death (5 s) in the overlay and tab list; crossed-out names once someone is eliminated.
 - M9.7, the wording it relies on: party lines (join, leave, transfer, `/party list`), "All beds have been destroyed!", "Your Magic Milk wore off!", and `[D]` and `[P]` on the scoreboard.
