@@ -377,7 +377,8 @@ int main(int argc, char** argv) {
     };
     launcher::View empty, busy, trouble;
     busy.settings.autoInject = busy.settings.keepRunning = busy.startWithWindows = true;
-    busy.games = {game(1, "Lunar Client 1.8.9 (v2.16.1-2446/master)", State::Loaded), game(2, "Minecraft 1.8.9", State::Injecting)};
+    busy.games = {game(1, "Lunar Client 1.8.9 (v2.16.1-2446/master)", State::Loaded), game(2, "Minecraft 1.8.9", State::Injecting),
+                  game(3, "Badlion Client 1.8.9", State::Unloading)};
     busy.update = "v0.9.0-beta.2";
     busy.activity = {"12:05  Lunar Client 1.8.9: Loaded. Press Right Shift in the game, or your own menu key"};
     trouble.dllMissing = trouble.reportCopied = true;

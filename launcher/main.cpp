@@ -72,6 +72,7 @@ UINT g_taskbarCreated = 0;
 HANDLE g_single = nullptr;
 View g_view;
 AutoInject g_auto;
+Unloads g_unloads;
 
 // Injections run on threads of their own; what they say is picked up by the window's.
 struct Try {
@@ -217,6 +218,10 @@ void UpdateGames() {
             ++it;
         }
     }
+    for (const unsigned long pid : g_unloads.Update(games, GetTickCount64())) {
+        for (const Game& g : games)
+            if (g.pid == pid) Note(g.title + ": Unloaded");
+    }
     for (const auto& [title, o] : news) {
         Note(title + ": " + o.message);
         if (!Shown() || GetForegroundWindow() != g_wnd) Bubble(o.ok ? "Gooseify is ready" : "Gooseify couldn't be loaded", o.message);
@@ -269,8 +274,13 @@ void Act(const Clicked& did) {
     }
     if (did.unload) {
         const Outcome o = Unload(did.unload);
-        Note(o.message);
-        if (!o.ok) MessageBoxW(g_wnd, Widen(o.message).c_str(), L"Gooseify", MB_OK | MB_ICONINFORMATION);
+        if (o.ok) {
+            g_unloads.Asked(did.unload, GetTickCount64());
+        } else {
+            Note(o.message);
+            MessageBoxW(g_wnd, Widen(o.message).c_str(), L"Gooseify", MB_OK | MB_ICONINFORMATION);
+        }
+        UpdateGames();
     }
     if (did.copyReport) {
         goose::crash::Guard("launcher: crash report", [] {
