@@ -894,6 +894,13 @@ void AutoInjectTests() {
     std::vector<Game> other{game(2, State::Loaded)};
     CHECK(u.Update(other, 21'000).empty());
     CHECK(other[0].state == State::Loaded);
+    u.Asked(3, 30'000);  // waiting a long time, then without a window for a moment
+    std::vector<Game> slow{game(3, State::Loaded)};
+    CHECK(u.Update(slow, 45'000).empty());
+    CHECK(u.Update(none, 46'000).empty());
+    slow[0] = game(3, State::Loaded);
+    CHECK(u.Update(slow, 47'000).empty());
+    CHECK(slow[0].state == State::Unloading && !slow[0].detail.empty());
 }
 
 void UpdateTests() {

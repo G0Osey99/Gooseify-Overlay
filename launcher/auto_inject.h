@@ -63,30 +63,34 @@ private:
 // of the game's, so a game that's minimised and draws none keeps it until it's opened again.
 class Unloads {
 public:
-    void Asked(unsigned long pid, unsigned long long now) { asked_.try_emplace(pid, now); }
+    void Asked(unsigned long pid, unsigned long long now) { asked_.try_emplace(pid, Times{now, now}); }
 
     // Marks the games it's still leaving. Returns those it has left.
     std::vector<unsigned long> Update(std::vector<Game>& games, unsigned long long now) {
         std::vector<unsigned long> left;
-        std::erase_if(asked_, [&](const auto& a) {
+        std::erase_if(asked_, [&](auto& a) {
             for (Game& g : games) {
                 if (g.pid != a.first) continue;
                 if (g.state != State::Loaded) {
                     left.push_back(g.pid);
                     return true;
                 }
+                a.second.seen = now;
                 g.state = State::Unloading;
-                if (now - a.second >= kSlowMs) g.detail = "Still waiting for the game. If it's minimised, open it";
+                if (now - a.second.asked >= kSlowMs) g.detail = "Still waiting for the game. If it's minimised, open it";
                 return false;
             }
-            return now - a.second >= kGoneMs;  // closed, or between windows
+            return now - a.second.seen >= kGoneMs;  // closed, or between windows
         });
         return left;
     }
 
 private:
     static constexpr unsigned long long kSlowMs = 5'000, kGoneMs = 10'000;
-    std::map<unsigned long, unsigned long long> asked_;  // and when
+    struct Times {
+        unsigned long long asked, seen;  // seen: when its window last was
+    };
+    std::map<unsigned long, Times> asked_;
 };
 
 }  // namespace launcher
