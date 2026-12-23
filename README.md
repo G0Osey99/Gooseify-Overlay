@@ -1,4 +1,6 @@
-# Gooseify
+# Gooseify Overlay
+
+> This is the original overlay. Gooseify is now a whole client with these features built in: [G0Osey99/Gooseify](https://github.com/G0Osey99/Gooseify).
 
 An in-game Hypixel overlay for Minecraft 1.8.9. `Gooseify.exe` injects `gooseify.dll` into the running game. The DLL draws a Dear ImGui menu and a stats table (Bed Wars, SkyWars and Duels) over the game. It works on vanilla, OptiFine, Forge and Lunar without a mod loader. On Badlion, whose names for the game's code Gooseify doesn't know, only the overlay from `/who` and the features that need nothing but chat lines work. See [docs/SPEC.md](docs/SPEC.md) for the design and roadmap.
 
@@ -8,7 +10,7 @@ An in-game Hypixel overlay for Minecraft 1.8.9. `Gooseify.exe` injects `gooseify
 
 ## Install
 
-1. Download the newest zip from [Releases](https://github.com/G0Osey99/Gooseify/releases) and unzip all of it into a folder of its own.
+1. Download the newest zip from [Releases](https://github.com/G0Osey99/Gooseify-Overlay/releases) and unzip all of it into a folder of its own.
 2. Open Minecraft 1.8.9 (Lunar, Forge, OptiFine or vanilla, on 64-bit Java).
 3. Run `Gooseify.exe`. Windows warns that it doesn't know the publisher, because the files aren't signed: *More info*, then *Run anyway*. Virus scanners may object as well.
 4. Click **Inject** next to your game, or turn on **Auto-inject** and it happens by itself.
@@ -150,7 +152,7 @@ Players' stats are kept in `stats_cache.json` for 2 hours, so meeting them again
 
 ## If the game crashes
 
-- **Copy crash report**, in the launcher or on the menu's About page, puts what's needed for a [GitHub issue](https://github.com/G0Osey99/Gooseify/issues) on your clipboard: the version, your launcher, the errors from the last two runs and the top of Java's own report. API keys, your Windows name, chat and players are left out, and nothing is uploaded.
+- **Copy crash report**, in the launcher or on the menu's About page, puts what's needed for a [GitHub issue](https://github.com/G0Osey99/Gooseify-Overlay/issues) on your clipboard: the version, your launcher, the errors from the last two runs and the top of Java's own report. API keys, your Windows name, chat and players are left out, and nothing is uploaded.
 - Gooseify catches errors in its own threads and per-frame work, logs them as `error in …: … (recovered)` in `%LOCALAPPDATA%\Gooseify\gooseify.log`, and carries on.
 - If something still gets to a fatal error, the log gets a `FATAL:` line with a stack of `module+0xoffset` frames. Before rebuilding, turn the `gooseify.dll+0x…` frames into function names:
 

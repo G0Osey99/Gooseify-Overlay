@@ -16,7 +16,7 @@ BEGIN
             VALUE "FileDescription", GOOSE_FILE_ABOUT
             VALUE "FileVersion", GOOSE_VERSION
             VALUE "InternalName", GOOSE_FILE_NAME
-            VALUE "LegalCopyright", "MIT License. Source: github.com/G0Osey99/Gooseify"
+            VALUE "LegalCopyright", "MIT License. Source: github.com/G0Osey99/Gooseify-Overlay"
             VALUE "OriginalFilename", GOOSE_FILE_NAME
             VALUE "ProductName", "Gooseify"
             VALUE "ProductVersion", GOOSE_VERSION

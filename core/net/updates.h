@@ -4,7 +4,7 @@
 // Whether GitHub has a newer Gooseify. Asks once a game; nothing about the player is sent.
 namespace goose::updates {
 
-inline constexpr const wchar_t* kReleasesPage = L"https://github.com/G0Osey99/Gooseify/releases";
+inline constexpr const wchar_t* kReleasesPage = L"https://github.com/G0Osey99/Gooseify-Overlay/releases";
 
 // The tag of the newest release in GitHub's list that's newer than ours, or "". Betas are only offered to
 // betas. ours is `git describe`: a build a few commits after a release is newer than it, and one that names

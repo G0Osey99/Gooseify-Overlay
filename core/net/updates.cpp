@@ -22,7 +22,7 @@ std::atomic<ULONGLONG> g_nextCheck{0};  // 0: one is running, or none ever was
 }  // namespace
 
 std::string Fetch(bool* ok) {
-    const auto r = http::Get("https://api.github.com/repos/G0Osey99/Gooseify/releases?per_page=20", {{L"Accept", L"application/vnd.github+json"}});
+    const auto r = http::Get("https://api.github.com/repos/G0Osey99/Gooseify-Overlay/releases?per_page=20", {{L"Accept", L"application/vnd.github+json"}});
     if (ok) *ok = r.status == 200;
     if (r.status != 200) {
         GLOG("updates: GitHub didn't answer (status %d)", r.status);
