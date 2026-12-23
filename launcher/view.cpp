@@ -55,6 +55,10 @@ void DrawGame(const Game& g, const Settings& s, Clicked& out) {
             color = T().good;
             button = "Unload";
             break;
+        case State::Unloading:
+            about = g.detail.empty() ? "Gooseify is leaving the game" : g.detail;
+            status = ICON_LOADER "  Unloading";
+            break;
         case State::WrongVersion:
             about = "This is Minecraft " + g.detail + ". Gooseify only works in 1.8.9";
             status = ICON_CIRCLE_X "  Not supported";

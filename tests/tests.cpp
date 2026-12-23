@@ -866,6 +866,41 @@ void AutoInjectTests() {
     CHECK(d.Due({game(4, State::WrongVersion), game(5, State::Java32), game(6, State::NeedsAdmin), game(7, State::Ready, false), game(8, State::Failed)}, true, 0, 0).empty());
     CHECK(d.Due({game(8)}, true, 0, 1000).empty());
     CHECK((d.Due({game(9), game(10)}, true, 0, 2000) == Pids{9, 10}));
+
+    AutoInject e;  // unloading, then gone: left alone
+    CHECK(e.Due({game(11, State::Unloading)}, true, 0, 0).empty());
+    CHECK(e.Due({game(11)}, true, 0, 1000).empty());
+
+    Unloads u;
+    std::vector<Game> open{game(1, State::Loaded), game(2, State::Loaded)};
+    CHECK(u.Update(open, 0).empty());
+    CHECK(open[0].state == State::Loaded);  // nobody asked
+    u.Asked(1, 1000);
+    CHECK(u.Update(open, 1000).empty());
+    CHECK(open[0].state == State::Unloading && open[0].detail.empty());
+    CHECK(open[1].state == State::Loaded);
+    open[0] = game(1, State::Loaded);  // looked at again, and it hasn't left
+    CHECK(u.Update(open, 6000).empty());
+    CHECK(open[0].state == State::Unloading && !open[0].detail.empty());
+    open[0] = game(1);
+    CHECK(u.Update(open, 7000) == Pids{1});
+    CHECK(open[0].state == State::Ready);
+    open[0] = game(1, State::Loaded);  // injected again: that's over
+    CHECK(u.Update(open, 8000).empty());
+    CHECK(open[0].state == State::Loaded);
+    u.Asked(2, 10'000);  // closed while unloading, and its number given to another game
+    std::vector<Game> none;
+    CHECK(u.Update(none, 20'000).empty());
+    std::vector<Game> other{game(2, State::Loaded)};
+    CHECK(u.Update(other, 21'000).empty());
+    CHECK(other[0].state == State::Loaded);
+    u.Asked(3, 30'000);  // waiting a long time, then without a window for a moment
+    std::vector<Game> slow{game(3, State::Loaded)};
+    CHECK(u.Update(slow, 45'000).empty());
+    CHECK(u.Update(none, 46'000).empty());
+    slow[0] = game(3, State::Loaded);
+    CHECK(u.Update(slow, 47'000).empty());
+    CHECK(slow[0].state == State::Unloading && !slow[0].detail.empty());
 }
 
 void UpdateTests() {
